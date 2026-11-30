@@ -30,6 +30,30 @@ function describeHost(reply) {
     : 'rustdm is not running; it starts when the first download arrives.';
 }
 
+// The sites where the bar's ✕ menu turned the bar off, each with Turn on.
+async function showOffSites() {
+  const { barOffSites } = await chrome.storage.local.get({ barOffSites: [] });
+  const sites = Array.isArray(barOffSites) ? barOffSites : [];
+  const list = $('off-sites');
+  list.replaceChildren(
+    ...sites.map((site) => {
+      const row = document.createElement('li');
+      const name = document.createElement('span');
+      name.textContent = site;
+      const on = document.createElement('button');
+      on.type = 'button';
+      on.textContent = 'Turn on';
+      on.setAttribute('aria-label', `Turn the bar on for ${site}`);
+      on.addEventListener('click', () => {
+        void chrome.storage.local.set({ barOffSites: globalThis.rdmHover.withSiteOn(sites, site) });
+      });
+      row.append(name, on);
+      return row;
+    }),
+  );
+  $('off-sites-box').hidden = sites.length === 0;
+}
+
 async function showPermission() {
   const granted = await chrome.permissions.contains(ALL_URLS).catch(() => false);
   $('permission').hidden = granted;
@@ -55,7 +79,10 @@ async function init() {
     await chrome.permissions.request(ALL_URLS); // needs this click as its user gesture
     await showPermission();
   });
-  await Promise.all([showPermission(), showLastError(), showHost()]);
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && 'barOffSites' in changes) void showOffSites();
+  });
+  await Promise.all([showPermission(), showLastError(), showHost(), showOffSites()]);
 }
 
 void init();

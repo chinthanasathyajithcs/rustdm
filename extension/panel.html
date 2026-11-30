@@ -23,6 +23,11 @@
     .muted { color: var(--rdm-muted); }
     .error { color: var(--rdm-red); font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; }
     [hidden] { display: none; }
+    .off-title { margin: 10px 0 6px; }
+    .sites { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+    .sites li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .sites span { overflow-wrap: anywhere; }
+    .sites button { padding: 2px 8px; flex: none; }
   </style>
 </head>
 <body>
@@ -34,6 +39,10 @@
 
   <section>
     <label><input type="checkbox" id="videoBar"> Show the Download this video bar</label>
+    <div id="off-sites-box" hidden>
+      <p class="muted off-title">Bar is off on:</p>
+      <ul id="off-sites" class="sites"></ul>
+    </div>
   </section>
 
   <section id="permission" hidden>
@@ -51,6 +60,7 @@
   </section>
 
   <script src="content/ember.css.js"></script>
+  <script src="content/hover-logic.js"></script>
   <script type="module" src="panel.js"></script>
 </body>
 </html>
