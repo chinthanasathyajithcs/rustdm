@@ -36,6 +36,10 @@ pub const EXTRACTOR_UPDATE_EVERY: Duration = Duration::from_secs(60 * 60);
 const CANCELLED: &str = "cancelled";
 /// The name given to a video whose title leaves nothing usable.
 const FALLBACK_NAME: &str = "video";
+
+/// The most a video's name takes before its ending, leaving room for each
+/// stream's `.f<format id>.<ext>` and the work endings within 255.
+const VIDEO_NAME_LIMIT: usize = 200;
 /// Cookies files of a lookup: `lookup-<random>.txt` in the data folder.
 const LOOKUP_FILE_PREFIX: &str = "lookup-";
 const LOOKUP_FILE_SUFFIX: &str = ".txt";
@@ -205,7 +209,10 @@ impl DaemonCore {
         step: &'static str,
         cancel: watch::Receiver<bool>,
     ) -> LookupOutcome {
-        if let Some(saved) = self.saved_answer_for(record) {
+        if let Some(saved) = self
+            .browser_answer_for(record, PlanOrigin::Page, &cancel)
+            .await
+        {
             return saved;
         }
         let Some(tools) = self.tools.clone() else {
@@ -696,8 +703,10 @@ fn title_for(origin: PlanOrigin, found: &str, page_title: Option<&str>) -> Strin
 /// made safe, and the quality's ending. A requested name that already ends
 /// with that ending (in any letter case) is not given it twice.
 fn video_file_name(requested: Option<&str>, title: &str, container: Container) -> String {
-    let usable =
-        |text: &str| Some(crate::template::sanitize_component(text)).filter(|n| !n.is_empty());
+    let usable = |text: &str| {
+        let safe = crate::template::sanitize_component(text);
+        Some(crate::template::cap_keeping_ending(&safe, VIDEO_NAME_LIMIT)).filter(|n| !n.is_empty())
+    };
     let ending = format!(".{}", container.ext());
     if let Some(name) = requested.and_then(usable) {
         let has_ending = name.len() > ending.len()
@@ -907,6 +916,23 @@ mod tests {
             video_file_name(Some("..."), "Rust", Container::M4a),
             "Rust.m4a"
         );
+    }
+
+    #[test]
+    fn a_long_title_leaves_room_for_every_stream_file_and_its_work_endings() {
+        use crate::template::{name_units, LONGEST_WORK_ENDING};
+        for title in ["a".repeat(400), "සිංහල ".repeat(90)] {
+            for requested in [None, Some(title.as_str())] {
+                let name = video_file_name(requested, &title, Container::Mp4);
+                assert!(name.ends_with(".mp4"), "{name}");
+                let stream = format!(
+                    "{}.f{}.webm{LONGEST_WORK_ENDING}",
+                    name.trim_end_matches(".mp4"),
+                    "x".repeat(24)
+                );
+                assert!(name_units(&stream) <= 255, "{} units", name_units(&stream));
+            }
+        }
     }
 
     #[test]

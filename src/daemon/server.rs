@@ -27,8 +27,31 @@ const LOOK_UP_METHOD: &str = "video.look_up";
 async fn answer_look_up(core: &DaemonCore, req: RpcRequest) -> RpcResponse {
     let id = req.id.clone();
     match parse_params::<LookUpParams>(req.params) {
-        Ok(params) => respond(id, core.look_up_for_hover(params).await),
+        Ok(params) => {
+            let core = core.clone();
+            let answer_id = id.clone();
+            let lookup = async move { respond(answer_id, core.look_up_for_hover(params).await) };
+            answer_guarded(id, lookup).await
+        }
         Err(e) => RpcResponse::error(id, e),
+    }
+}
+
+/// Run `answer` as its own task; one that panics is answered with an
+/// internal error instead of dropping the connection.
+async fn answer_guarded<F>(id: RpcId, answer: F) -> RpcResponse
+where
+    F: std::future::Future<Output = RpcResponse> + Send + 'static,
+{
+    match tokio::spawn(answer).await {
+        Ok(resp) => resp,
+        Err(e) => {
+            tracing::error!("lookup failed: {}", e);
+            RpcResponse::error(
+                id,
+                RpcError::internal_error("the daemon hit an internal error"),
+            )
+        }
     }
 }
 
@@ -269,6 +292,25 @@ mod tests {
         let req = RpcRequest::new(RpcId::Number(7), "daemon.get_limits", None);
         let resp = handle_off_thread(&core, req).await;
         assert_eq!(resp.id, RpcId::Number(7));
+        assert!(resp.error.is_none(), "{:?}", resp.error);
+    }
+
+    #[tokio::test]
+    async fn a_lookup_that_panics_is_answered_with_an_internal_error() {
+        let resp = answer_guarded(RpcId::Number(9), async {
+            panic!("a lookup went wrong");
+        })
+        .await;
+        assert_eq!(resp.id, RpcId::Number(9));
+        assert_eq!(resp.error.map(|e| e.code), Some(CODE_INTERNAL_ERROR));
+    }
+
+    #[tokio::test]
+    async fn a_lookup_that_answers_is_passed_on() {
+        let resp = answer_guarded(RpcId::Number(3), async {
+            RpcResponse::success(RpcId::Number(3), serde_json::json!({"ok": true}))
+        })
+        .await;
         assert!(resp.error.is_none(), "{:?}", resp.error);
     }
 }

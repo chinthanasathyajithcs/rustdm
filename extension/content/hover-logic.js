@@ -16,6 +16,9 @@
   const LOOKUP_REST_MS = 600;
   const BAR_LOOKUP_REST_MS = 200;
   const BAR_TEXT = 'Download this video';
+  const RETRY_FAILED_MS = 60_000;
+  // Sites where the bar is off; the oldest goes once there are more.
+  const MAX_OFF_SITES = 200;
   const INSET_PX = 8;
   const GAP_PX = 4;
   const FOUR_K_HEIGHT = 2160;
@@ -177,9 +180,24 @@
   }
 
   /** True once the pointer has rested long enough and nothing was asked yet. */
-  function lookupDue({ restingSince, onBar, now, asked }) {
-    if (asked || typeof restingSince !== 'number') return false;
-    return now - restingSince >= (onBar ? BAR_LOOKUP_REST_MS : LOOKUP_REST_MS);
+  function lookupDue({ restingSince, onBar, now, entry }) {
+    if (typeof restingSince !== 'number') return false;
+    if (now - restingSince < (onBar ? BAR_LOOKUP_REST_MS : LOOKUP_REST_MS)) return false;
+    if (!entry) return true;
+    // Stopped by a newer lookup: again on a new rest, never in a loop.
+    if (typeof entry.stoppedAt === 'number') return restingSince > entry.stoppedAt;
+    if (typeof entry.failedAt === 'number') return now - entry.failedAt >= RETRY_FAILED_MS;
+    return false; // asked, or answered
+  }
+
+  /**
+   * A video's entry after its peek replied: the answer, a lookup stopped by a
+   * newer one (`{stopped: true}`), or nothing found (failed).
+   */
+  function entryAfterPeek(page, reply, now) {
+    if (Array.isArray(reply?.choices) && reply.choices.length > 0) return { page, found: reply };
+    if (reply?.stopped === true) return { page, found: null, stoppedAt: now };
+    return { page, found: null, failedAt: now };
   }
 
   /**
@@ -197,6 +215,32 @@
     const bytes = typeof choice.size_bytes === 'number' ? choice.size_bytes : null;
     const size = bytes === null ? '' : ` · ${choice.size_is_estimate ? '~' : ''}${formatBytes(bytes)}`;
     return `Download ${choice.label}${size}`;
+  }
+
+  /** A site as the bar's "Hide on" names it: the host name without `www.`. */
+  function siteOf(hostname) {
+    return String(hostname ?? '').toLowerCase().replace(/^www\./, '');
+  }
+
+  /** `sites` with `site` turned off: listed once, newest last, at most MAX_OFF_SITES. */
+  function withSiteOff(sites, site) {
+    if (!site) return [...sites];
+    return [...sites.filter((s) => s !== site), site].slice(-MAX_OFF_SITES);
+  }
+
+  /** `sites` with `site` turned back on. */
+  function withSiteOn(sites, site) {
+    return sites.filter((s) => s !== site);
+  }
+
+  /** Whether the bar is off on the page at `hostname`. */
+  function isSiteOff(sites, hostname) {
+    return Array.isArray(sites) && sites.includes(siteOf(hostname));
+  }
+
+  /** What a screen reader says for the bar: its text, and who downloads. */
+  function barSpoken(answer) {
+    return `${barLabel(answer)} with rustdm`;
   }
 
   /** The dashboard's format_duration: "m:ss", or "h:mm:ss" from an hour. */
@@ -227,9 +271,17 @@
     LOOKUP_REST_MS,
     BAR_LOOKUP_REST_MS,
     BAR_TEXT,
+    RETRY_FAILED_MS,
+    MAX_OFF_SITES,
+    siteOf,
+    withSiteOff,
+    withSiteOn,
+    isSiteOff,
     lookupDue,
+    entryAfterPeek,
     answerOn,
     barLabel,
+    barSpoken,
     containsPoint,
     pickHovered,
     barPlacement,

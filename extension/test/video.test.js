@@ -1,7 +1,7 @@
 // video.js against a fake `chrome` (test/fake-chrome.js).
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { installVideo } from '../video.js';
+import { LOOK_UP_WAIT_MS, installVideo } from '../video.js';
 import { fakePort, makeChrome, settle } from './fake-chrome.js';
 
 const MiB = 1024 * 1024;
@@ -600,6 +600,15 @@ test('a peek looks the video up once and answers the label', async () => {
   assert.equal(native.disconnected, true);
 });
 
+test('a lookup waits longer than rustdm does before giving up', async (t) => {
+  const { chrome } = install();
+  const timer = t.mock.method(globalThis, 'setTimeout');
+  await peek(chrome);
+  const waits = timer.mock.calls.map((call) => call.arguments[1]);
+  assert.ok(waits.includes(LOOK_UP_WAIT_MS), `${waits}`);
+  assert.ok(LOOK_UP_WAIT_MS > 60_000, 'rustdm gives a lookup 60 s');
+});
+
 test('a second peek of the same video sends nothing', async () => {
   const { chrome } = install();
   await peek(chrome);
@@ -667,6 +676,32 @@ test('a list open with an answer shows the list at once', async () => {
   card.deliver({ type: 'choose', choiceId: '720-mp4' });
   await settle();
   assert.equal(lastNative(chrome).posted[0].choice_id, '720-mp4');
+});
+
+test('a peek stopped by a newer lookup says so', async () => {
+  const { chrome } = install();
+  const replies = await peek(chrome);
+  await answer(lookUps(chrome)[0], 0, { ok: false, error: { kind: 'lookup_failed', message: 'cancelled' } });
+  assert.deepEqual(replies, [{ stopped: true }]);
+});
+
+test('a peek that found nothing answers null', async () => {
+  const { chrome } = install();
+  const replies = await peek(chrome);
+  await answer(lookUps(chrome)[0], 0, { ok: false, error: { kind: 'lookup_failed', message: 'No video found on this page.' } });
+  assert.deepEqual(replies, [null]);
+});
+
+test('a list open while the lookup runs waits for it and shows the list', async () => {
+  const { chrome } = install();
+  await peek(chrome);
+  const card = await openCard(chrome, { message: { type: 'open', currentSrc: '', mode: 'list' } });
+  assert.equal(chrome.state.nativePorts.length, 1, 'no second lookup and no add');
+  await answer(lookUps(chrome)[0], 0, { ok: true, result: looked });
+  const shown = views(card).at(-1);
+  assert.equal(shown.phase, 'choosing');
+  assert.equal(shown.choices.length, 2);
+  assert.equal(lookUps(chrome).length, 1);
 });
 
 test('a new page in the tab drops its answers', async () => {

@@ -37,6 +37,8 @@
   // The page script is registered only while both switches are on; a switch
   // turned off later stops it in pages that are already open.
   const switches = { enabled: true, videoBar: true };
+  // The bar is off on this site (the ✕ menu's "Hide on"; the panel undoes it).
+  let siteOff = false;
   let off = false;
 
   const now = () => Date.now();
@@ -116,8 +118,10 @@
   // The bar counts a few pixels around it, so the gap to the video is part of it.
   function insideOwnUi(x, y) {
     const bar = ui?.barEl?.isConnected && H.inflate(ui.barEl.getBoundingClientRect(), H.GAP_PX + 2);
+    const menu = ui?.barEl?.querySelector('.menu');
+    const menuBox = menu && H.inflate(menu.getBoundingClientRect(), H.GAP_PX + 2);
     const cardBox = ui?.cardEl?.isConnected && ui.cardEl.getBoundingClientRect();
-    return [bar, cardBox].some((box) => box && H.containsPoint(box, x, y));
+    return [bar, menuBox, cardBox].some((box) => box && H.containsPoint(box, x, y));
   }
 
   function onPointer() {
@@ -165,7 +169,7 @@
   function maybePeek() {
     const video = bar.video;
     if (!video || rest?.video !== video || video.mediaKeys) return;
-    const due = H.lookupDue({ restingSince: rest.since, onBar: rest.onBar, now: now(), asked: Boolean(lookupOf(video)) });
+    const due = H.lookupDue({ restingSince: rest.since, onBar: rest.onBar, now: now(), entry: lookupOf(video) });
     if (!due) return;
     const page = location.href;
     peeked.set(video, { page, found: null });
@@ -176,15 +180,14 @@
       stopForGood(); // the extension was updated or removed: this copy is left over
       return;
     }
-    Promise.resolve(asked)
-      .then((found) => {
-        if (!found || !Array.isArray(found.choices) || peeked.get(video)?.page !== page) return;
-        peeked.set(video, { page, found });
-        if (bar.video === video) draw();
-      })
-      .catch(() => {
-        // No answer: the bar keeps saying "Download this video".
-      });
+    // No answer leaves the bar saying "Download this video"; the entry says
+    // when to ask again.
+    const settle = (reply) => {
+      if (peeked.get(video)?.page !== page) return;
+      peeked.set(video, H.entryAfterPeek(page, reply, now()));
+      if (bar.video === video) draw();
+    };
+    Promise.resolve(asked).then(settle, () => settle(null));
   }
 
   // --- The bar ------------------------------------------------------------
@@ -243,14 +246,64 @@
     onTrusted(more, 'click', () => toggleCard(bar.video, 'list'));
     const close = el('button', 'x', '✕');
     close.type = 'button';
-    close.setAttribute('aria-label', 'Hide for this video');
-    onTrusted(close, 'click', () => {
-      const video = bar.video;
-      if (card?.video === video) closeCard();
-      dispatch({ type: 'dismiss', video });
-    });
+    close.title = 'Hide';
+    close.setAttribute('aria-label', 'Hide');
+    close.setAttribute('aria-haspopup', 'menu');
+    close.setAttribute('aria-expanded', 'false');
+    onTrusted(close, 'click', () => toggleHideMenu(root, close));
     root.append(go, more, close);
     return root;
+  }
+
+  // ✕ opens a small menu: hide for this video, or on this whole site.
+  function toggleHideMenu(root, close) {
+    const open = root.querySelector('.menu');
+    close.setAttribute('aria-expanded', String(!open));
+    if (open) {
+      open.remove();
+      return;
+    }
+    const menu = el('div', 'menu');
+    menu.setAttribute('role', 'menu');
+    const item = (text, action) => {
+      const button = el('button', 'item', text);
+      button.type = 'button';
+      button.setAttribute('role', 'menuitem');
+      onTrusted(button, 'click', action);
+      return button;
+    };
+    const video = bar.video;
+    const site = H.siteOf(location.hostname);
+    menu.append(
+      item('Hide for this video', () => {
+        if (card?.video === video) closeCard();
+        dispatch({ type: 'dismiss', video });
+      }),
+    );
+    if (site) menu.append(item(`Hide on ${site}`, () => void turnSiteOff(site)));
+    menu.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      event.stopPropagation();
+      menu.remove();
+      close.setAttribute('aria-expanded', 'false');
+      close.focus({ preventScroll: true });
+    });
+    root.append(menu);
+    menu.querySelector('.item')?.focus({ preventScroll: true });
+  }
+
+  // The bar goes from every page of `site`; the toolbar panel turns it back on.
+  async function turnSiteOff(site) {
+    siteOff = true;
+    off = true;
+    hideAll();
+    try {
+      const { barOffSites } = await chrome.storage.local.get({ barOffSites: [] });
+      const sites = Array.isArray(barOffSites) ? barOffSites : [];
+      await chrome.storage.local.set({ barOffSites: H.withSiteOff(sites, site) });
+    } catch {
+      stopForGood(); // the extension was updated or removed: this copy is left over
+    }
   }
 
   function draw() {
@@ -263,8 +316,14 @@
       ui.barEl ??= layer.appendChild(buildBar());
       ui.barEl.classList.toggle('open', Boolean(card));
       const label = ui.barEl.querySelector('.label');
-      const text = H.barLabel(lookupOf(bar.video)?.found);
-      if (label && label.textContent !== text) label.textContent = text;
+      const found = lookupOf(bar.video)?.found;
+      const text = H.barLabel(found);
+      if (label && label.textContent !== text) {
+        label.textContent = text;
+        const go = ui.barEl.querySelector('.go');
+        go.title = H.barSpoken(found);
+        go.setAttribute('aria-label', go.title);
+      }
       placeBar();
     } else if (ui.barEl) {
       ui.barEl.remove();
@@ -513,7 +572,8 @@
     for (const key of Object.keys(switches)) {
       if (key in changes) switches[key] = changes[key].newValue !== false;
     }
-    off = !(switches.enabled && switches.videoBar);
+    if ('barOffSites' in changes) siteOff = H.isSiteOff(changes.barOffSites.newValue, location.hostname);
+    off = !(switches.enabled && switches.videoBar) || siteOff;
     if (off) hideAll();
   }
 
@@ -536,6 +596,10 @@
   chrome.storage?.onChanged?.addListener((changes, area) => {
     if (area === 'local') setSwitches(changes);
   });
+  chrome.storage?.local
+    ?.get({ barOffSites: [] })
+    .then((stored) => setSwitches({ barOffSites: { newValue: stored.barOffSites } }))
+    .catch(() => {});
 
   addEventListener(
     'pointermove',

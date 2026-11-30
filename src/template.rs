@@ -66,8 +66,55 @@ pub fn sanitize_component(raw: &str) -> String {
         s.to_string()
     };
 
-    // 6. Cap at 255 characters.
-    s.chars().take(255).collect()
+    // 6. Cap the length, keeping a short ending such as `.mp4`.
+    cap_keeping_ending(&s, NAME_LIMIT)
+}
+
+/// The longest ending rustdm puts after a file's name while it works on it
+/// (a pieces stream's state file).
+pub const LONGEST_WORK_ENDING: &str = ".part.pieces";
+
+/// The most a made-safe name may take, so that the name with any work ending
+/// still fits the 255 a file system allows.
+pub const NAME_LIMIT: usize = 255 - LONGEST_WORK_ENDING.len();
+
+/// An ending this short or shorter is kept when a long name is cut.
+const KEPT_ENDING: usize = 16;
+
+/// How long `name` is where the 255 limit counts: UTF-16 units on Windows,
+/// bytes elsewhere.
+pub fn name_units(name: &str) -> usize {
+    if cfg!(windows) {
+        name.encode_utf16().count()
+    } else {
+        name.len()
+    }
+}
+
+/// The start of `text` that fits in `limit` units, never splitting a letter.
+pub fn cap_units(text: &str, limit: usize) -> String {
+    let mut used = 0;
+    text.chars()
+        .take_while(|c| {
+            used += name_units(c.encode_utf8(&mut [0; 4]));
+            used <= limit
+        })
+        .collect()
+}
+
+/// `name` cut to `limit` units; a short ending after the last dot stays.
+pub fn cap_keeping_ending(name: &str, limit: usize) -> String {
+    if name_units(name) <= limit {
+        return name.to_string();
+    }
+    match name.rfind('.') {
+        Some(dot) if dot > 0 && name.len() - dot <= KEPT_ENDING => {
+            let ending = &name[dot..];
+            let stem = cap_units(&name[..dot], limit - name_units(ending));
+            format!("{}{ending}", stem.trim_end_matches([' ', '.']))
+        }
+        _ => cap_units(name, limit),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -252,8 +299,35 @@ mod tests {
     }
 
     #[test]
-    fn sanitize_caps_length_at_255_chars() {
-        assert_eq!(sanitize_component(&"a".repeat(300)).chars().count(), 255);
+    fn a_long_name_leaves_room_for_the_work_endings() {
+        let name = sanitize_component(&"a".repeat(300));
+        assert_eq!(name_units(&name), NAME_LIMIT);
+        assert!(name_units(&format!("{name}{LONGEST_WORK_ENDING}")) <= 255);
+    }
+
+    #[test]
+    fn a_long_name_keeps_its_ending() {
+        let name = sanitize_component(&format!("{}.mp4", "a".repeat(300)));
+        assert!(name.ends_with(".mp4"), "{name}");
+        assert_eq!(name_units(&name), NAME_LIMIT);
+    }
+
+    #[test]
+    fn a_long_sinhala_name_is_cut_between_letters_and_fits() {
+        let name = sanitize_component(&format!("{}.mkv", "සිංහල".repeat(80)));
+        assert!(name.ends_with(".mkv"), "{name}");
+        assert!(name_units(&name) <= NAME_LIMIT);
+        assert!(name_units(&format!("{name}{LONGEST_WORK_ENDING}")) <= 255);
+    }
+
+    #[test]
+    fn cap_units_never_splits_a_letter() {
+        assert_eq!(cap_units("ab", 5), "ab");
+        assert_eq!(cap_units("abcdef", 3), "abc");
+        // Each Sinhala letter is 3 bytes on Linux and 1 unit on Windows.
+        let cut = cap_units("සිංහල", 4);
+        assert!("සිංහල".starts_with(&cut));
+        assert!(name_units(&cut) <= 4);
     }
 
     #[test]

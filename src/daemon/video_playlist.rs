@@ -76,7 +76,10 @@ impl DaemonCore {
         record: &Arc<Mutex<TaskRecord>>,
         cancel: &watch::Receiver<bool>,
     ) -> LookupOutcome {
-        if let Some(saved) = self.saved_answer_for(record) {
+        if let Some(saved) = self
+            .browser_answer_for(record, PlanOrigin::Playlist, cancel)
+            .await
+        {
             return saved;
         }
         let (id, link, referer, user_agent) = {

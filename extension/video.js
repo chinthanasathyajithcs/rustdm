@@ -28,6 +28,10 @@ const FEED = 'Open the video you want, then try again.';
 const PLAYER_WAIT_MS = 3000;
 // A video looked up before the click is kept this long (spec 1f).
 export const SAVED_FOR_MS = 10 * 60_000;
+// rustdm gives a lookup 60 s (yt-dlp can be slow); the extension waits a little longer.
+export const LOOK_UP_WAIT_MS = 65_000;
+// What rustdm answers for a lookup it stopped because a newer one came.
+const LOOKUP_STOPPED = 'cancelled';
 const isYouTube = (address) => {
   try {
     return /(^|\.)(youtube\.com|youtube-nocookie\.com)$/.test(new URL(address).hostname);
@@ -304,13 +308,26 @@ export function installVideo(deps) {
   // The lookup of `resolved` (a page or a stream): saved, in flight, or asked
   // now. Resolves to `{title, duration_secs?, choices, default}` or null.
   function lookUp(sender, resolved) {
+    return ask(sender, resolved).then((outcome) => outcome.found);
+  }
+
+  // The lookup of `resolved` in flight for this tab, or null.
+  function inFlight(tabId, url) {
+    return pending && pending.tabId === tabId && pending.url === url ? pending.promise : null;
+  }
+
+  // `lookUp`, also telling whether rustdm stopped it for a newer one:
+  // resolves to `{found, stopped}`.
+  function ask(sender, resolved) {
     const tabId = sender.tab.id;
     const saved = savedAnswer(tabId, resolved.url);
-    if (saved) return Promise.resolve(saved);
-    if (pending && pending.tabId === tabId && pending.url === resolved.url) return pending.promise;
+    if (saved) return Promise.resolve({ found: saved, stopped: false });
+    const running = inFlight(tabId, resolved.url);
+    if (running) return running;
     const session = openSession({
       connect: (host) => chrome.runtime.connectNative(host),
       lastError: () => chrome.runtime.lastError,
+      timeoutMs: LOOK_UP_WAIT_MS,
     });
     const promise = collectCookies([resolved.url, sender.tab.url])
       .then((cookies) =>
@@ -318,14 +335,15 @@ export function installVideo(deps) {
       )
       .then((reply) => {
         session.close();
+        const stopped = !reply.ok && reply.error?.message === LOOKUP_STOPPED;
         const found = reply.ok ? reply.result : null;
-        if (!Array.isArray(found?.choices) || found.choices.length === 0) return null;
+        if (!Array.isArray(found?.choices) || found.choices.length === 0) return { found: null, stopped };
         keep(tabId, resolved.url, found);
-        return found;
+        return { found, stopped: false };
       })
       .catch(() => {
         session.close();
-        return null;
+        return { found: null, stopped: false };
       });
     pending = { tabId, url: resolved.url, promise };
     void promise.then(() => {
@@ -341,7 +359,8 @@ export function installVideo(deps) {
     const choose = (caught) => pickSource({ currentSrc: message.currentSrc, frameId: sender.frameId, caught });
     const { resolved } = await resolveFor(sender, seen, choose, true);
     if (!resolved.ok || resolved.kind === 'file') return null;
-    return lookUp(sender, resolved);
+    const { found, stopped } = await ask(sender, resolved);
+    return stopped ? { stopped: true } : found;
   }
 
   chrome.runtime.onMessage.addListener((message, sender, respond) => {
@@ -360,7 +379,9 @@ export function installVideo(deps) {
       return choiceId ? { choiceId } : {};
     }
     if (mode === 'list') {
-      const found = savedAnswer(sender.tab.id, resolved.url);
+      // A lookup already running is waited for: no second yt-dlp.
+      const running = inFlight(sender.tab.id, resolved.url);
+      const found = running ? (await running).found : savedAnswer(sender.tab.id, resolved.url);
       return found ? { answer: found } : {};
     }
     return {};
