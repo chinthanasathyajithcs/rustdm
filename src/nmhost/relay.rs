@@ -348,7 +348,7 @@ fn trimmed_status(summary: &DownloadSummary) -> Value {
     if let Some(total) = summary.total_bytes.filter(|&t| t > 0) {
         out.insert(
             "progress".into(),
-            json!(summary.downloaded_bytes as f64 / total as f64),
+            json!((summary.downloaded_bytes as f64 / total as f64).min(1.0)),
         );
     }
     if let Some(video) = &summary.video {
@@ -379,15 +379,20 @@ fn trimmed_status(summary: &DownloadSummary) -> Value {
 }
 
 /// A quality as the browser may see it: no stream, format or link.
+/// A field that is not known is left out rather than sent as null.
 fn trimmed_choice(c: &VideoChoice) -> Value {
-    json!({
-        "id": c.id,
-        "label": c.label,
-        "container": c.container.label(),
-        "height": c.height,
-        "size_bytes": c.size_bytes,
-        "size_is_estimate": c.size_is_estimate,
-    })
+    let mut out = Map::new();
+    out.insert("id".into(), json!(c.id));
+    out.insert("label".into(), json!(c.label));
+    out.insert("container".into(), json!(c.container.label()));
+    if let Some(height) = c.height {
+        out.insert("height".into(), json!(height));
+    }
+    if let Some(size) = c.size_bytes {
+        out.insert("size_bytes".into(), json!(size));
+    }
+    out.insert("size_is_estimate".into(), json!(c.size_is_estimate));
+    Value::Object(out)
 }
 
 /// `message`, unless it names a link or a path on this computer.
@@ -713,6 +718,33 @@ mod tests {
             trimmed_status(&summary(DownloadStatus::Active))["progress"],
             0.25
         );
+    }
+
+    #[test]
+    fn progress_never_passes_one() {
+        let row = DownloadSummary {
+            downloaded_bytes: 260,
+            ..summary(DownloadStatus::Active)
+        };
+        assert_eq!(trimmed_status(&row)["progress"], 1.0);
+    }
+
+    #[test]
+    fn an_unknown_height_or_size_is_left_out_not_sent_as_null() {
+        let mut video = choosing_video();
+        video.choices[0].height = None;
+        video.choices[0].size_bytes = None;
+        let row = DownloadSummary {
+            video: Some(video),
+            ..summary(DownloadStatus::Choosing)
+        };
+
+        let choice = trimmed_status(&row)["video"]["choices"][0].clone();
+
+        let fields = choice.as_object().unwrap();
+        assert!(!fields.contains_key("height"), "{choice}");
+        assert!(!fields.contains_key("size_bytes"), "{choice}");
+        assert_eq!(choice["label"], "1080p");
     }
 
     #[test]
