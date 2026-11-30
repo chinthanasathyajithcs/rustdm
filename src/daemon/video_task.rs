@@ -209,7 +209,10 @@ impl DaemonCore {
         step: &'static str,
         cancel: watch::Receiver<bool>,
     ) -> LookupOutcome {
-        if let Some(saved) = self.saved_answer_for(record) {
+        if let Some(saved) = self
+            .browser_answer_for(record, PlanOrigin::Page, &cancel)
+            .await
+        {
             return saved;
         }
         let Some(tools) = self.tools.clone() else {

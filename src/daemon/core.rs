@@ -168,8 +168,9 @@ pub struct DaemonCore {
     pub(super) claimed_names: Arc<Mutex<std::collections::HashSet<std::path::PathBuf>>>,
     /// Videos looked up for the browser before a click (spec 1f).
     pub(super) saved_answers: Arc<SavedAnswers>,
-    /// Stops the browser's lookup still running when a newer one comes.
-    pub(super) hover_cancel: Arc<Mutex<Option<tokio::sync::watch::Sender<bool>>>>,
+    /// The browser's lookup still running: joined by a call for the same
+    /// video, stopped by a call for another.
+    pub(super) hover_running: Arc<Mutex<Option<crate::daemon::hover_lookup::RunningLookup>>>,
 }
 
 impl Default for DaemonCore {
@@ -272,7 +273,7 @@ impl DaemonCore {
             extractor_gate: Arc::default(),
             claimed_names: Arc::default(),
             saved_answers: Arc::default(),
-            hover_cancel: Arc::default(),
+            hover_running: Arc::default(),
         };
         if restored_changes {
             core.persist();

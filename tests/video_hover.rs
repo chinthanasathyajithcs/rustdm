@@ -373,3 +373,112 @@ async fn a_hover_leaves_the_hourly_yt_dlp_update_to_the_download() {
         .unwrap();
     assert_eq!(installed.version, "2026.11.14");
 }
+
+/// Wait until yt-dlp has been started `count` times.
+async fn wait_for_lookups(s: &Setup, count: usize) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while s.lookups() < count {
+        assert!(Instant::now() < deadline, "yt-dlp never started");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_second_look_up_while_the_first_runs_joins_it() {
+    let s = setup().await;
+    let slow = ToolResponse {
+        sleep_ms: 1_500,
+        ..page_answer(&s.page())
+    };
+    s.answer(vec![slow, page_answer(&s.page())]);
+    let core = s.core.clone();
+    let first_ask = s.ask("/watch");
+    let first = tokio::spawn(async move { core.look_up_for_hover(first_ask).await });
+    wait_for_lookups(&s, 1).await;
+
+    let second = s.core.look_up_for_hover(s.ask("/watch")).await;
+
+    assert!(second.is_ok(), "{second:?}");
+    assert!(first.await.unwrap().is_ok());
+    assert_eq!(s.lookups(), 1);
+}
+
+#[tokio::test]
+async fn a_download_added_while_its_look_up_runs_waits_for_it() {
+    let s = setup().await;
+    let slow = ToolResponse {
+        sleep_ms: 1_500,
+        ..page_answer(&s.page())
+    };
+    s.answer(vec![slow, page_answer(&s.page())]);
+    let core = s.core.clone();
+    let ask = s.ask("/watch");
+    let hover = tokio::spawn(async move { core.look_up_for_hover(ask).await });
+    wait_for_lookups(&s, 1).await;
+
+    let added = s
+        .core
+        .add_download(browser_add(&s, "/watch", Some("720-mp4")))
+        .unwrap();
+    let summary = wait_for_choice(&s.core, &added.id).await;
+
+    assert_eq!(chosen_id(&summary).as_deref(), Some("720-mp4"));
+    assert!(hover.await.unwrap().is_ok());
+    assert_eq!(s.lookups(), 1);
+}
+
+#[tokio::test]
+async fn a_yt_dlp_answer_is_not_used_for_a_link_that_turns_out_to_be_a_playlist() {
+    let world = VideoWorld::new().await;
+    let stream = Route::ok(MASTER).with_header("Content-Type", "application/vnd.apple.mpegurl");
+    let pages = TestServer::start_routes(vec![("/stream".to_string(), stream)]).await;
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let core = DaemonCore::with_store(QueueStore::in_dir(data.path()))
+        .unwrap()
+        .with_tools(Arc::clone(&world.store));
+    let link = pages.url().join("/stream").unwrap().to_string();
+    write_script(
+        &world.ytdlp.exe,
+        &ToolScript {
+            responses: vec![page_answer(&youtube_like(&pages.url()))],
+        },
+    );
+    let hover = core
+        .look_up_for_hover(LookUpParams {
+            url: link.clone(),
+            context: None,
+        })
+        .await
+        .unwrap();
+
+    // The download checks the link (no `page`), finds a playlist, and reads it.
+    let added = core
+        .add_download(AddDownloadParams {
+            url: link,
+            destination: Some(folder.path().to_path_buf()),
+            filename: None,
+            connections: Some(2),
+            max_bytes_per_sec: None,
+            context: None,
+            quality: None,
+            added_by: Some(AddedBy::Browser),
+            choice_id: None,
+            page: None,
+        })
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let choices = loop {
+        let summary = core.get_status(&added.id).unwrap();
+        if let Some(video) = summary.video.filter(|v| !v.choices.is_empty()) {
+            break video.choices;
+        }
+        assert!(Instant::now() < deadline, "{:?}", summary.status);
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    };
+
+    let from_hover: Vec<_> = hover.choices.iter().map(|c| c.id.clone()).collect();
+    let from_playlist: Vec<_> = choices.iter().map(|c| c.id.clone()).collect();
+    assert_eq!(from_playlist.len(), 2, "{from_playlist:?}");
+    assert_ne!(from_playlist, from_hover);
+}
