@@ -28,6 +28,8 @@ const FEED = 'Open the video you want, then try again.';
 const PLAYER_WAIT_MS = 3000;
 // A video looked up before the click is kept this long (spec 1f).
 export const SAVED_FOR_MS = 10 * 60_000;
+// rustdm gives a lookup 60 s (yt-dlp can be slow); the extension waits a little longer.
+export const LOOK_UP_WAIT_MS = 65_000;
 const isYouTube = (address) => {
   try {
     return /(^|\.)(youtube\.com|youtube-nocookie\.com)$/.test(new URL(address).hostname);
@@ -311,6 +313,7 @@ export function installVideo(deps) {
     const session = openSession({
       connect: (host) => chrome.runtime.connectNative(host),
       lastError: () => chrome.runtime.lastError,
+      timeoutMs: LOOK_UP_WAIT_MS,
     });
     const promise = collectCookies([resolved.url, sender.tab.url])
       .then((cookies) =>

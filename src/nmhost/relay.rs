@@ -136,7 +136,8 @@ async fn answer<S: Fn() -> io::Result<()>>(
         }
     };
     let id = request.id();
-    match tokio::time::timeout(request_timeout, handle(request, endpoint, spawn)).await {
+    let limit = time_limit(&request, request_timeout);
+    match tokio::time::timeout(limit, handle(request, endpoint, spawn)).await {
         Ok(reply) => reply,
         // Giving up does not undo an `add` the daemon is already acting on: it
         // may still finish after this reply, and the browser then fetches the
@@ -147,6 +148,18 @@ async fn answer<S: Fn() -> io::Result<()>>(
             None,
             "rdmd did not answer in time",
         ),
+    }
+}
+
+/// A lookup waits on yt-dlp, which can take far longer than other requests:
+/// it gets this many times the usual limit (60 s instead of 10 s).
+const LOOK_UP_TIMES: u32 = 6;
+
+/// How long `request` may take before the browser is told rdmd did not answer.
+fn time_limit(request: &HostRequest, usual: Duration) -> Duration {
+    match request {
+        HostRequest::LookUp { .. } => usual * LOOK_UP_TIMES,
+        _ => usual,
     }
 }
 
@@ -718,6 +731,16 @@ mod tests {
             trimmed_status(&summary(DownloadStatus::Active))["progress"],
             0.25
         );
+    }
+
+    #[test]
+    fn a_look_up_may_wait_longer_than_other_requests() {
+        let usual = Duration::from_secs(10);
+        let parse = |v: Value| HostRequest::parse(v.to_string().as_bytes()).unwrap();
+        let look_up = parse(json!({"type": "look_up", "id": 1, "url": "https://e.com/watch"}));
+        let ping = parse(json!({"type": "ping", "id": 2}));
+        assert_eq!(time_limit(&look_up, usual), Duration::from_secs(60));
+        assert_eq!(time_limit(&ping, usual), usual);
     }
 
     #[test]

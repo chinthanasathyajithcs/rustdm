@@ -1,7 +1,7 @@
 // video.js against a fake `chrome` (test/fake-chrome.js).
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { installVideo } from '../video.js';
+import { LOOK_UP_WAIT_MS, installVideo } from '../video.js';
 import { fakePort, makeChrome, settle } from './fake-chrome.js';
 
 const MiB = 1024 * 1024;
@@ -598,6 +598,15 @@ test('a peek looks the video up once and answers the label', async () => {
   await answer(native, 0, { ok: true, result: looked });
   assert.deepEqual(replies, [looked]);
   assert.equal(native.disconnected, true);
+});
+
+test('a lookup waits longer than rustdm does before giving up', async (t) => {
+  const { chrome } = install();
+  const timer = t.mock.method(globalThis, 'setTimeout');
+  await peek(chrome);
+  const waits = timer.mock.calls.map((call) => call.arguments[1]);
+  assert.ok(waits.includes(LOOK_UP_WAIT_MS), `${waits}`);
+  assert.ok(LOOK_UP_WAIT_MS > 60_000, 'rustdm gives a lookup 60 s');
 });
 
 test('a second peek of the same video sends nothing', async () => {
