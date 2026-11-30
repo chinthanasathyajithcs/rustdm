@@ -291,22 +291,57 @@ test('a YouTube box naming two videos names none', () => {
 // The hover lookup (spec 1f).
 test('lookup is due after 600 ms on the video', () => {
   assert.equal(h.LOOKUP_REST_MS, 600);
-  assert.equal(h.lookupDue({ restingSince: 1000, onBar: false, now: 1599, asked: false }), false);
-  assert.equal(h.lookupDue({ restingSince: 1000, onBar: false, now: 1600, asked: false }), true);
+  assert.equal(h.lookupDue({ restingSince: 1000, onBar: false, now: 1599, entry: null }), false);
+  assert.equal(h.lookupDue({ restingSince: 1000, onBar: false, now: 1600, entry: null }), true);
 });
 
 test('lookup is due after 200 ms on the bar', () => {
   assert.equal(h.BAR_LOOKUP_REST_MS, 200);
-  assert.equal(h.lookupDue({ restingSince: 1000, onBar: true, now: 1199, asked: false }), false);
-  assert.equal(h.lookupDue({ restingSince: 1000, onBar: true, now: 1200, asked: false }), true);
+  assert.equal(h.lookupDue({ restingSince: 1000, onBar: true, now: 1199, entry: null }), false);
+  assert.equal(h.lookupDue({ restingSince: 1000, onBar: true, now: 1200, entry: null }), true);
 });
 
 test('a quick pass is never due', () => {
-  assert.equal(h.lookupDue({ restingSince: null, onBar: false, now: 5000, asked: false }), false);
+  assert.equal(h.lookupDue({ restingSince: null, onBar: false, now: 5000, entry: null }), false);
 });
 
-test('due only once', () => {
-  assert.equal(h.lookupDue({ restingSince: 1000, onBar: false, now: 9000, asked: true }), false);
+test('due only once while asked or answered', () => {
+  const asked = { page: 'p', found: null };
+  const answered = { page: 'p', found: { choices: [{ id: 'a', label: 'A' }], default: 0 } };
+  assert.equal(h.lookupDue({ restingSince: 1000, onBar: false, now: 9000, entry: asked }), false);
+  assert.equal(h.lookupDue({ restingSince: 1000, onBar: false, now: 9000, entry: answered }), false);
+});
+
+test('a stopped lookup is asked again only on a new rest', () => {
+  const stopped = { page: 'p', found: null, stoppedAt: 5000 };
+  // The pointer has rested since before it was stopped: no re-ask loop.
+  assert.equal(h.lookupDue({ restingSince: 1000, onBar: false, now: 9000, entry: stopped }), false);
+  assert.equal(h.lookupDue({ restingSince: 6000, onBar: false, now: 6599, entry: stopped }), false);
+  assert.equal(h.lookupDue({ restingSince: 6000, onBar: false, now: 6600, entry: stopped }), true);
+});
+
+test('a failed lookup is asked again after a minute', () => {
+  assert.equal(h.RETRY_FAILED_MS, 60_000);
+  const failed = { page: 'p', found: null, failedAt: 5000 };
+  assert.equal(h.lookupDue({ restingSince: 1000, onBar: false, now: 64_999, entry: failed }), false);
+  assert.equal(h.lookupDue({ restingSince: 1000, onBar: false, now: 65_000, entry: failed }), true);
+  assert.equal(h.lookupDue({ restingSince: null, onBar: false, now: 99_000, entry: failed }), false);
+});
+
+test('a peek reply becomes the video entry', () => {
+  const found = { choices: [{ id: '1080-mp4', label: '1080p' }], default: 0 };
+  const entry = h.entryAfterPeek('p', found, 7000);
+  assert.equal(entry.found, found);
+  assert.deepEqual({ ...entry }, { page: 'p', found });
+  assert.deepEqual({ ...h.entryAfterPeek('p', { stopped: true }, 7000) }, { page: 'p', found: null, stoppedAt: 7000 });
+  assert.deepEqual({ ...h.entryAfterPeek('p', null, 7000) }, { page: 'p', found: null, failedAt: 7000 });
+  assert.deepEqual({ ...h.entryAfterPeek('p', { choices: [] }, 7000) }, { page: 'p', found: null, failedAt: 7000 });
+});
+
+test('the spoken bar label follows the shown text', () => {
+  const found = { choices: [{ id: '1080-mp4', label: '1080p', size_bytes: 52 * 1024 * 1024 }], default: 0 };
+  assert.equal(h.barSpoken(found), 'Download 1080p · 52.0 MiB with rustdm');
+  assert.equal(h.barSpoken(null), 'Download this video with rustdm');
 });
 
 const looked = (choice) => ({ title: 'A', choices: [choice, { id: 'audio-m4a', label: 'Audio only' }], default: 0 });
@@ -334,4 +369,42 @@ test('an answer from another page address is not used', () => {
   assert.equal(h.answerOn(entry, 'https://www.youtube.com/watch?v=A'), entry);
   assert.equal(h.answerOn(entry, 'https://www.youtube.com/watch?v=B'), null);
   assert.equal(h.answerOn(undefined, 'https://www.youtube.com/watch?v=A'), null);
+});
+
+// "Off on this site" (the bar's ✕ menu and the panel's list).
+const list = (value) => [...value];
+
+test('a site is the host name without a leading www', () => {
+  assert.equal(h.siteOf('www.youtube.com'), 'youtube.com');
+  assert.equal(h.siteOf('youtube.com'), 'youtube.com');
+  assert.equal(h.siteOf('m.youtube.com'), 'm.youtube.com');
+  assert.equal(h.siteOf('WWW.Example.COM'), 'example.com');
+  assert.equal(h.siteOf(''), '');
+});
+
+test('turning a site off adds it once, newest last', () => {
+  assert.deepEqual(list(h.withSiteOff([], 'a.com')), ['a.com']);
+  assert.deepEqual(list(h.withSiteOff(['a.com', 'b.com'], 'a.com')), ['b.com', 'a.com']);
+  assert.deepEqual(list(h.withSiteOff(['a.com'], '')), ['a.com']);
+});
+
+test('at most 200 sites are kept; the oldest goes', () => {
+  assert.equal(h.MAX_OFF_SITES, 200);
+  const full = Array.from({ length: 200 }, (_, i) => `s${i}.com`);
+  const next = list(h.withSiteOff(full, 'new.com'));
+  assert.equal(next.length, 200);
+  assert.equal(next[0], 's1.com');
+  assert.equal(next.at(-1), 'new.com');
+});
+
+test('turning a site back on removes it, and the input is left as it was', () => {
+  const before = ['a.com', 'b.com'];
+  assert.deepEqual(list(h.withSiteOn(before, 'a.com')), ['b.com']);
+  assert.deepEqual(before, ['a.com', 'b.com']);
+});
+
+test('the bar is off on a listed site, whatever the www', () => {
+  assert.equal(h.isSiteOff(['youtube.com'], 'www.youtube.com'), true);
+  assert.equal(h.isSiteOff(['youtube.com'], 'm.youtube.com'), false);
+  assert.equal(h.isSiteOff('not a list', 'youtube.com'), false);
 });
