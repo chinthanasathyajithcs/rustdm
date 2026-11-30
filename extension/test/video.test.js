@@ -678,6 +678,32 @@ test('a list open with an answer shows the list at once', async () => {
   assert.equal(lastNative(chrome).posted[0].choice_id, '720-mp4');
 });
 
+test('a peek stopped by a newer lookup says so', async () => {
+  const { chrome } = install();
+  const replies = await peek(chrome);
+  await answer(lookUps(chrome)[0], 0, { ok: false, error: { kind: 'lookup_failed', message: 'cancelled' } });
+  assert.deepEqual(replies, [{ stopped: true }]);
+});
+
+test('a peek that found nothing answers null', async () => {
+  const { chrome } = install();
+  const replies = await peek(chrome);
+  await answer(lookUps(chrome)[0], 0, { ok: false, error: { kind: 'lookup_failed', message: 'No video found on this page.' } });
+  assert.deepEqual(replies, [null]);
+});
+
+test('a list open while the lookup runs waits for it and shows the list', async () => {
+  const { chrome } = install();
+  await peek(chrome);
+  const card = await openCard(chrome, { message: { type: 'open', currentSrc: '', mode: 'list' } });
+  assert.equal(chrome.state.nativePorts.length, 1, 'no second lookup and no add');
+  await answer(lookUps(chrome)[0], 0, { ok: true, result: looked });
+  const shown = views(card).at(-1);
+  assert.equal(shown.phase, 'choosing');
+  assert.equal(shown.choices.length, 2);
+  assert.equal(lookUps(chrome).length, 1);
+});
+
 test('a new page in the tab drops its answers', async () => {
   const { chrome } = install();
   await peek(chrome);
