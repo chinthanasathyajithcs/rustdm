@@ -1,5 +1,6 @@
 //! What the TUI asks for: a daemon call, or quitting.
 
+use crate::mcp::install::ClaudeApp;
 use std::path::PathBuf;
 
 use crate::ipc::protocol::{
@@ -15,6 +16,8 @@ pub enum Action {
     /// Pick the quality (and folder and name) of a video waiting for one.
     ChooseQuality(ChooseQualityParams),
     Pause(String),
+    /// Start a download that waits for the user's OK.
+    Allow(String),
     Resume(String),
     /// Stop a download for good; `delete_files` also removes its partial files.
     Cancel {
@@ -41,5 +44,14 @@ pub enum Action {
     OpenFolder(PathBuf),
     /// Move a download one place up or down the queue.
     Move(String, QueuePosition),
+    /// Set Claude up to use this rdm, or remove it (done here, not by rdmd).
+    Claude(ClaudeApp, ClaudeOp),
     Quit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClaudeOp {
+    /// Set up, or point an out-of-date setup at this rdm.
+    SetUp,
+    Remove,
 }

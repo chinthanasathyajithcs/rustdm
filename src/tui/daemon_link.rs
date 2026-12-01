@@ -4,8 +4,10 @@
 use crate::ipc::client::{ClientError, DaemonClient};
 use crate::ipc::protocol::{AddDownloadParams, DownloadSummary, QueuePosition, TelemetryTick};
 use crate::ipc::transport::IpcEndpoint;
+use crate::mcp::install::ClaudeApp;
 use crate::tools::display::tool_label;
 use crate::tui::action::Action;
+use crate::tui::action::ClaudeOp;
 use crate::tui::format::{format_speed_cap, status_label};
 use crate::tui::open_folder::open_folder;
 use crate::tui::state::{App, Screen};
@@ -126,6 +128,10 @@ pub(crate) async fn perform(
                 not_added: Vec::new(),
             });
     }
+    // Setting Claude up edits Claude's own files; rdmd is not involved.
+    if let Action::Claude(which, op) = action {
+        return Ok(message(claude_setup(*which, *op)));
+    }
     let Some(conn) = client.as_mut() else {
         return Err(ClientError::NotRunning.into());
     };
@@ -139,6 +145,7 @@ pub(crate) async fn perform(
             });
         }
         Action::Pause(id) => conn.pause(id).await?,
+        Action::Allow(id) => conn.allow(id).await?,
         Action::Resume(id) => conn.resume(id).await?,
         Action::Cancel { id, delete_files } => conn.cancel(id, *delete_files).await?,
         Action::SetSpeed {
@@ -188,9 +195,25 @@ pub(crate) async fn perform(
                 position_word(*position)
             )));
         }
-        Action::Quit | Action::OpenFolder(_) => return Ok(Outcome::default()),
+        Action::Quit | Action::OpenFolder(_) | Action::Claude(..) => return Ok(Outcome::default()),
     };
     Ok(changed(&summary))
+}
+
+/// Set Claude Desktop or Claude Code up for this rdm, or remove rustdm from it.
+fn claude_setup(which: ClaudeApp, op: ClaudeOp) -> String {
+    use crate::mcp::install::{self, Places, RealClaudeCli};
+    let places = Places::from_env();
+    let lines = match (which, op, install::this_rdm()) {
+        (_, ClaudeOp::SetUp, Err(e)) => vec![format!("Couldn't find this rdm: {e}")],
+        (ClaudeApp::Desktop, ClaudeOp::SetUp, Ok(exe)) => install::install_desktop(&places, &exe),
+        (ClaudeApp::Code, ClaudeOp::SetUp, Ok(exe)) => {
+            install::install_code(&places, &RealClaudeCli, &exe)
+        }
+        (ClaudeApp::Desktop, ClaudeOp::Remove, _) => install::uninstall_desktop(&places),
+        (ClaudeApp::Code, ClaudeOp::Remove, _) => install::uninstall_code(&places, &RealClaudeCli),
+    };
+    lines.join(" ")
 }
 
 /// Add each download in turn. When some fail, the error lists the links that

@@ -5,6 +5,7 @@ use crate::daemon::core::MAX_ACTIVE_LIMIT;
 use crate::dirs::{full_folder, home_dir};
 use crate::engine::MAX_CONNECTIONS;
 use crate::ipc::protocol::{SetDefaultsParams, SetLimitsParams, ToolName};
+use crate::mcp::install::ClaudeApp;
 use crate::tui::action::Action;
 use crate::tui::daemon_link::ActionError;
 use crate::tui::format::format_speed_cap;
@@ -13,6 +14,7 @@ use crate::tui::state::App;
 use crate::tui::theme;
 use crate::tui::widgets::text_field::TextField;
 use crate::units::{parse_count, parse_speed};
+use claude_rows::{claude_key, claude_value, render_claude_notes};
 use ratatui::crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, MouseButton, MouseEventKind,
 };
@@ -23,6 +25,7 @@ use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::Frame;
 use tool_rows::{render_tool_notes, tool_value};
 
+mod claude_rows;
 mod tool_rows;
 
 /// Columns before a field's label, and the label column's width.
@@ -42,6 +45,9 @@ pub enum SettingsField {
     YtDlp,
     Ffmpeg,
     Deno,
+    /// Whether Claude is set up to use rustdm; these rows take `i`, `u` and `x`.
+    ClaudeDesktop,
+    ClaudeCode,
 }
 
 /// The groups of fields, in the order they are drawn.
@@ -50,16 +56,18 @@ enum Group {
     Limits,
     NewDownloads,
     Tools,
+    Claude,
 }
 
-const GROUPS: [(&str, Group); 3] = [
+const GROUPS: [(&str, Group); 4] = [
     ("Limits", Group::Limits),
     ("New downloads", Group::NewDownloads),
     ("Tools", Group::Tools),
+    ("Claude", Group::Claude),
 ];
 
 impl SettingsField {
-    pub const ALL: [SettingsField; 8] = [
+    pub const ALL: [SettingsField; 10] = [
         SettingsField::MaxActive,
         SettingsField::TotalSpeed,
         SettingsField::Folder,
@@ -68,6 +76,8 @@ impl SettingsField {
         SettingsField::YtDlp,
         SettingsField::Ffmpeg,
         SettingsField::Deno,
+        SettingsField::ClaudeDesktop,
+        SettingsField::ClaudeCode,
     ];
 
     pub fn label(self) -> &'static str {
@@ -80,6 +90,8 @@ impl SettingsField {
             SettingsField::YtDlp => "yt-dlp",
             SettingsField::Ffmpeg => "ffmpeg",
             SettingsField::Deno => "deno",
+            SettingsField::ClaudeDesktop => "Claude Desktop",
+            SettingsField::ClaudeCode => "Claude Code",
         }
     }
 
@@ -89,7 +101,11 @@ impl SettingsField {
             SettingsField::Connections => format!("1 to {MAX_CONNECTIONS}"),
             SettingsField::Folder => "A full path; created when a download needs it".into(),
             SettingsField::TotalSpeed | SettingsField::Speed => SPEED_HINT.into(),
-            SettingsField::YtDlp | SettingsField::Ffmpeg | SettingsField::Deno => String::new(),
+            SettingsField::YtDlp
+            | SettingsField::Ffmpeg
+            | SettingsField::Deno
+            | SettingsField::ClaudeDesktop
+            | SettingsField::ClaudeCode => String::new(),
         }
     }
 
@@ -104,7 +120,22 @@ impl SettingsField {
                 Group::NewDownloads
             }
             SettingsField::YtDlp | SettingsField::Ffmpeg | SettingsField::Deno => Group::Tools,
+            SettingsField::ClaudeDesktop | SettingsField::ClaudeCode => Group::Claude,
         }
+    }
+
+    /// The Claude app this row is about, for the two Claude rows.
+    pub fn claude(self) -> Option<ClaudeApp> {
+        match self {
+            SettingsField::ClaudeDesktop => Some(ClaudeApp::Desktop),
+            SettingsField::ClaudeCode => Some(ClaudeApp::Code),
+            _ => None,
+        }
+    }
+
+    /// Rows that are not values to type: the tools and Claude.
+    fn is_editable(self) -> bool {
+        self.tool().is_none() && self.claude().is_none()
     }
 
     /// The tool this row is about, for the three tool rows.
@@ -175,6 +206,9 @@ fn current_value(app: &App, field: SettingsField) -> Option<String> {
         SettingsField::Connections => defaults.map(|d| d.connections.to_string()),
         SettingsField::Speed => defaults.map(|d| format_speed_cap(d.max_bytes_per_sec)),
         SettingsField::YtDlp | SettingsField::Ffmpeg | SettingsField::Deno => None,
+        SettingsField::ClaudeDesktop | SettingsField::ClaudeCode => {
+            field.claude().map(|which| claude_value(app, which))
+        }
     }
 }
 
@@ -226,6 +260,10 @@ fn on_key(app: &mut App, key: &KeyEvent) -> Option<Action> {
         KeyCode::Up | KeyCode::Char('k') => select(app, -1),
         KeyCode::Down | KeyCode::Char('j') => select(app, 1),
         KeyCode::Enter => start_editing(app),
+        KeyCode::Char(c @ ('i' | 'u' | 'x')) if app.settings.selected.claude().is_some() => {
+            let which = app.settings.selected.claude()?;
+            return claude_key(app, which, c);
+        }
         KeyCode::Char('u') => return app.settings.selected.tool().map(Action::UpdateTool),
         KeyCode::Char('b') => return app.settings.selected.tool().map(Action::RollbackTool),
         _ => {}
@@ -240,8 +278,8 @@ fn select(app: &mut App, delta: isize) {
 }
 
 fn start_editing(app: &mut App) {
-    // A tool row is not a value to type.
-    if app.settings.selected.tool().is_some() {
+    // A tool or Claude row is not a value to type.
+    if !app.settings.selected.is_editable() {
         return;
     }
     let value = current_value(app, app.settings.selected).unwrap_or_default();
@@ -297,6 +335,9 @@ fn parse_field(field: SettingsField, text: &str) -> Result<Action, String> {
         SettingsField::YtDlp | SettingsField::Ffmpeg | SettingsField::Deno => {
             return Err("Tools are updated with u, not edited".to_string())
         }
+        SettingsField::ClaudeDesktop | SettingsField::ClaudeCode => {
+            return Err("Claude is set up with i, not edited".to_string())
+        }
     })
 }
 
@@ -345,6 +386,9 @@ fn render_field_block(
     let selected = field == app.settings.selected;
     if let Some(tool) = field.tool() {
         render_tool_notes(frame, app, tool, selected, inner, y);
+    }
+    if let Some(which) = field.claude() {
+        render_claude_notes(frame, app, which, selected, inner, y);
     }
     if selected && app.settings.is_editing() {
         let under = match &app.settings.error {

@@ -188,6 +188,8 @@ pub struct App {
     /// Index of the first visible table row.
     pub table_offset: usize,
     pub notice: Option<Notice>,
+    /// Where Claude is set up to use rustdm (the Settings screen's Claude rows).
+    pub claude: Vec<crate::mcp::install::PlaceReport>,
     /// Every notice shown, oldest first, up to `NOTICE_HISTORY`.
     pub history: VecDeque<Notice>,
     pub hits: HitMap,
@@ -214,6 +216,7 @@ impl Default for App {
             own_adds: HashSet::new(),
             table_offset: 0,
             notice: None,
+            claude: Vec::new(),
             history: VecDeque::new(),
             hits: HitMap::default(),
         }
@@ -332,6 +335,14 @@ impl App {
         self.ticks.insert(tick.id.clone(), tick);
     }
 
+    /// Read again where Claude is set up to use this rdm (Settings → Claude).
+    pub fn refresh_claude(&mut self) {
+        use crate::mcp::install::{self, Places};
+        if let Ok(exe) = install::this_rdm() {
+            self.claude = install::status(&Places::from_env(), &exe);
+        }
+    }
+
     pub fn notify(&mut self, text: impl Into<String>, is_error: bool) {
         let notice = Notice {
             text: text.into(),
@@ -399,6 +410,17 @@ impl App {
 }
 
 /// Builders shared by the TUI's unit tests.
+/// The start-up notice when Claude still points to an old rdm (spec MCP1, 6.3).
+pub fn claude_notice(reports: &[crate::mcp::install::PlaceReport]) -> Option<&'static str> {
+    use crate::mcp::install::PlaceState;
+    reports
+        .iter()
+        .any(|r| matches!(r.state, PlaceState::Stale { .. }))
+        .then_some(
+            "Claude's rustdm setup points to an old rdm. Fix it in Settings (s), under Claude.",
+        )
+}
+
 #[cfg(test)]
 pub(crate) mod test_support {
     use super::*;

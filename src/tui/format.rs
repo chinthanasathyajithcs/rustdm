@@ -1,4 +1,4 @@
-use crate::ipc::protocol::{DownloadStatus, DownloadSummary};
+use crate::ipc::protocol::{AddedBy, DownloadStatus, DownloadSummary, WaitReason};
 use crate::tui::theme;
 use ratatui::text::Span;
 
@@ -33,7 +33,27 @@ pub fn step_text(d: &DownloadSummary) -> Option<String> {
     match (&d.step, d.status) {
         (Some(step), _) => Some(step.clone()),
         (None, DownloadStatus::Choosing) => Some("Choose a quality (Enter)".to_string()),
+        (None, DownloadStatus::Waiting) => Some(waiting_text(d)),
         (None, _) => None,
+    }
+}
+
+/// "Waiting for your OK (D:\Games)", "Waiting for your OK (local network)".
+pub fn waiting_text(d: &DownloadSummary) -> String {
+    let why = match &d.wait_reason {
+        Some(WaitReason::OutsideFolder { folder }) => folder.display().to_string(),
+        Some(WaitReason::LocalNetwork { .. }) => "local network".to_string(),
+        None => "Enter".to_string(),
+    };
+    format!("Waiting for your OK ({why})")
+}
+
+/// The name as the list shows it: an AI's download is marked "AI ".
+pub fn display_name(d: &DownloadSummary) -> String {
+    if d.added_by == Some(AddedBy::Ai) {
+        format!("AI {}", d.filename)
+    } else {
+        d.filename.clone()
     }
 }
 
@@ -115,7 +135,7 @@ pub fn format_row(d: &DownloadSummary) -> String {
         status_label(d.status),
         progress,
         format_speed(d.speed_bps),
-        d.filename
+        display_name(d)
     );
     if d.max_bytes_per_sec > 0 {
         row.push_str(&format!(
@@ -145,6 +165,26 @@ mod tests {
     fn choosing_rows_say_choose() {
         assert_eq!(status_label(DownloadStatus::Choosing), "choose");
         assert_eq!(status_label(DownloadStatus::Waiting), "wait");
+    }
+
+    #[test]
+    fn an_ai_download_is_marked_and_a_waiting_one_says_why() {
+        use crate::ipc::protocol::{AddedBy, WaitReason};
+        let mut d = crate::tui::state::test_support::summary("dl_1", DownloadStatus::Waiting);
+        d.added_by = Some(AddedBy::Ai);
+        d.wait_reason = Some(WaitReason::OutsideFolder {
+            folder: std::path::PathBuf::from(r"D:\Games"),
+        });
+        assert_eq!(display_name(&d), format!("AI {}", d.filename));
+        assert!(format_row(&d).contains(&format!("AI {}", d.filename)));
+        assert_eq!(
+            step_text(&d).as_deref(),
+            Some(r"Waiting for your OK (D:\Games)")
+        );
+        d.wait_reason = Some(WaitReason::LocalNetwork {
+            host: "nas.local".to_string(),
+        });
+        assert_eq!(waiting_text(&d), "Waiting for your OK (local network)");
         let summary = crate::tui::state::test_support::summary("dl_1", DownloadStatus::Choosing);
         let row = format_row(&summary);
         assert!(row.contains("choose "), "{row}");

@@ -1,7 +1,9 @@
 //! The downloads table, and the progress bar and size text it shares.
 
 use crate::ipc::protocol::DownloadSummary;
-use crate::tui::format::{format_bytes, format_eta, format_speed, fraction_done, status_span};
+use crate::tui::format::{
+    display_name, format_bytes, format_eta, format_speed, fraction_done, status_span,
+};
 use crate::tui::state::App;
 use crate::tui::theme;
 use ratatui::layout::{Constraint, Rect};
@@ -64,7 +66,7 @@ impl Column {
     fn cell(self, d: &DownloadSummary, bar_width: usize, stalled: bool) -> Cell<'static> {
         match self {
             Column::Id => Cell::from(d.id.clone()),
-            Column::Name => Cell::from(d.filename.clone()),
+            Column::Name => Cell::from(display_name(d)),
             Column::Status => Cell::from(status_span(d.status, stalled)),
             Column::Progress => Cell::from(Line::from(progress_spans(
                 fraction_done(d),

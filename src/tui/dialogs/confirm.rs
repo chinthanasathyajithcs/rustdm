@@ -1,7 +1,7 @@
 //! Questions with a few one-key answers: cancelling a download, stopping rdmd.
 
 use super::{dialog_area, draw_box, put, render_buttons, DialogResult, DialogTarget};
-use crate::ipc::protocol::DownloadSummary;
+use crate::ipc::protocol::{DownloadSummary, WaitReason};
 use crate::tui::action::Action;
 use crate::tui::daemon_link::ActionError;
 use crate::tui::theme;
@@ -47,6 +47,27 @@ impl ConfirmDialog {
                 choice('y', "Cancel", cancel(false)),
                 choice('d', "Cancel and delete partial files", cancel(true)),
                 choice('n', "Keep it", None),
+            ],
+        )
+    }
+
+    /// "Allow this download into D:\Games?" for a download that waits for the user's OK.
+    pub fn allow(summary: &DownloadSummary) -> Self {
+        let question = match &summary.wait_reason {
+            Some(WaitReason::OutsideFolder { folder }) => {
+                format!("Allow this download into {}?", folder.display())
+            }
+            Some(WaitReason::LocalNetwork { host }) => {
+                format!("Allow this download from {host}?")
+            }
+            None => format!("Allow {} ({})?", summary.id, summary.filename),
+        };
+        Self::new(
+            "Allow download",
+            question,
+            vec![
+                choice('y', "Allow", Some(Action::Allow(summary.id.clone()))),
+                choice('n', "Not now", None),
             ],
         )
     }

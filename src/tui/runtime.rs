@@ -29,6 +29,10 @@ pub async fn run_app<B: Backend>(
     // keys have a download to act on.
     refresh(&mut client, endpoint, &mut app).await;
     refresh_timer.tick().await;
+    app.refresh_claude();
+    if let Some(text) = crate::tui::state::claude_notice(&app.claude) {
+        app.notify(text, false);
+    }
 
     let result = loop {
         if let Err(e) = terminal.draw(|frame| screens::render(frame, &mut app)) {
@@ -44,6 +48,9 @@ pub async fn run_app<B: Backend>(
                         let result = perform(&mut client, &action).await;
                         let stopped = action == Action::StopDaemon && result.is_ok();
                         app.apply_outcome(result);
+                        if matches!(action, Action::Claude(..)) {
+                            app.refresh_claude();
+                        }
                         if stopped {
                             break Ok(());
                         }
