@@ -169,7 +169,8 @@ async fn an_ai_download_outside_the_download_folder_waits_without_a_slot() {
     assert_eq!(
         added.wait_reason,
         Some(WaitReason::OutsideFolder {
-            folder: elsewhere.path().to_path_buf()
+            // Shown worked out: on Windows a short name such as RUNNER~1 becomes the full one.
+            folder: rustdm::daemon::ai_rules::normalise(elsewhere.path())
         })
     );
     tokio::time::sleep(Duration::from_millis(200)).await;
