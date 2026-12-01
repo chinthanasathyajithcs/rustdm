@@ -29,3 +29,4 @@ pub mod units;
 pub mod video;
 pub mod worker;
 pub mod writer;
+pub mod zone_mark;

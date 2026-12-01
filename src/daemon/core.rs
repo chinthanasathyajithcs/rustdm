@@ -870,6 +870,13 @@ impl DaemonCore {
             let mut rec = record.lock().unwrap();
             let had_cookies = rec.has_cookies;
             rec.apply_outcome(outcome);
+            if rec.status == DownloadStatus::Completed {
+                if let Some(path) = &rec.output {
+                    if let Err(e) = crate::zone_mark::mark_from_internet(path, &rec.url) {
+                        tracing::debug!(id = %rec.id, "no from-the-internet mark: {e}");
+                    }
+                }
+            }
             if rec.delete_on_stop {
                 rec.delete_partial_files();
                 rec.delete_on_stop = false;
