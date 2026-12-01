@@ -500,6 +500,9 @@ pub enum WaitReason {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkCheckParams {
     pub url: String,
+    /// Asked for an AI: a link on the home network is not opened (`kind: local`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ai: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -509,6 +512,8 @@ pub enum LinkKind {
     Video,
     Page,
     Unreachable,
+    /// On this computer or the home network; not opened without the user's OK.
+    Local,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

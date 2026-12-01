@@ -9,6 +9,16 @@ use url::{Host, Url};
 
 pub const NO_SIGN_IN: &str = "AI downloads never carry a browser sign-in";
 pub const BLOCKED_FOLDER: &str = "AI downloads can't go into this folder";
+pub const NETWORK_PATH: &str =
+    "AI downloads can't go to a network path; ask the user for a folder on this computer";
+
+/// A `\\server\share`, `//server/share`, `\\?\UNC\…` or `\\.\device` path.
+/// Looking at one makes Windows connect to the server, so it is refused by
+/// its text alone.
+pub fn is_network_path(path: &Path) -> bool {
+    let text = path.to_string_lossy();
+    text.starts_with(r"\\") || text.starts_with("//")
+}
 
 /// An AI download may carry a Referer, a User-Agent and a page title, but no cookies.
 pub fn refuse_sign_in(ctx: &RequestContext) -> Result<(), String> {

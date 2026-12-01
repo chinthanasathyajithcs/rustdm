@@ -1,7 +1,7 @@
 //! `link.check`: what a link is (a file, a video, a web page, or out of reach)
 //! without adding a download (spec MCP1, section 4.4). Never sends a sign-in.
 
-use super::DaemonCore;
+use super::{ai_rules, DaemonCore};
 use crate::error::Error;
 use crate::ipc::protocol::{LinkCheck, LinkCheckParams, LinkKind, LookUpParams, RpcError};
 use crate::probe::probe;
@@ -12,6 +12,14 @@ impl DaemonCore {
     pub async fn check_link(&self, params: LinkCheckParams) -> Result<LinkCheck, RpcError> {
         let url = Url::parse(&params.url)
             .map_err(|e| RpcError::invalid_params(format!("Invalid URL: {e}")))?;
+        if params.ai && !self.ai_rules.local_network_ok {
+            if let Some(host) = ai_rules::local_host(&url) {
+                return Ok(LinkCheck {
+                    name: Some(host),
+                    ..empty(LinkKind::Local)
+                });
+            }
+        }
         let found = match probe(&self.client, &url).await {
             Ok(found) => found,
             Err(Error::LinkExpired { status }) => {
@@ -34,6 +42,10 @@ impl DaemonCore {
                     video: Some(video),
                     ..empty(LinkKind::Video)
                 },
+                // A browser hover stopped this lookup: not an answer about the link.
+                Err(e) if e.message == "cancelled" => {
+                    unreachable("the video lookup was interrupted; check the link again".into())
+                }
                 Err(e) => LinkCheck {
                     error: Some(e.message),
                     ..empty(LinkKind::Page)

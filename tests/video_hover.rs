@@ -497,6 +497,7 @@ async fn a_link_check_finds_the_video_and_an_ai_download_reuses_its_lookup() {
     let check = core
         .check_link(LinkCheckParams {
             url: s.url("/watch"),
+            ai: false,
         })
         .await
         .unwrap();
@@ -525,6 +526,7 @@ async fn a_link_check_of_a_playlist_lists_its_qualities() {
         .core
         .check_link(LinkCheckParams {
             url: s.url("/m/master.m3u8"),
+            ai: false,
         })
         .await
         .unwrap();

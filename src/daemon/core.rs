@@ -123,7 +123,7 @@ pub(super) struct AiRuleSettings {
     /// The system folders AI downloads may never go into.
     blocked: Vec<std::path::PathBuf>,
     /// The home-network rule is off (tests: their server runs on 127.0.0.1).
-    local_network_ok: bool,
+    pub(super) local_network_ok: bool,
 }
 
 impl Default for AiRuleSettings {
@@ -148,6 +148,7 @@ fn refuse_unless_open(state: &DaemonState, url: &str) -> Result<(), RpcError> {
             DownloadStatus::Active
                 | DownloadStatus::Queued
                 | DownloadStatus::Pausing
+                | DownloadStatus::Waiting
                 | DownloadStatus::Choosing
         );
         if task.url == url && unfinished {
@@ -392,7 +393,7 @@ impl DaemonCore {
         }
 
         let asked_folder = params.destination.clone();
-        let directory = params
+        let mut directory = params
             .destination
             .clone()
             .unwrap_or_else(|| defaults.folder.clone());
@@ -400,7 +401,12 @@ impl DaemonCore {
             Some(AddedBy::Ai) => self.ai_wait(&params, &directory, &defaults.folder)?,
             _ => None,
         };
-        check_download_folder(&directory)?;
+        match &wait {
+            // Not touched until the user allows it (spec MCP1, 4.3): the folder
+            // is checked then. It is kept worked out, as the user is shown it.
+            Some(WaitReason::OutsideFolder { folder }) => directory = folder.clone(),
+            _ => check_download_folder(&directory)?,
+        }
         let validated = params.context.as_ref().map(sign_in::validate).transpose()?;
         // Turn the add away before paying for a client when it will be turned away anyway.
         self.refuse_unless_open_for(&params.url)?;
@@ -467,11 +473,15 @@ impl DaemonCore {
         if let Some(context) = &params.context {
             ai_rules::refuse_sign_in(context).map_err(RpcError::invalid_params)?;
         }
+        // Before anything looks at the path: Windows would connect to the server.
+        if ai_rules::is_network_path(directory) {
+            return Err(RpcError::invalid_params(ai_rules::NETWORK_PATH));
+        }
         let rules = &self.ai_rules;
         match ai_rules::folder_verdict(directory, download_folder, &rules.blocked) {
             FolderVerdict::Blocked => Err(RpcError::invalid_params(ai_rules::BLOCKED_FOLDER)),
             FolderVerdict::Outside => Ok(Some(WaitReason::OutsideFolder {
-                folder: directory.to_path_buf(),
+                folder: ai_rules::normalise(directory),
             })),
             FolderVerdict::Inside if rules.local_network_ok => Ok(None),
             FolderVerdict::Inside => Ok(Url::parse(&params.url)
@@ -500,6 +510,9 @@ impl DaemonCore {
             let mut task = task_lock.lock().unwrap();
             if task.status != DownloadStatus::Waiting {
                 return Err(RpcError::invalid_params(format!("{id} is not waiting")));
+            }
+            if matches!(task.wait_reason, Some(WaitReason::OutsideFolder { .. })) {
+                check_download_folder(&task.directory)?;
             }
             task.wait_reason = None;
             task.requeue();
@@ -634,6 +647,10 @@ impl DaemonCore {
                 | DownloadStatus::Retrying
                 | DownloadStatus::Cancelled => {
                     task.requeue();
+                    // Only `download.allow` ends a wait for the user's OK.
+                    if task.wait_reason.is_some() {
+                        task.status = DownloadStatus::Waiting;
+                    }
                     // The user's `r` lets a video's links be refreshed again.
                     if let Some(plan) = task.video.as_mut() {
                         plan.refreshes.clear();

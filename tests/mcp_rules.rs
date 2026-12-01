@@ -4,8 +4,8 @@
 use rustdm::daemon::queue_store::QueueStore;
 use rustdm::daemon::DaemonCore;
 use rustdm::ipc::protocol::{
-    AddDownloadParams, AddedBy, DownloadStatus, DownloadSummary, LinkCheckParams, LinkKind,
-    SetDefaultsParams, WaitReason, CODE_INVALID_PARAMS,
+    AddDownloadParams, AddedBy, CancelDownloadParams, DownloadStatus, DownloadSummary,
+    LinkCheckParams, LinkKind, SetDefaultsParams, WaitReason, CODE_INVALID_PARAMS,
 };
 use rustdm::request_context::{ContextCookie, RequestContext};
 use rustdm::testing::{pattern_bytes, Mode, TestServer};
@@ -275,6 +275,7 @@ async fn a_link_check_describes_a_file_and_adds_nothing() {
         .core
         .check_link(LinkCheckParams {
             url: url.to_string(),
+            ai: false,
         })
         .await
         .unwrap();
@@ -293,6 +294,7 @@ async fn a_link_check_says_a_sign_in_link_is_unreachable_with_its_status() {
         .core
         .check_link(LinkCheckParams {
             url: server.url().to_string(),
+            ai: false,
         })
         .await
         .unwrap();
@@ -312,8 +314,119 @@ async fn a_link_check_of_a_web_page_without_a_video_says_page() {
         .core
         .check_link(LinkCheckParams {
             url: server.url().to_string(),
+            ai: false,
         })
         .await
         .unwrap();
     assert_eq!(check.kind, LinkKind::Page);
+}
+
+#[tokio::test]
+async fn cancel_then_resume_of_a_waiting_download_waits_again() {
+    let s = setup();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let core = ai_core(&s, Vec::new(), false);
+    let server = TestServer::start(pattern_bytes(4096), Mode::Normal).await;
+    let added = core
+        .add_download(ai(
+            server.url().as_str(),
+            Some(elsewhere.path().to_path_buf()),
+        ))
+        .unwrap();
+    core.cancel_download(CancelDownloadParams {
+        id: added.id.clone(),
+        delete_partial: true,
+    })
+    .unwrap();
+    let back = core.resume_download(&added.id).unwrap();
+    assert_eq!(back.status, DownloadStatus::Waiting, "only allow starts it");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(server.requests().is_empty(), "nothing was fetched");
+}
+
+#[tokio::test]
+async fn an_ai_download_to_a_network_path_is_refused_without_touching_it() {
+    let s = setup();
+    let core = ai_core(&s, Vec::new(), false);
+    for folder in [
+        r"\\attacker.example\share",
+        "//attacker.example/share",
+        r"\\?\UNC\host\share",
+    ] {
+        let err = core
+            .add_download(ai("https://example.com/a.bin", Some(PathBuf::from(folder))))
+            .unwrap_err();
+        assert!(
+            err.message.contains("network path"),
+            "{folder}: {}",
+            err.message
+        );
+    }
+    assert!(core.list_downloads().is_empty());
+}
+
+#[tokio::test]
+async fn a_waiting_link_is_not_added_twice() {
+    let s = setup();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let core = ai_core(&s, Vec::new(), false);
+    let params = ai(
+        "https://example.invalid/a.bin",
+        Some(elsewhere.path().to_path_buf()),
+    );
+    core.add_download(params.clone()).unwrap();
+    assert!(core.add_download(params).is_err());
+}
+
+#[tokio::test]
+async fn the_waiting_folder_is_shown_worked_out() {
+    let s = setup();
+    let core = ai_core(&s, Vec::new(), false);
+    let outside = s.folder.path().join("x").join("..").join("..");
+    let added = core
+        .add_download(ai("https://example.invalid/a.bin", Some(outside)))
+        .unwrap();
+    let Some(WaitReason::OutsideFolder { folder }) = added.wait_reason else {
+        panic!("{added:?}");
+    };
+    assert!(!folder.to_string_lossy().contains(".."), "{folder:?}");
+}
+
+#[tokio::test]
+async fn a_browser_add_never_carries_on_an_ai_download_with_its_cookies() {
+    let s = setup();
+    let core = ai_core(&s, Vec::new(), false);
+    let server = TestServer::start(Vec::new(), Mode::Status(403)).await;
+    let url = server.url().to_string();
+    let ai_add = core.add_download(ai(&url, None)).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !matches!(
+        core.get_status(&ai_add.id).unwrap().status,
+        DownloadStatus::Failed | DownloadStatus::Paused
+    ) {
+        assert!(Instant::now() < deadline, "the AI download never stopped");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let cookie: ContextCookie = serde_json::from_value(serde_json::json!({
+        "name": "sid", "value": "x", "domain": "127.0.0.1", "path": "/",
+        "secure": false, "host_only": true
+    }))
+    .unwrap();
+    let browser = core
+        .add_download(AddDownloadParams {
+            added_by: Some(AddedBy::Browser),
+            context: Some(RequestContext {
+                cookies: vec![cookie],
+                referer: None,
+                user_agent: None,
+                title: None,
+            }),
+            ..add_params(&url, None)
+        })
+        .unwrap();
+    assert_ne!(browser.id, ai_add.id, "a new download, not Claude's");
+    assert_eq!(
+        core.get_status(&ai_add.id).unwrap().added_by,
+        Some(AddedBy::Ai)
+    );
 }

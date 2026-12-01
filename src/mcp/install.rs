@@ -165,15 +165,35 @@ fn object<'a>(value: &'a mut Value, key: &str) -> Option<&'a mut Map<String, Val
     entry.as_object_mut()
 }
 
-/// `config` with `mcpServers.rustdm` running `exe mcp`; everything else kept.
+/// `config` with `mcpServers.rustdm` running `exe mcp`; everything else kept,
+/// including anything the user added to that entry (such as `env`).
 pub fn with_server(mut config: Value, exe: &Path) -> Value {
     if let Some(servers) = object(&mut config, "mcpServers") {
-        servers.insert(
-            SERVER_NAME.to_string(),
-            json!({ "command": exe.to_string_lossy(), "args": ["mcp"] }),
-        );
+        let entry = servers.entry(SERVER_NAME).or_insert_with(|| json!({}));
+        if !entry.is_object() {
+            *entry = json!({});
+        }
+        if let Some(entry) = entry.as_object_mut() {
+            entry.insert("command".to_string(), json!(exe.to_string_lossy()));
+            entry.insert("args".to_string(), json!(["mcp"]));
+        }
     }
     config
+}
+
+/// The parts rustdm changes must be what Claude expects; anything else means
+/// the file is not one rustdm understands, and it is left alone.
+fn check_shape(value: &Value) -> Result<(), String> {
+    let wrong = |what: &str| Err(format!("{what} is not what Claude writes there"));
+    match value.get("mcpServers") {
+        Some(servers) if !servers.is_object() => return wrong("mcpServers"),
+        _ => {}
+    }
+    match value.get("permissions") {
+        Some(p) if !p.is_object() => wrong("permissions"),
+        Some(p) if p.get("ask").is_some_and(|a| !a.is_array()) => wrong("permissions.ask"),
+        _ => Ok(()),
+    }
 }
 
 pub fn without_server(mut config: Value) -> Value {
@@ -246,19 +266,27 @@ fn update_json_file(file: &Path, change: impl FnOnce(Value) -> Value) -> Result<
         Err(e) => return Err(e.to_string()),
     };
     let before = read_json(old.as_deref().unwrap_or_default())?;
+    check_shape(&before)?;
     let after = change(before.clone());
     if old.is_some() && after == before {
         return Ok(false);
     }
-    if let Some(bytes) = &old {
-        let backup = PathBuf::from(format!("{}{BACKUP_ENDING}", file.display()));
-        std::fs::write(backup, bytes).map_err(|e| e.to_string())?;
+    // The first backup is the user's own file; later changes keep it.
+    let backup = PathBuf::from(format!("{}{BACKUP_ENDING}", file.display()));
+    if let Some(bytes) = old.as_ref().filter(|_| !backup.exists()) {
+        std::fs::write(&backup, bytes).map_err(|e| e.to_string())?;
     }
     if let Some(folder) = file.parent() {
         std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     }
+    // Written beside it, then moved over it: a crash never leaves half a file.
     let text = serde_json::to_string_pretty(&after).map_err(|e| e.to_string())?;
-    std::fs::write(file, text + "\n").map_err(|e| e.to_string())?;
+    let fresh = PathBuf::from(format!("{}.rdm-new", file.display()));
+    std::fs::write(&fresh, text + "\n").map_err(|e| e.to_string())?;
+    std::fs::rename(&fresh, file).map_err(|e| {
+        let _ = std::fs::remove_file(&fresh);
+        e.to_string()
+    })?;
     Ok(true)
 }
 
@@ -679,5 +707,50 @@ mod tests {
             cli.calls.borrow().last().unwrap(),
             &["mcp", "remove", "--scope", "user", "rustdm"]
         );
+    }
+
+    #[test]
+    fn a_wrong_shape_is_left_alone_and_named() {
+        let h = home();
+        std::fs::write(&h.desktop, r#"{"mcpServers":[1,2]}"#).unwrap();
+        let lines = install_desktop(&h.places, &exe());
+        assert_eq!(
+            std::fs::read_to_string(&h.desktop).unwrap(),
+            r#"{"mcpServers":[1,2]}"#
+        );
+        assert!(lines[0].contains("could not be read"), "{lines:?}");
+    }
+
+    #[test]
+    fn settings_the_user_added_to_the_entry_are_kept() {
+        let h = home();
+        std::fs::write(
+            &h.desktop,
+            r#"{"mcpServers":{"rustdm":{"command":"old","env":{"RUST_LOG":"debug"}}}}"#,
+        )
+        .unwrap();
+        install_desktop(&h.places, &exe());
+        let config = read(&h.desktop);
+        assert_eq!(config["mcpServers"]["rustdm"]["env"]["RUST_LOG"], "debug");
+        assert_eq!(
+            server_command(&config).as_deref(),
+            Some(r"C:\Tools\rustdm\rdm.exe")
+        );
+    }
+
+    #[test]
+    fn the_first_backup_is_kept() {
+        let h = home();
+        let original = r#"{"theme":"dark"}"#;
+        std::fs::write(&h.desktop, original).unwrap();
+        install_desktop(&h.places, &exe());
+        uninstall_desktop(&h.places);
+        let backup = format!("{}{BACKUP_ENDING}", h.desktop.display());
+        assert_eq!(std::fs::read_to_string(backup).unwrap(), original);
+        let names: Vec<String> = std::fs::read_dir(h.desktop.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(names.len(), 2, "no temporary file left: {names:?}");
     }
 }

@@ -122,11 +122,15 @@ impl RustdmServer {
                 links.push(link);
             }
         }
+        // A folder Claude named is not looked at before the user's OK (it may be
+        // a network share); only the download folder gets " (2)" for a taken name.
+        let looked_at = p.folder.is_none();
         let base = p.folder.map(PathBuf::from).unwrap_or(defaults.folder);
         let folder = match (links.len(), p.subfolder.as_deref()) {
             (1, None) => base,
             (1, Some(name)) => base.join(folder_name(Some(name))),
-            (_, name) => batch_folder(&base, name, |path| path.exists()),
+            (_, name) if looked_at => batch_folder(&base, name, |path| path.exists()),
+            (_, name) => base.join(folder_name(name)),
         };
 
         let mut results = Vec::new();
@@ -173,7 +177,7 @@ impl RustdmServer {
         }
         let check: LinkCheck = self
             .link
-            .call("link.check", Some(json!({ "url": link })))
+            .call("link.check", Some(json!({ "url": link, "ai": true })))
             .await?;
         let (size, note) = match (check.kind, &check.video, quality) {
             (LinkKind::Video, Some(video), None) => {
@@ -187,6 +191,8 @@ impl RustdmServer {
             }
             (LinkKind::Video, Some(video), Some(q)) => picked(video, q),
             (LinkKind::File, _, _) => (check.size_bytes, None),
+            // rdmd adds it waiting for the user's OK; nothing is opened before.
+            (LinkKind::Local, _, _) => (None, None),
             _ => {
                 return Ok(LinkResult::not_added(
                     link,

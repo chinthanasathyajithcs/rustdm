@@ -130,7 +130,12 @@ pub(crate) async fn perform(
     }
     // Setting Claude up edits Claude's own files; rdmd is not involved.
     if let Action::Claude(which, op) = action {
-        return Ok(message(claude_setup(*which, *op)));
+        // `claude mcp add` starts Node and can take seconds: not on this thread.
+        let (which, op) = (*which, *op);
+        let text = tokio::task::spawn_blocking(move || claude_setup(which, op))
+            .await
+            .unwrap_or_else(|e| format!("Couldn't set Claude up: {e}"));
+        return Ok(message(text));
     }
     let Some(conn) = client.as_mut() else {
         return Err(ClientError::NotRunning.into());

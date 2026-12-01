@@ -22,7 +22,9 @@ pub fn zone_text(url: &str) -> String {
 /// drive that has no streams (FAT32, exFAT, some network shares).
 pub fn mark_from_internet(path: &Path, url: &str) -> std::io::Result<()> {
     if cfg!(windows) {
-        let stream = format!("{}:Zone.Identifier", path.display());
+        // Built from the path itself, so a name that is not valid Unicode is kept.
+        let mut stream = path.as_os_str().to_os_string();
+        stream.push(":Zone.Identifier");
         std::fs::write(stream, zone_text(url))
     } else {
         Ok(())

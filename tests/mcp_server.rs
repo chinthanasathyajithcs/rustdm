@@ -40,11 +40,19 @@ struct World {
 /// rule off since the test servers run on 127.0.0.1) and Claude connected to
 /// `rdm mcp` in front of it.
 async fn world() -> World {
+    world_with(false).await
+}
+
+/// `world()`, with the home-network rule on when `local_rule` is set.
+async fn world_with(local_rule: bool) -> World {
     let data = tempfile::tempdir().unwrap();
     let folder = tempfile::tempdir().unwrap();
-    let core = DaemonCore::with_store(QueueStore::in_dir(data.path()))
-        .unwrap()
-        .allowing_local_network();
+    let core = DaemonCore::with_store(QueueStore::in_dir(data.path())).unwrap();
+    let core = if local_rule {
+        core
+    } else {
+        core.allowing_local_network()
+    };
     core.set_defaults(SetDefaultsParams {
         folder: Some(folder.path().to_path_buf()),
         ..SetDefaultsParams::default()
@@ -727,4 +735,25 @@ async fn a_link_the_user_already_downloads_does_not_reveal_their_download() {
         reply.text
     );
     assert!(!reply.text.contains("dl_1"), "{}", reply.text);
+}
+
+#[tokio::test]
+async fn a_home_network_link_is_never_opened_before_the_users_ok() {
+    let w = world_with(true).await;
+    let s = sites().await;
+    let reply = call(&w.claude, "check_link", json!({ "link": at(&s, "/a.bin") })).await;
+    assert!(
+        reply.text.contains("on the user's own network"),
+        "{}",
+        reply.text
+    );
+    assert_eq!(reply.data["kind"], "local");
+    let reply = download(&w, json!({ "links": [at(&s, "/a.bin")] })).await;
+    assert_eq!(
+        reply.data["results"][0]["result"], "waiting",
+        "{}",
+        reply.text
+    );
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(s.requests().is_empty(), "{:?}", s.requests());
 }

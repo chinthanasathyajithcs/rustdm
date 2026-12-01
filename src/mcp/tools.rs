@@ -114,7 +114,7 @@ impl RustdmServer {
     async fn check_link(&self, Parameters(p): Parameters<LinkParam>) -> CallToolResult {
         let found: Result<LinkCheck, McpFailure> = self
             .link
-            .call("link.check", Some(json!({ "url": p.link })))
+            .call("link.check", Some(json!({ "url": p.link, "ai": true })))
             .await;
         match found {
             Ok(check) => answer(check_text(&check), json!(check)),

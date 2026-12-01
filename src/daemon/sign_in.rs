@@ -6,7 +6,7 @@ use crate::daemon::secrets::{SecretError, SecretStore};
 use crate::daemon::task::TaskRecord;
 use crate::engine::Timeouts;
 use crate::error::{saved_sign_in_unreadable_message, sign_in_lapsed_message};
-use crate::ipc::protocol::{DownloadStatus, RpcError};
+use crate::ipc::protocol::{AddedBy, DownloadStatus, RpcError};
 use crate::request_context::{client_for, now_unix, ContextCookie, RequestContext};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -73,6 +73,8 @@ pub fn stopped_download_of(
         .find(|task_lock| {
             let task = task_lock.lock().unwrap();
             task.url == ask.url
+                // Claude's downloads never take a browser's sign-in.
+                && task.added_by != Some(AddedBy::Ai)
                 && !task.running
                 && matches!(
                     task.status,

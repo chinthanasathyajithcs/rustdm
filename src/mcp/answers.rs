@@ -184,6 +184,10 @@ pub fn check_text(check: &LinkCheck) -> String {
             None => ASK_QUALITY.to_string(),
         },
         LinkKind::Page => PAGE_HINT.to_string(),
+        LinkKind::Local => format!(
+            "This link is on the user's own network ({}). rustdm doesn't open it until the user says OK: download it and it will wait for their OK.",
+            check.name.clone().unwrap_or_default()
+        ),
         LinkKind::Unreachable => match check.http_status {
             Some(401 | 403) => SIGN_IN_HINT.to_string(),
             _ => format!(
