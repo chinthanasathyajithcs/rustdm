@@ -139,6 +139,11 @@ impl DaemonClient {
         self.call("download.pause", Some(id_param(id)?)).await
     }
 
+    /// Start a download that waits for the user's OK.
+    pub async fn allow(&mut self, id: &str) -> Result<DownloadSummary, ClientError> {
+        self.call("download.allow", Some(id_param(id)?)).await
+    }
+
     pub async fn resume(&mut self, id: &str) -> Result<DownloadSummary, ClientError> {
         self.call("download.resume", Some(id_param(id)?)).await
     }

@@ -112,6 +112,10 @@ impl DaemonCore {
                 id,
                 parse_params(params).and_then(|p| self.choose_quality(p)),
             ),
+            "download.allow" => respond(
+                id,
+                parse_params::<DownloadIdParam>(params).and_then(|p| self.allow_download(&p.id)),
+            ),
             "download.pause" => respond(
                 id,
                 parse_params::<DownloadIdParam>(params).and_then(|p| self.pause_download(&p.id)),

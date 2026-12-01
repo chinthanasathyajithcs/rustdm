@@ -1,3 +1,4 @@
+pub mod ai_rules;
 pub mod core;
 pub mod defaults;
 pub mod fair_share;

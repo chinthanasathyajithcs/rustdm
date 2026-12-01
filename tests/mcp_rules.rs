@@ -3,7 +3,11 @@
 
 use rustdm::daemon::queue_store::QueueStore;
 use rustdm::daemon::DaemonCore;
-use rustdm::ipc::protocol::{AddDownloadParams, DownloadStatus, DownloadSummary};
+use rustdm::ipc::protocol::{
+    AddDownloadParams, AddedBy, DownloadStatus, DownloadSummary, SetDefaultsParams, WaitReason,
+    CODE_INVALID_PARAMS,
+};
+use rustdm::request_context::{ContextCookie, RequestContext};
 use rustdm::testing::{pattern_bytes, Mode, TestServer};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -73,4 +77,191 @@ async fn a_completed_download_gets_the_from_the_internet_mark_where_windows_has_
         assert!(text.contains("ZoneId=3"), "{text}");
         assert!(!text.contains("secret"), "{text}");
     }
+}
+
+fn ai(url: &str, folder: Option<PathBuf>) -> AddDownloadParams {
+    AddDownloadParams {
+        added_by: Some(AddedBy::Ai),
+        ..add_params(url, folder)
+    }
+}
+
+/// A core whose download folder is `folder`, with `blocked` as the system
+/// folders. The test server runs on 127.0.0.1, so the home-network rule is
+/// off unless `local_rule` is set.
+fn ai_core(s: &Setup, blocked: Vec<PathBuf>, local_rule: bool) -> DaemonCore {
+    let core = DaemonCore::with_store(QueueStore::in_dir(s._data.path()))
+        .unwrap()
+        .with_ai_blocked_folders(blocked);
+    let core = if local_rule {
+        core
+    } else {
+        core.allowing_local_network()
+    };
+    core.set_defaults(SetDefaultsParams {
+        folder: Some(s.folder.path().to_path_buf()),
+        ..SetDefaultsParams::default()
+    })
+    .unwrap();
+    core
+}
+
+#[tokio::test]
+async fn an_ai_download_with_cookies_is_refused() {
+    let s = setup();
+    let core = ai_core(&s, Vec::new(), false);
+    let cookie: ContextCookie = serde_json::from_value(serde_json::json!({
+        "name": "sid", "value": "x", "domain": "127.0.0.1", "path": "/",
+        "secure": false, "host_only": true
+    }))
+    .unwrap();
+    let params = AddDownloadParams {
+        context: Some(RequestContext {
+            cookies: vec![cookie],
+            referer: None,
+            user_agent: None,
+            title: None,
+        }),
+        ..ai("http://127.0.0.1:9/a.bin", None)
+    };
+    let err = core.add_download(params).unwrap_err();
+    assert_eq!(err.code, CODE_INVALID_PARAMS);
+    assert!(
+        err.message.contains("never carry a browser sign-in"),
+        "{}",
+        err.message
+    );
+    assert!(core.list_downloads().is_empty());
+}
+
+#[tokio::test]
+async fn an_ai_download_into_a_blocked_folder_is_refused() {
+    let s = setup();
+    let system = tempfile::tempdir().unwrap();
+    let core = ai_core(&s, vec![system.path().to_path_buf()], false);
+    let err = core
+        .add_download(ai(
+            "http://127.0.0.1:9/a.bin",
+            Some(system.path().join("Startup")),
+        ))
+        .unwrap_err();
+    assert!(
+        err.message.contains("can't go into this folder"),
+        "{}",
+        err.message
+    );
+    assert!(core.list_downloads().is_empty());
+}
+
+#[tokio::test]
+async fn an_ai_download_outside_the_download_folder_waits_without_a_slot() {
+    let s = setup();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let core = ai_core(&s, Vec::new(), false);
+    let server = TestServer::start(pattern_bytes(4096), Mode::Normal).await;
+    let added = core
+        .add_download(ai(
+            server.url().as_str(),
+            Some(elsewhere.path().to_path_buf()),
+        ))
+        .unwrap();
+    assert_eq!(added.status, DownloadStatus::Waiting);
+    assert_eq!(
+        added.wait_reason,
+        Some(WaitReason::OutsideFolder {
+            folder: elsewhere.path().to_path_buf()
+        })
+    );
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        core.get_status(&added.id).unwrap().status,
+        DownloadStatus::Waiting
+    );
+    assert!(server.requests().is_empty(), "nothing was fetched");
+
+    // Pause and resume leave it waiting; only allow starts it.
+    core.pause_download(&added.id).unwrap();
+    core.resume_download(&added.id).unwrap();
+    assert_eq!(
+        core.get_status(&added.id).unwrap().status,
+        DownloadStatus::Waiting
+    );
+    let allowed = core.allow_download(&added.id).unwrap();
+    assert_eq!(allowed.wait_reason, None);
+    let done = wait_for(&core, &added.id, DownloadStatus::Completed).await;
+    assert!(elsewhere.path().join(&done.filename).exists());
+}
+
+#[tokio::test]
+async fn an_ai_download_from_the_home_network_waits() {
+    let s = setup();
+    let core = ai_core(&s, Vec::new(), true);
+    let added = core
+        .add_download(ai("http://127.0.0.1:9/a.bin", None))
+        .unwrap();
+    assert_eq!(added.status, DownloadStatus::Waiting);
+    assert_eq!(
+        added.wait_reason,
+        Some(WaitReason::LocalNetwork {
+            host: "127.0.0.1".to_string()
+        })
+    );
+}
+
+#[tokio::test]
+async fn an_ai_download_inside_the_download_folder_starts() {
+    let s = setup();
+    let core = ai_core(&s, Vec::new(), false);
+    let server = TestServer::start(pattern_bytes(4096), Mode::Normal).await;
+    let added = core
+        .add_download(ai(server.url().as_str(), Some(s.folder.path().join("sub"))))
+        .unwrap();
+    assert_eq!(added.added_by, Some(AddedBy::Ai));
+    wait_for(&core, &added.id, DownloadStatus::Completed).await;
+}
+
+#[tokio::test]
+async fn a_download_not_from_ai_ignores_every_ai_rule() {
+    let s = setup();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let core = ai_core(&s, Vec::new(), true);
+    let server = TestServer::start(pattern_bytes(4096), Mode::Normal).await;
+    let added = core
+        .add_download(add_params(
+            server.url().as_str(),
+            Some(elsewhere.path().to_path_buf()),
+        ))
+        .unwrap();
+    assert_ne!(added.status, DownloadStatus::Waiting);
+    wait_for(&core, &added.id, DownloadStatus::Completed).await;
+}
+
+#[tokio::test]
+async fn allow_on_a_download_that_is_not_waiting_is_refused() {
+    let s = setup();
+    let core = ai_core(&s, Vec::new(), false);
+    let server = TestServer::start(pattern_bytes(4096), Mode::Normal).await;
+    let added = core.add_download(ai(server.url().as_str(), None)).unwrap();
+    let err = core.allow_download(&added.id).unwrap_err();
+    assert_eq!(err.code, CODE_INVALID_PARAMS);
+    assert!(err.message.contains("not waiting"), "{}", err.message);
+}
+
+#[tokio::test]
+async fn a_waiting_download_stays_waiting_after_a_restart() {
+    let s = setup();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let id = {
+        let core = ai_core(&s, Vec::new(), false);
+        core.add_download(ai(
+            "http://example.invalid/a.bin",
+            Some(elsewhere.path().to_path_buf()),
+        ))
+        .unwrap()
+        .id
+    };
+    let core = ai_core(&s, Vec::new(), false);
+    let back = core.get_status(&id).unwrap();
+    assert_eq!(back.status, DownloadStatus::Waiting);
+    assert!(back.wait_reason.is_some());
 }
