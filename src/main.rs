@@ -167,7 +167,10 @@ enum Commands {
     },
     /// Let Claude download through rustdm: with no action, serve Claude over
     /// stdin and stdout (Claude starts this itself)
-    Mcp,
+    Mcp {
+        #[command(subcommand)]
+        action: Option<McpAction>,
+    },
     /// Add or remove the rustdm shortcut on the Desktop and in the Start menu
     Shortcut {
         #[command(subcommand)]
@@ -223,6 +226,16 @@ enum ToolsAction {
         #[arg(value_enum)]
         tool: ToolArg,
     },
+}
+
+#[derive(Subcommand)]
+enum McpAction {
+    /// Set up Claude Desktop and Claude Code to use rustdm
+    Install,
+    /// Show where Claude is set up to use rustdm
+    Status,
+    /// Remove rustdm from Claude Desktop and Claude Code
+    Uninstall,
 }
 
 #[derive(Subcommand)]
@@ -392,9 +405,12 @@ async fn run(cli: Cli) -> CliResult {
             DaemonAction::Stop => daemon_stop(&endpoint).await,
         },
         Commands::Browser { action } => browser(action),
-        Commands::Mcp => rustdm::mcp::serve_stdio(endpoint)
+        Commands::Mcp { action: None } => rustdm::mcp::serve_stdio(endpoint)
             .await
             .map_err(|e| e.to_string().into()),
+        Commands::Mcp {
+            action: Some(action),
+        } => mcp_setup(action),
         Commands::Shortcut { action } => {
             let this_exe = std::env::current_exe()?;
             Ok(shortcut::run(action, &this_exe, &mut std::io::stdout())?)
@@ -631,6 +647,21 @@ async fn list(endpoint: &IpcEndpoint) -> CliResult {
     );
     for summary in &downloads {
         println!("{}", format_row(summary));
+    }
+    Ok(())
+}
+
+fn mcp_setup(action: McpAction) -> CliResult {
+    use rustdm::mcp::install::{self, Places, RealClaudeCli};
+    let places = Places::from_env();
+    let exe = install::this_rdm()?;
+    let lines = match action {
+        McpAction::Install => install::install(&places, &RealClaudeCli, &exe),
+        McpAction::Status => install::status_lines(&install::status(&places, &exe)),
+        McpAction::Uninstall => install::uninstall(&places, &RealClaudeCli),
+    };
+    for line in lines {
+        println!("{line}");
     }
     Ok(())
 }

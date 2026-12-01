@@ -53,7 +53,7 @@ pub fn normalise(path: &Path) -> PathBuf {
 }
 
 /// Windows' `canonicalize` gives `\\?\C:\…`; the rest of the code writes `C:\…`.
-fn without_verbatim_prefix(path: &Path) -> PathBuf {
+pub(crate) fn without_verbatim_prefix(path: &Path) -> PathBuf {
     let text = path.to_string_lossy();
     if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
         PathBuf::from(format!(r"\\{rest}"))

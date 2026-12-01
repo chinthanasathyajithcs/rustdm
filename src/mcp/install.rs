@@ -1,0 +1,683 @@
+//! Setting Claude up to use rustdm (spec MCP1, section 6): Claude Desktop's
+//! config files, Claude Code through its own `claude mcp` command, and the
+//! line to paste for Claude Code inside WSL. Every file is backed up before it
+//! changes; one that is not valid JSON is left alone.
+
+use serde_json::{json, Map, Value};
+use std::path::{Path, PathBuf};
+
+/// The name rustdm is set up under.
+pub const SERVER_NAME: &str = "rustdm";
+/// Claude Code asks every time before this action, even after "always allow".
+pub const ASK_RULE: &str = "mcp__rustdm__allow_download";
+const DESKTOP_FILE: &str = "claude_desktop_config.json";
+const BACKUP_ENDING: &str = ".rdm-backup";
+
+/// This `rdm`'s full path, as Claude should run it.
+pub fn this_rdm() -> std::io::Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    let real = std::fs::canonicalize(&exe).unwrap_or(exe);
+    Ok(crate::daemon::ai_rules::without_verbatim_prefix(&real))
+}
+
+/// Where Claude keeps its files on this machine.
+#[derive(Debug, Clone, Default)]
+pub struct Places {
+    pub appdata: Option<PathBuf>,
+    pub local_appdata: Option<PathBuf>,
+    pub user_profile: Option<PathBuf>,
+}
+
+impl Places {
+    pub fn from_env() -> Self {
+        let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
+        Self {
+            appdata: var("APPDATA"),
+            local_appdata: var("LOCALAPPDATA"),
+            user_profile: var("USERPROFILE").or_else(|| var("HOME")),
+        }
+    }
+
+    /// Claude Desktop's config files: the usual one and the Microsoft Store
+    /// build's, each where its Claude folder exists.
+    pub fn desktop_files(&self) -> Vec<PathBuf> {
+        let mut folders = Vec::new();
+        if let Some(appdata) = &self.appdata {
+            folders.push(appdata.join("Claude"));
+        }
+        if let Some(local) = &self.local_appdata {
+            if let Ok(entries) = std::fs::read_dir(local.join("Packages")) {
+                let mut store: Vec<PathBuf> = entries
+                    .flatten()
+                    .filter(|e| e.file_name().to_string_lossy().starts_with("Claude_"))
+                    .map(|e| e.path().join("LocalCache").join("Roaming").join("Claude"))
+                    .collect();
+                store.sort();
+                folders.extend(store);
+            }
+        }
+        folders
+            .into_iter()
+            .filter(|folder| folder.is_dir())
+            .map(|folder| folder.join(DESKTOP_FILE))
+            .collect()
+    }
+
+    fn code_settings(&self) -> Option<PathBuf> {
+        Some(
+            self.user_profile
+                .as_ref()?
+                .join(".claude")
+                .join("settings.json"),
+        )
+    }
+
+    fn code_config(&self) -> Option<PathBuf> {
+        Some(self.user_profile.as_ref()?.join(".claude.json"))
+    }
+}
+
+/// Claude Code's own command line.
+pub trait ClaudeCli {
+    fn on_path(&self) -> bool;
+    fn run(&self, args: &[&str]) -> Result<String, String>;
+}
+
+/// Runs the real `claude` (through `cmd` on Windows, where it is `claude.cmd`).
+pub struct RealClaudeCli;
+
+impl ClaudeCli for RealClaudeCli {
+    fn on_path(&self) -> bool {
+        self.run(&["--version"]).is_ok()
+    }
+
+    fn run(&self, args: &[&str]) -> Result<String, String> {
+        let mut command = if cfg!(windows) {
+            let mut c = std::process::Command::new("cmd");
+            c.args(["/C", "claude"]);
+            c
+        } else {
+            std::process::Command::new("claude")
+        };
+        let out = command.args(args).output().map_err(|e| e.to_string())?;
+        if out.status.success() {
+            Ok(String::from_utf8_lossy(&out.stdout).to_string())
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClaudeApp {
+    Desktop,
+    Code,
+}
+
+impl ClaudeApp {
+    pub fn name(self) -> &'static str {
+        match self {
+            ClaudeApp::Desktop => "Claude Desktop",
+            ClaudeApp::Code => "Claude Code",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlaceState {
+    /// Claude has no rustdm entry (or is not installed here).
+    NotSetUp,
+    /// rustdm is set up for this `rdm`.
+    SetUp,
+    /// rustdm is set up for another `rdm`, such as one that moved.
+    Stale { path: String },
+    /// The file could not be read.
+    Unreadable { why: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaceReport {
+    pub app: ClaudeApp,
+    pub file: Option<PathBuf>,
+    pub state: PlaceState,
+}
+
+/// A JSON file's text as a value: a UTF-8 BOM (Notepad adds one) is skipped,
+/// and an empty file is `{}`.
+pub fn read_json(bytes: &[u8]) -> Result<Value, String> {
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Ok(json!({}));
+    }
+    match serde_json::from_slice::<Value>(bytes) {
+        Ok(value @ Value::Object(_)) => Ok(value),
+        Ok(_) => Err("not a JSON object".to_string()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn object<'a>(value: &'a mut Value, key: &str) -> Option<&'a mut Map<String, Value>> {
+    let map = value.as_object_mut()?;
+    let entry = map.entry(key).or_insert_with(|| json!({}));
+    if !entry.is_object() {
+        *entry = json!({});
+    }
+    entry.as_object_mut()
+}
+
+/// `config` with `mcpServers.rustdm` running `exe mcp`; everything else kept.
+pub fn with_server(mut config: Value, exe: &Path) -> Value {
+    if let Some(servers) = object(&mut config, "mcpServers") {
+        servers.insert(
+            SERVER_NAME.to_string(),
+            json!({ "command": exe.to_string_lossy(), "args": ["mcp"] }),
+        );
+    }
+    config
+}
+
+pub fn without_server(mut config: Value) -> Value {
+    if let Some(servers) = config.get_mut("mcpServers").and_then(Value::as_object_mut) {
+        servers.remove(SERVER_NAME);
+    }
+    config
+}
+
+/// The command `mcpServers.rustdm` runs, if there is one.
+pub fn server_command(config: &Value) -> Option<String> {
+    config
+        .get("mcpServers")?
+        .get(SERVER_NAME)?
+        .get("command")?
+        .as_str()
+        .map(str::to_string)
+}
+
+/// Claude Code settings with `permissions.ask` holding the rule once.
+pub fn with_ask_rule(mut settings: Value) -> Value {
+    if let Some(permissions) = object(&mut settings, "permissions") {
+        let ask = permissions.entry("ask").or_insert_with(|| json!([]));
+        if !ask.is_array() {
+            *ask = json!([]);
+        }
+        let list = ask.as_array_mut().expect("made an array above");
+        if !list.iter().any(|r| r == ASK_RULE) {
+            list.push(json!(ASK_RULE));
+        }
+    }
+    settings
+}
+
+pub fn without_ask_rule(mut settings: Value) -> Value {
+    if let Some(ask) = settings
+        .get_mut("permissions")
+        .and_then(|p| p.get_mut("ask"))
+        .and_then(Value::as_array_mut)
+    {
+        ask.retain(|r| r != ASK_RULE);
+    }
+    settings
+}
+
+/// `C:\Users\u\rdm.exe` as WSL sees it: `/mnt/c/Users/u/rdm.exe`.
+pub fn wsl_path(exe: &Path) -> Option<String> {
+    let text = exe.to_string_lossy().replace('\\', "/");
+    let mut chars = text.chars();
+    let drive = chars.next().filter(char::is_ascii_alphabetic)?;
+    let rest = chars.as_str().strip_prefix(':')?;
+    Some(format!("/mnt/{}{rest}", drive.to_ascii_lowercase()))
+}
+
+fn same_program(a: &str, b: &Path) -> bool {
+    let b = b.to_string_lossy();
+    if cfg!(windows) {
+        a.eq_ignore_ascii_case(&b)
+    } else {
+        a == b
+    }
+}
+
+/// Change a JSON file: back it up, apply `change`, write it back. A file that
+/// is not valid JSON is not touched. Returns whether it changed.
+fn update_json_file(file: &Path, change: impl FnOnce(Value) -> Value) -> Result<bool, String> {
+    let old = match std::fs::read(file) {
+        Ok(bytes) => Some(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.to_string()),
+    };
+    let before = read_json(old.as_deref().unwrap_or_default())?;
+    let after = change(before.clone());
+    if old.is_some() && after == before {
+        return Ok(false);
+    }
+    if let Some(bytes) = &old {
+        let backup = PathBuf::from(format!("{}{BACKUP_ENDING}", file.display()));
+        std::fs::write(backup, bytes).map_err(|e| e.to_string())?;
+    }
+    if let Some(folder) = file.parent() {
+        std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    }
+    let text = serde_json::to_string_pretty(&after).map_err(|e| e.to_string())?;
+    std::fs::write(file, text + "\n").map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+fn read_file_json(file: &Path) -> Result<Option<Value>, String> {
+    match std::fs::read(file) {
+        Ok(bytes) => read_json(&bytes).map(Some),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn state_of(file: &Path, exe: &Path) -> PlaceState {
+    match read_file_json(file) {
+        Err(why) => PlaceState::Unreadable { why },
+        Ok(config) => match config.as_ref().and_then(server_command) {
+            None => PlaceState::NotSetUp,
+            Some(path) if same_program(&path, exe) => PlaceState::SetUp,
+            Some(path) => PlaceState::Stale { path },
+        },
+    }
+}
+
+/// Where rustdm is set up, for each Claude app.
+pub fn status(places: &Places, exe: &Path) -> Vec<PlaceReport> {
+    let mut reports: Vec<PlaceReport> = places
+        .desktop_files()
+        .into_iter()
+        .map(|file| PlaceReport {
+            app: ClaudeApp::Desktop,
+            state: state_of(&file, exe),
+            file: Some(file),
+        })
+        .collect();
+    if reports.is_empty() {
+        reports.push(PlaceReport {
+            app: ClaudeApp::Desktop,
+            file: None,
+            state: PlaceState::NotSetUp,
+        });
+    }
+    let code = places.code_config();
+    reports.push(PlaceReport {
+        app: ClaudeApp::Code,
+        state: code
+            .as_deref()
+            .map_or(PlaceState::NotSetUp, |file| state_of(file, exe)),
+        file: code,
+    });
+    reports
+}
+
+pub fn install_desktop(places: &Places, exe: &Path) -> Vec<String> {
+    let files = places.desktop_files();
+    if files.is_empty() {
+        return vec!["Claude Desktop: not found on this computer.".to_string()];
+    }
+    let mut lines: Vec<String> = files
+        .iter()
+        .map(
+            |file| match update_json_file(file, |v| with_server(v, exe)) {
+                Ok(_) => format!("Claude Desktop: set up in {}", file.display()),
+                Err(why) => format!(
+                    "Claude Desktop: {} could not be read ({why}); left as it is.",
+                    file.display()
+                ),
+            },
+        )
+        .collect();
+    lines.push("Restart Claude Desktop to load rustdm.".to_string());
+    lines
+}
+
+pub fn install_code(places: &Places, cli: &dyn ClaudeCli, exe: &Path) -> Vec<String> {
+    let exe_text = exe.to_string_lossy().to_string();
+    if !cli.on_path() {
+        return vec![
+            "Claude Code: `claude` was not found. To set it up, run:".to_string(),
+            format!("  claude mcp add --scope user {SERVER_NAME} -- \"{exe_text}\" mcp"),
+            format!("  and add \"{ASK_RULE}\" to permissions.ask in ~/.claude/settings.json"),
+        ];
+    }
+    let _ = cli.run(&["mcp", "remove", "--scope", "user", SERVER_NAME]);
+    let added = cli.run(&[
+        "mcp",
+        "add",
+        "--scope",
+        "user",
+        SERVER_NAME,
+        "--",
+        &exe_text,
+        "mcp",
+    ]);
+    let mut lines = vec![match added {
+        Ok(_) => "Claude Code: set up for every project.".to_string(),
+        Err(why) => format!("Claude Code: `claude mcp add` failed ({why})."),
+    }];
+    if let Some(settings) = places.code_settings() {
+        lines.push(match update_json_file(&settings, with_ask_rule) {
+            Ok(_) => "Claude Code: asks every time before allow_download.".to_string(),
+            Err(why) => format!(
+                "Claude Code: {} could not be read ({why}); add \"{ASK_RULE}\" to permissions.ask yourself.",
+                settings.display()
+            ),
+        });
+    }
+    lines
+}
+
+/// The line to paste for Claude Code inside WSL, which Windows cannot reach.
+pub fn wsl_lines(exe: &Path) -> Vec<String> {
+    match wsl_path(exe) {
+        Some(path) => vec![
+            "Claude Code in WSL: run this inside WSL:".to_string(),
+            format!("  claude mcp add --scope user {SERVER_NAME} -- {path} mcp"),
+            format!("  and add \"{ASK_RULE}\" to permissions.ask in ~/.claude/settings.json"),
+        ],
+        None => Vec::new(),
+    }
+}
+
+/// Set up every Claude app found.
+pub fn install(places: &Places, cli: &dyn ClaudeCli, exe: &Path) -> Vec<String> {
+    let mut lines = install_desktop(places, exe);
+    lines.extend(install_code(places, cli, exe));
+    if cfg!(windows) {
+        lines.extend(wsl_lines(exe));
+    }
+    lines
+}
+
+pub fn uninstall_desktop(places: &Places) -> Vec<String> {
+    places
+        .desktop_files()
+        .iter()
+        .filter(|file| file.exists())
+        .map(|file| match update_json_file(file, without_server) {
+            Ok(true) => format!("Claude Desktop: removed from {}", file.display()),
+            Ok(false) => format!("Claude Desktop: not set up in {}", file.display()),
+            Err(why) => format!(
+                "Claude Desktop: {} could not be read ({why}); left as it is.",
+                file.display()
+            ),
+        })
+        .collect()
+}
+
+pub fn uninstall_code(places: &Places, cli: &dyn ClaudeCli) -> Vec<String> {
+    let mut lines = Vec::new();
+    if cli.on_path() {
+        lines.push(
+            match cli.run(&["mcp", "remove", "--scope", "user", SERVER_NAME]) {
+                Ok(_) => "Claude Code: removed.".to_string(),
+                Err(_) => "Claude Code: was not set up.".to_string(),
+            },
+        );
+    }
+    if let Some(settings) = places.code_settings().filter(|f| f.exists()) {
+        if let Err(why) = update_json_file(&settings, without_ask_rule) {
+            lines.push(format!(
+                "Claude Code: {} could not be read ({why}).",
+                settings.display()
+            ));
+        }
+    }
+    lines
+}
+
+pub fn uninstall(places: &Places, cli: &dyn ClaudeCli) -> Vec<String> {
+    let mut lines = uninstall_desktop(places);
+    lines.extend(uninstall_code(places, cli));
+    lines
+}
+
+/// One line per place for `rdm mcp status`.
+pub fn status_lines(reports: &[PlaceReport]) -> Vec<String> {
+    reports
+        .iter()
+        .map(|r| {
+            let state = match &r.state {
+                PlaceState::NotSetUp => "not set up".to_string(),
+                PlaceState::SetUp => "set up for this rdm".to_string(),
+                PlaceState::Stale { path } => {
+                    format!("out of date (points to {path}); run `rdm mcp install`")
+                }
+                PlaceState::Unreadable { why } => format!("could not be read ({why})"),
+            };
+            match &r.file {
+                Some(file) => format!("{}: {state} ({})", r.app.name(), file.display()),
+                None => format!("{}: {state}", r.app.name()),
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    struct FakeCli {
+        present: bool,
+        calls: RefCell<Vec<Vec<String>>>,
+    }
+
+    impl FakeCli {
+        fn new(present: bool) -> Self {
+            Self {
+                present,
+                calls: RefCell::new(Vec::new()),
+            }
+        }
+    }
+
+    impl ClaudeCli for FakeCli {
+        fn on_path(&self) -> bool {
+            self.present
+        }
+        fn run(&self, args: &[&str]) -> Result<String, String> {
+            self.calls
+                .borrow_mut()
+                .push(args.iter().map(|a| a.to_string()).collect());
+            Ok(String::new())
+        }
+    }
+
+    struct Home {
+        _dir: tempfile::TempDir,
+        places: Places,
+        desktop: PathBuf,
+        store: PathBuf,
+    }
+
+    /// A Windows-like home with Claude Desktop and its Store build installed.
+    fn home() -> Home {
+        let dir = tempfile::tempdir().unwrap();
+        let appdata = dir.path().join("Roaming");
+        let local = dir.path().join("Local");
+        let desktop_folder = appdata.join("Claude");
+        let store_folder = local
+            .join("Packages")
+            .join("Claude_pzs8sxrjxfjjc")
+            .join("LocalCache")
+            .join("Roaming")
+            .join("Claude");
+        std::fs::create_dir_all(&desktop_folder).unwrap();
+        std::fs::create_dir_all(&store_folder).unwrap();
+        let places = Places {
+            appdata: Some(appdata),
+            local_appdata: Some(local),
+            user_profile: Some(dir.path().join("user")),
+        };
+        Home {
+            desktop: desktop_folder.join(DESKTOP_FILE),
+            store: store_folder.join(DESKTOP_FILE),
+            places,
+            _dir: dir,
+        }
+    }
+
+    fn exe() -> PathBuf {
+        PathBuf::from(r"C:\Tools\rustdm\rdm.exe")
+    }
+
+    fn read(file: &Path) -> Value {
+        read_json(&std::fs::read(file).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn install_keeps_other_servers_and_backs_the_file_up() {
+        let h = home();
+        let old = r#"{"mcpServers":{"other":{"command":"x"}},"theme":"dark"}"#;
+        std::fs::write(&h.desktop, old).unwrap();
+        install_desktop(&h.places, &exe());
+        let config = read(&h.desktop);
+        assert_eq!(config["mcpServers"]["other"]["command"], "x");
+        assert_eq!(config["theme"], "dark");
+        assert_eq!(
+            server_command(&config).as_deref(),
+            Some(r"C:\Tools\rustdm\rdm.exe")
+        );
+        assert_eq!(config["mcpServers"]["rustdm"]["args"], json!(["mcp"]));
+        let backup = format!("{}{BACKUP_ENDING}", h.desktop.display());
+        assert_eq!(std::fs::read_to_string(backup).unwrap(), old);
+    }
+
+    #[test]
+    fn both_desktop_files_are_set_up_and_twice_is_once() {
+        let h = home();
+        install_desktop(&h.places, &exe());
+        install_desktop(&h.places, &exe());
+        for file in [&h.desktop, &h.store] {
+            let config = read(file);
+            assert_eq!(
+                config["mcpServers"].as_object().unwrap().len(),
+                1,
+                "{file:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_that_is_not_json_is_left_alone_and_named() {
+        let h = home();
+        std::fs::write(&h.desktop, "{ not json").unwrap();
+        let lines = install_desktop(&h.places, &exe());
+        assert_eq!(std::fs::read_to_string(&h.desktop).unwrap(), "{ not json");
+        assert!(
+            lines.iter().any(|l| l.contains("could not be read")),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_notepad_file_with_a_bom_is_read_and_written_back_without_it() {
+        let h = home();
+        std::fs::write(&h.desktop, b"\xEF\xBB\xBF{\"mcpServers\":{}}").unwrap();
+        install_desktop(&h.places, &exe());
+        let bytes = std::fs::read(&h.desktop).unwrap();
+        assert!(!bytes.starts_with(b"\xEF\xBB\xBF"));
+        assert!(server_command(&read(&h.desktop)).is_some());
+    }
+
+    #[test]
+    fn no_claude_desktop_says_so() {
+        let places = Places::default();
+        assert_eq!(
+            install_desktop(&places, &exe()),
+            vec!["Claude Desktop: not found on this computer.".to_string()]
+        );
+    }
+
+    #[test]
+    fn claude_code_is_set_up_through_its_own_command_with_the_ask_rule_once() {
+        let h = home();
+        let cli = FakeCli::new(true);
+        install_code(&h.places, &cli, &exe());
+        install_code(&h.places, &cli, &exe());
+        let calls = cli.calls.borrow();
+        assert_eq!(calls[0], ["mcp", "remove", "--scope", "user", "rustdm"]);
+        assert_eq!(
+            calls[1],
+            [
+                "mcp",
+                "add",
+                "--scope",
+                "user",
+                "rustdm",
+                "--",
+                r"C:\Tools\rustdm\rdm.exe",
+                "mcp"
+            ]
+        );
+        let settings = read(&h.places.code_settings().unwrap());
+        assert_eq!(settings["permissions"]["ask"], json!([ASK_RULE]));
+    }
+
+    #[test]
+    fn without_claude_on_the_path_the_steps_are_printed() {
+        let h = home();
+        let lines = install_code(&h.places, &FakeCli::new(false), &exe());
+        assert!(
+            lines[1]
+                .contains(r#"claude mcp add --scope user rustdm -- "C:\Tools\rustdm\rdm.exe" mcp"#),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn the_wsl_line_points_at_the_windows_rdm() {
+        assert_eq!(
+            wsl_lines(&exe())[1],
+            "  claude mcp add --scope user rustdm -- /mnt/c/Tools/rustdm/rdm.exe mcp"
+        );
+        assert!(wsl_lines(Path::new("/usr/bin/rdm")).is_empty());
+    }
+
+    #[test]
+    fn status_tells_set_up_stale_and_not_set_up_apart() {
+        let h = home();
+        install_desktop(&h.places, &exe());
+        std::fs::write(
+            &h.store,
+            r#"{"mcpServers":{"rustdm":{"command":"D:\\old\\rdm.exe"}}}"#,
+        )
+        .unwrap();
+        let reports = status(&h.places, &exe());
+        assert_eq!(reports[0].state, PlaceState::SetUp);
+        assert_eq!(
+            reports[1].state,
+            PlaceState::Stale {
+                path: r"D:\old\rdm.exe".to_string()
+            }
+        );
+        assert_eq!(reports[2].app, ClaudeApp::Code);
+        assert_eq!(reports[2].state, PlaceState::NotSetUp);
+    }
+
+    #[test]
+    fn uninstall_removes_only_rustdm() {
+        let h = home();
+        std::fs::write(&h.desktop, r#"{"mcpServers":{"other":{"command":"x"}}}"#).unwrap();
+        let cli = FakeCli::new(true);
+        install(&h.places, &cli, &exe());
+        let settings = h.places.code_settings().unwrap();
+        let mut kept = read(&settings);
+        kept["permissions"]["ask"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("Bash(rm:*)"));
+        std::fs::write(&settings, kept.to_string()).unwrap();
+
+        uninstall(&h.places, &cli);
+        let config = read(&h.desktop);
+        assert!(server_command(&config).is_none());
+        assert_eq!(config["mcpServers"]["other"]["command"], "x");
+        assert_eq!(read(&settings)["permissions"]["ask"], json!(["Bash(rm:*)"]));
+        assert_eq!(
+            cli.calls.borrow().last().unwrap(),
+            &["mcp", "remove", "--scope", "user", "rustdm"]
+        );
+    }
+}
