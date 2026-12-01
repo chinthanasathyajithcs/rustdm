@@ -4,6 +4,7 @@
 
 pub mod answers;
 pub mod batch;
+mod control;
 mod download;
 pub mod fence;
 pub mod link;

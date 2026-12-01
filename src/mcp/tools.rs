@@ -7,9 +7,10 @@ use super::link::{DaemonLink, McpFailure};
 use crate::ipc::protocol::{DownloadSummary, LinkCheck};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::RequestMetaObject;
 use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::schemars::{self, JsonSchema};
-use rmcp::{tool, tool_handler, tool_router, ServerHandler};
+use rmcp::{tool, tool_handler, tool_router, Peer, RoleServer, ServerHandler};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -27,6 +28,12 @@ pub struct IdsParam {
     /// Download ids such as "dl_3". Left out: all of your downloads.
     #[serde(default)]
     pub ids: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct IdList {
+    /// Download ids such as ["dl_3", "dl_4"].
+    pub ids: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -123,6 +130,47 @@ impl RustdmServer {
         Parameters(p): Parameters<super::download::DownloadParams>,
     ) -> CallToolResult {
         self.download_links(p).await
+    }
+
+    #[tool(
+        description = "Wait until the given downloads finish, fail, or wait for the user (at most `max_seconds`: 300 by default, 600 at most), sending progress meanwhile. If time runs out it says what is still running; call it again to keep watching.",
+        annotations(read_only_hint = true)
+    )]
+    async fn wait(
+        &self,
+        Parameters(p): Parameters<super::control::WaitParams>,
+        meta: RequestMetaObject,
+        peer: Peer<RoleServer>,
+    ) -> CallToolResult {
+        self.wait_for(p, meta.get_progress_token(), peer).await
+    }
+
+    #[tool(description = "Pause your downloads; they keep what they have.")]
+    async fn pause(&self, Parameters(p): Parameters<IdList>) -> CallToolResult {
+        self.act_on(&p.ids, "download.pause").await
+    }
+
+    #[tool(description = "Resume your paused or failed downloads.")]
+    async fn resume(&self, Parameters(p): Parameters<IdList>) -> CallToolResult {
+        self.act_on(&p.ids, "download.resume").await
+    }
+
+    #[tool(
+        description = "Cancel your downloads and delete their unfinished parts. A finished file is never touched.",
+        annotations(destructive_hint = true)
+    )]
+    async fn cancel(&self, Parameters(p): Parameters<IdList>) -> CallToolResult {
+        self.act_on(&p.ids, "download.cancel").await
+    }
+
+    #[tool(
+        description = "Start a download that is waiting for the user's OK. Call it only after the user has agreed in this chat; the user's client asks them to confirm."
+    )]
+    async fn allow_download(
+        &self,
+        Parameters(p): Parameters<super::control::IdParam>,
+    ) -> CallToolResult {
+        self.allow(&p.id).await
     }
 
     #[tool(

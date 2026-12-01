@@ -3,7 +3,7 @@
 //! rdmd restarts.
 
 use crate::ipc::client::{connect_or_spawn, ClientError, DaemonClient};
-use crate::ipc::protocol::CODE_DOWNLOAD_NOT_FOUND;
+use crate::ipc::protocol::{CODE_DOWNLOAD_NOT_FOUND, CODE_DUPLICATE_DOWNLOAD};
 use crate::ipc::transport::IpcEndpoint;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -94,6 +94,10 @@ impl DaemonLink {
 fn failure(e: ClientError) -> McpFailure {
     match e {
         ClientError::Rpc(err) if err.code == CODE_DOWNLOAD_NOT_FOUND => McpFailure::NotFound,
+        // rdmd names the download it already has, which may be the user's: say less.
+        ClientError::Rpc(err) if err.code == CODE_DUPLICATE_DOWNLOAD => {
+            McpFailure::Refused("This link is already being downloaded.".to_string())
+        }
         ClientError::Rpc(err) => McpFailure::Refused(err.message),
         other => McpFailure::Refused(other.to_string()),
     }
