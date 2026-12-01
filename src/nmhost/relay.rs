@@ -643,6 +643,7 @@ mod tests {
             video: None,
             step: None,
             added_by: Some(AddedBy::Browser),
+            wait_reason: None,
         }
     }
 

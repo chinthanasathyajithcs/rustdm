@@ -508,7 +508,8 @@ impl DaemonCore {
                 | DownloadStatus::Paused
                 | DownloadStatus::Failed
                 | DownloadStatus::Cancelled
-                | DownloadStatus::Choosing => {}
+                | DownloadStatus::Choosing
+                | DownloadStatus::Waiting => {}
             }
             task.to_summary()
         };
@@ -530,8 +531,12 @@ impl DaemonCore {
                 DownloadStatus::Pausing => {
                     return Err(RpcError::operation_in_progress(id, "pausing"))
                 }
-                // A download waiting for a quality stays so until one is chosen.
-                DownloadStatus::Active | DownloadStatus::Queued | DownloadStatus::Choosing => {}
+                // A download waiting for a quality stays so until one is chosen,
+                // and one waiting for the user's OK until `download.allow`.
+                DownloadStatus::Active
+                | DownloadStatus::Queued
+                | DownloadStatus::Choosing
+                | DownloadStatus::Waiting => {}
                 // A stopped cancel continues from its partial file, or starts
                 // over if `--delete` removed it.
                 DownloadStatus::Paused

@@ -60,6 +60,7 @@ impl Tab {
                     | DownloadStatus::Pausing
                     | DownloadStatus::Retrying
                     | DownloadStatus::Choosing
+                    | DownloadStatus::Waiting
             ),
             Tab::Queued => status == DownloadStatus::Queued,
             Tab::Completed => status == DownloadStatus::Completed,
@@ -423,6 +424,7 @@ pub(crate) mod test_support {
             video: None,
             step: None,
             added_by: None,
+            wait_reason: None,
         }
     }
 
@@ -544,6 +546,7 @@ pub(crate) mod test_support {
             video: None,
             step: None,
             added_by: None,
+            wait_reason: None,
         }]);
         app.apply_tick(TelemetryTick {
             id: "dl_1".to_string(),
@@ -616,6 +619,8 @@ mod tests {
             summary("dl_2", DownloadStatus::Queued),
         ]);
         assert!(Tab::Active.includes(DownloadStatus::Choosing));
+        assert!(Tab::Active.includes(DownloadStatus::Waiting));
+        assert!(!Tab::Stopped.includes(DownloadStatus::Waiting));
         assert!(!Tab::Queued.includes(DownloadStatus::Choosing));
         assert!(!Tab::Stopped.includes(DownloadStatus::Choosing));
         assert_eq!(app.count(Tab::Active), 1);

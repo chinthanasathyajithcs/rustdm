@@ -482,6 +482,52 @@ pub struct LookUpResult {
 pub enum AddedBy {
     /// The browser extension, through the native host.
     Browser,
+    /// An AI assistant, through `rdm mcp`.
+    Ai,
+}
+
+/// Why a download waits for the user's OK before it starts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WaitReason {
+    /// An AI download asked for a folder outside the download folder.
+    OutsideFolder { folder: PathBuf },
+    /// An AI download's link points at this computer or the home network.
+    LocalNetwork { host: String },
+}
+
+/// `link.check`: what a link is, without adding a download.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkCheckParams {
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkKind {
+    File,
+    Video,
+    Page,
+    Unreachable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkCheck {
+    pub kind: LinkKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resumable: Option<bool>,
+    /// For a video: what the lookup found.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<LookUpResult>,
+    /// For an unreachable link: why.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http_status: Option<u16>,
 }
 
 /// `download.choose_quality`: pick the quality of a download that is `choosing`.
@@ -610,6 +656,9 @@ pub enum DownloadStatus {
     /// A video page was found and the user has yet to pick a quality. Nothing
     /// runs, no slot is taken, and it never starts by itself.
     Choosing,
+    /// Waits for the user's OK (`download.allow`); see `wait_reason`. Like
+    /// `Choosing`: nothing runs, no slot is taken.
+    Waiting,
 }
 
 /// What a video download shows the user.
@@ -656,9 +705,12 @@ pub struct DownloadSummary {
     /// What the download is doing right now, such as "video 1 of 2".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step: Option<String>,
-    /// Who added the download, when it was the browser.
+    /// Who added the download, when it was the browser or an AI.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_by: Option<AddedBy>,
+    /// Why a `waiting` download waits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_reason: Option<WaitReason>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -852,6 +904,35 @@ pub fn parse_rpc_message(raw: &str) -> Result<RpcMessage, RpcError> {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn waiting_and_its_reason_round_trip() {
+        assert_eq!(
+            serde_json::to_string(&DownloadStatus::Waiting).unwrap(),
+            r#""waiting""#
+        );
+        let reason = WaitReason::LocalNetwork {
+            host: "nas.local".to_string(),
+        };
+        let text = serde_json::to_string(&reason).unwrap();
+        assert_eq!(text, r#"{"kind":"local_network","host":"nas.local"}"#);
+        assert_eq!(serde_json::from_str::<WaitReason>(&text).unwrap(), reason);
+        assert_eq!(serde_json::to_string(&AddedBy::Ai).unwrap(), r#""ai""#);
+    }
+
+    #[test]
+    fn a_link_check_leaves_out_what_it_does_not_know() {
+        let check = LinkCheck {
+            kind: LinkKind::Page,
+            name: None,
+            size_bytes: None,
+            resumable: None,
+            video: None,
+            error: None,
+            http_status: None,
+        };
+        assert_eq!(serde_json::to_string(&check).unwrap(), r#"{"kind":"page"}"#);
+    }
 
     #[test]
     fn choosing_serializes_as_choosing() {
@@ -1265,6 +1346,7 @@ mod tests {
             video: None,
             step: None,
             added_by: None,
+            wait_reason: None,
         };
         let value = serde_json::to_value(&summary).unwrap();
         assert!(value.get("added_by").is_none());

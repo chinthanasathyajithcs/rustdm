@@ -121,7 +121,7 @@ pub fn status_style(status: DownloadStatus) -> Style {
         DownloadStatus::Failed => fg(RED),
         DownloadStatus::Cancelled => fg(DUSK),
         // Waiting for the user, so it stands out from the downloads that run alone.
-        DownloadStatus::Choosing => CONFIRM,
+        DownloadStatus::Choosing | DownloadStatus::Waiting => CONFIRM,
     }
 }
 
