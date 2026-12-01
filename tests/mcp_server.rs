@@ -860,3 +860,14 @@ async fn no_dashboard_opens_when_one_is_open_nothing_was_added_or_it_is_turned_o
     download(&w, json!({ "links": [at(&s, "/b.bin")] })).await;
     assert_eq!(opened.load(Ordering::SeqCst), 0, "turned off");
 }
+
+#[tokio::test]
+async fn claude_gets_rustdms_name_and_crab_icon() {
+    let w = world().await;
+    let info = w.claude.peer_info().expect("the server introduced itself");
+    let me = info.server_info.clone().expect("its name");
+    assert_eq!(me.name, "rustdm");
+    let icons = me.icons.unwrap_or_default();
+    assert_eq!(icons.len(), 2);
+    assert!(icons[0].src.starts_with("data:image/png;base64,"));
+}

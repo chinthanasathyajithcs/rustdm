@@ -257,7 +257,15 @@ impl RustdmServer {
 impl ServerHandler for RustdmServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("rustdm", crate::VERSION))
+            .with_server_info({
+                let mut me = Implementation::new("rustdm", crate::VERSION);
+                me.title = Some("rustdm".to_string());
+                me.description = Some("Fast, resumable downloads with rustdm".to_string());
+                me.icons = Some(super::icon::icons());
+                me.website_url =
+                    Some("https://github.com/chinthanasathyajithcs/rustdm".to_string());
+                me
+            })
             .with_instructions(INSTRUCTIONS)
     }
 }
