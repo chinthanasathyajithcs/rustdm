@@ -231,6 +231,11 @@ async fn a_daemon_that_cannot_start_gives_the_start_hint() {
     );
 }
 
+// Unix only: on Windows rdmd claims its pipe name for itself, and the old
+// in-process server's open connection keeps it claimed, so a second server in
+// the same test cannot take it. A real restart frees it when the old process
+// exits; the reconnect code is the same everywhere (hand-tested on Windows).
+#[cfg(unix)]
 #[tokio::test]
 async fn the_link_reconnects_once_after_rdmd_restarts() {
     let data = tempfile::tempdir().unwrap();
