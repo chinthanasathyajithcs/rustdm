@@ -99,6 +99,9 @@ enum Commands {
     List,
     /// Pause a background download (a queued one stays out of the queue)
     Pause { id: String },
+    /// Start a download that waits for your OK (one Claude added outside the
+    /// download folder, or from your home network)
+    Allow { id: String },
     /// Stop a background download for good
     Cancel {
         id: String,
@@ -321,6 +324,11 @@ async fn run(cli: Cli) -> CliResult {
             add(&endpoint, params).await
         }
         Commands::List => list(&endpoint).await,
+        Commands::Allow { id } => {
+            let summary = DaemonClient::connect(&endpoint).await?.allow(&id).await?;
+            print_status(&summary);
+            Ok(())
+        }
         Commands::Pause { id } => {
             let summary = DaemonClient::connect(&endpoint).await?.pause(&id).await?;
             print_status(&summary);

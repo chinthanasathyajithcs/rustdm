@@ -5,6 +5,7 @@ pub mod fair_share;
 pub mod folder_check;
 mod hover_lookup;
 pub mod launch;
+mod link_check;
 pub mod log;
 pub mod queue_order;
 pub mod queue_store;

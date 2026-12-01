@@ -37,6 +37,23 @@ async fn answer_look_up(core: &DaemonCore, req: RpcRequest) -> RpcResponse {
     }
 }
 
+const LINK_CHECK_METHOD: &str = "link.check";
+
+/// `link.check` probes the link and may look a video up: like a lookup, it
+/// runs as its own task so a slow server holds up nothing else.
+async fn answer_link_check(core: &DaemonCore, req: RpcRequest) -> RpcResponse {
+    let id = req.id.clone();
+    match parse_params::<LinkCheckParams>(req.params) {
+        Ok(params) => {
+            let core = core.clone();
+            let answer_id = id.clone();
+            let check = async move { respond(answer_id, core.check_link(params).await) };
+            answer_guarded(id, check).await
+        }
+        Err(e) => RpcResponse::error(id, e),
+    }
+}
+
 /// Run `answer` as its own task; one that panics is answered with an
 /// internal error instead of dropping the connection.
 async fn answer_guarded<F>(id: RpcId, answer: F) -> RpcResponse
@@ -242,6 +259,8 @@ impl DaemonServer {
                                             }
                                             let resp = if req.method == LOOK_UP_METHOD {
                                                 answer_look_up(&client_core, req).await
+                                            } else if req.method == LINK_CHECK_METHOD {
+                                                answer_link_check(&client_core, req).await
                                             } else {
                                                 handle_off_thread(&client_core, req).await
                                             };

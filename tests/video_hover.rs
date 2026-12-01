@@ -5,8 +5,8 @@ use rustdm::daemon::queue_store::QueueStore;
 use rustdm::daemon::DaemonCore;
 use rustdm::engine::build_client;
 use rustdm::ipc::protocol::{
-    AddDownloadParams, AddedBy, DownloadStatus, DownloadSummary, LookUpParams, CODE_INVALID_PARAMS,
-    CODE_LOOKUP_FAILED,
+    AddDownloadParams, AddedBy, DownloadStatus, DownloadSummary, LinkCheckParams, LinkKind,
+    LookUpParams, SetDefaultsParams, CODE_INVALID_PARAMS, CODE_LOOKUP_FAILED,
 };
 use rustdm::request_context::{ContextCookie, RequestContext};
 use rustdm::testing::fake_releases::{publish_ytdlp, test_sources};
@@ -481,4 +481,53 @@ async fn a_yt_dlp_answer_is_not_used_for_a_link_that_turns_out_to_be_a_playlist(
     let from_playlist: Vec<_> = choices.iter().map(|c| c.id.clone()).collect();
     assert_eq!(from_playlist.len(), 2, "{from_playlist:?}");
     assert_ne!(from_playlist, from_hover);
+}
+
+#[tokio::test]
+async fn a_link_check_finds_the_video_and_an_ai_download_reuses_its_lookup() {
+    let s = setup().await;
+    s.answer(vec![page_answer(&s.page()), page_answer(&s.page())]);
+    let core = s.core.clone().allowing_local_network();
+    core.set_defaults(SetDefaultsParams {
+        folder: Some(s.folder.path().to_path_buf()),
+        ..SetDefaultsParams::default()
+    })
+    .unwrap();
+
+    let check = core
+        .check_link(LinkCheckParams {
+            url: s.url("/watch"),
+        })
+        .await
+        .unwrap();
+    assert_eq!(check.kind, LinkKind::Video);
+    assert!(check.video.expect("the lookup").choices.len() > 1);
+    assert!(core.list_downloads().is_empty(), "a check adds nothing");
+
+    let add = AddDownloadParams {
+        destination: None,
+        quality: Some("720p".to_string()),
+        added_by: Some(AddedBy::Ai),
+        page: None,
+        ..browser_add(&s, "/watch", None)
+    };
+    let added = core.add_download(add).unwrap();
+    let chosen = wait_for_choice(&core, &added.id).await;
+    let label = chosen.video.and_then(|v| v.chosen).map(|c| c.label);
+    assert_eq!(label.as_deref(), Some("720p"));
+    assert_eq!(s.lookups(), 1, "yt-dlp ran once");
+}
+
+#[tokio::test]
+async fn a_link_check_of_a_playlist_lists_its_qualities() {
+    let s = setup().await;
+    let check = s
+        .core
+        .check_link(LinkCheckParams {
+            url: s.url("/m/master.m3u8"),
+        })
+        .await
+        .unwrap();
+    assert_eq!(check.kind, LinkKind::Video);
+    assert_eq!(check.video.unwrap().choices.len(), 2);
 }

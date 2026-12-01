@@ -4,8 +4,8 @@
 use rustdm::daemon::queue_store::QueueStore;
 use rustdm::daemon::DaemonCore;
 use rustdm::ipc::protocol::{
-    AddDownloadParams, AddedBy, DownloadStatus, DownloadSummary, SetDefaultsParams, WaitReason,
-    CODE_INVALID_PARAMS,
+    AddDownloadParams, AddedBy, DownloadStatus, DownloadSummary, LinkCheckParams, LinkKind,
+    SetDefaultsParams, WaitReason, CODE_INVALID_PARAMS,
 };
 use rustdm::request_context::{ContextCookie, RequestContext};
 use rustdm::testing::{pattern_bytes, Mode, TestServer};
@@ -264,4 +264,56 @@ async fn a_waiting_download_stays_waiting_after_a_restart() {
     let back = core.get_status(&id).unwrap();
     assert_eq!(back.status, DownloadStatus::Waiting);
     assert!(back.wait_reason.is_some());
+}
+
+#[tokio::test]
+async fn a_link_check_describes_a_file_and_adds_nothing() {
+    let s = setup();
+    let server = TestServer::start(pattern_bytes(4096), Mode::Normal).await;
+    let url = server.url().join("/files/report.pdf").unwrap();
+    let check = s
+        .core
+        .check_link(LinkCheckParams {
+            url: url.to_string(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(check.kind, LinkKind::File);
+    assert_eq!(check.name.as_deref(), Some("report.pdf"));
+    assert_eq!(check.size_bytes, Some(4096));
+    assert_eq!(check.resumable, Some(true));
+    assert!(s.core.list_downloads().is_empty());
+}
+
+#[tokio::test]
+async fn a_link_check_says_a_sign_in_link_is_unreachable_with_its_status() {
+    let s = setup();
+    let server = TestServer::start(Vec::new(), Mode::Status(403)).await;
+    let check = s
+        .core
+        .check_link(LinkCheckParams {
+            url: server.url().to_string(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(check.kind, LinkKind::Unreachable);
+    assert_eq!(check.http_status, Some(403));
+}
+
+#[tokio::test]
+async fn a_link_check_of_a_web_page_without_a_video_says_page() {
+    let s = setup();
+    let server = TestServer::start(
+        b"<html><body>hello</body></html>".to_vec(),
+        Mode::ContentType("text/html".to_string()),
+    )
+    .await;
+    let check = s
+        .core
+        .check_link(LinkCheckParams {
+            url: server.url().to_string(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(check.kind, LinkKind::Page);
 }

@@ -139,6 +139,12 @@ impl DaemonClient {
         self.call("download.pause", Some(id_param(id)?)).await
     }
 
+    /// What a link is, without adding a download.
+    pub async fn check_link(&mut self, url: &str) -> Result<LinkCheck, ClientError> {
+        let params = serde_json::json!({ "url": url });
+        self.call("link.check", Some(params)).await
+    }
+
     /// Start a download that waits for the user's OK.
     pub async fn allow(&mut self, id: &str) -> Result<DownloadSummary, ClientError> {
         self.call("download.allow", Some(id_param(id)?)).await
