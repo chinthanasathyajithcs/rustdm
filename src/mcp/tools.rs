@@ -116,6 +116,16 @@ impl RustdmServer {
     }
 
     #[tool(
+        description = "Download one or more links (up to 100) with rustdm's fast engine. One link goes to the user's download folder; several go into one new folder named by `subfolder` (use the page or shared folder's title). A video link without `quality` is not downloaded: you get its qualities with sizes to ask the user from. A `folder` outside the download folder, or a link on the user's own network, waits for the user's OK. Each line says what happened and the size."
+    )]
+    async fn download(
+        &self,
+        Parameters(p): Parameters<super::download::DownloadParams>,
+    ) -> CallToolResult {
+        self.download_links(p).await
+    }
+
+    #[tool(
         description = "Progress of your downloads: state, percent, size, speed, time left, where the file is, and any error. Give ids, or leave them out for all of them.",
         annotations(read_only_hint = true)
     )]

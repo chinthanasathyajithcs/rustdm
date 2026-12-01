@@ -10,7 +10,7 @@ use rustdm::ipc::protocol::{AddDownloadParams, AddedBy, SetDefaultsParams};
 use rustdm::ipc::transport::IpcEndpoint;
 use rustdm::mcp::link::{DaemonLink, Spawn};
 use rustdm::mcp::tools::RustdmServer;
-use rustdm::testing::{pattern_bytes, Mode, TestServer};
+use rustdm::testing::{pattern_bytes, Mode, Route, TestServer};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -308,4 +308,211 @@ fn rdm_mcp_writes_only_json_rpc_to_stdout() {
     let _ = child.wait();
     assert_eq!(seen[1]["id"], 2);
     assert!(seen[1]["result"]["tools"].as_array().unwrap().len() >= 3);
+}
+
+const MASTER: &str = "#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=8000000,CODECS=\"avc1.64002a,mp4a.40.2\",RESOLUTION=1920x1080
+1080/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=3000000,CODECS=\"avc1.640020,mp4a.40.2\",RESOLUTION=1280x720
+720/index.m3u8
+";
+
+/// A server with a file, a web page, a sign-in link and a video playlist.
+async fn sites() -> TestServer {
+    TestServer::start_routes(vec![
+        ("/a.bin".to_string(), Route::ok(pattern_bytes(4096))),
+        ("/b.bin".to_string(), Route::ok(pattern_bytes(2048))),
+        (
+            "/page".to_string(),
+            Route::ok("<html><body>hi</body></html>").with_header("Content-Type", "text/html"),
+        ),
+        ("/private.zip".to_string(), Route::status(403)),
+        (
+            "/m/master.m3u8".to_string(),
+            Route::ok(MASTER).with_header("Content-Type", "application/vnd.apple.mpegurl"),
+        ),
+    ])
+    .await
+}
+
+fn at(server: &TestServer, path: &str) -> String {
+    server.url().join(path).unwrap().to_string()
+}
+
+async fn download(w: &World, args: Value) -> Reply {
+    call(&w.claude, "download", args).await
+}
+
+#[tokio::test]
+async fn more_than_100_links_or_none_are_refused_whole() {
+    let w = world().await;
+    let many: Vec<String> = (0..101)
+        .map(|i| format!("https://example.com/{i}"))
+        .collect();
+    let reply = download(&w, json!({ "links": many })).await;
+    assert!(reply.is_error);
+    assert!(reply.text.contains("1 to 100 links"), "{}", reply.text);
+    assert!(download(&w, json!({ "links": [] })).await.is_error);
+    assert!(w.core.list_downloads().is_empty());
+}
+
+#[tokio::test]
+async fn an_unknown_quality_word_is_refused_whole() {
+    let w = world().await;
+    let reply = download(
+        &w,
+        json!({ "links": ["https://example.com/a"], "quality": "fast" }),
+    )
+    .await;
+    assert!(reply.is_error, "{}", reply.text);
+    assert!(w.core.list_downloads().is_empty());
+}
+
+#[tokio::test]
+async fn one_file_goes_to_the_download_folder_with_its_size() {
+    let w = world().await;
+    let s = sites().await;
+    let reply = download(&w, json!({ "links": [at(&s, "/a.bin")] })).await;
+    assert!(!reply.is_error, "{}", reply.text);
+    assert!(
+        reply.text.contains("dl_1 · a.bin · 4.0 KiB"),
+        "{}",
+        reply.text
+    );
+    assert_eq!(reply.data["results"][0]["size_bytes"], 4096);
+    wait_done(&w.core, "dl_1").await;
+    assert!(w.folder.path().join("a.bin").exists());
+}
+
+#[tokio::test]
+async fn several_links_share_one_new_folder_and_a_repeat_is_downloaded_once() {
+    let w = world().await;
+    let s = sites().await;
+    let (a, b) = (at(&s, "/a.bin"), at(&s, "/b.bin"));
+    let reply = download(
+        &w,
+        json!({ "links": [a, b, a], "subfolder": "Course files" }),
+    )
+    .await;
+    assert!(!reply.is_error, "{}", reply.text);
+    assert_eq!(w.core.list_downloads().len(), 2);
+    wait_done(&w.core, "dl_1").await;
+    wait_done(&w.core, "dl_2").await;
+    let folder = w.folder.path().join("Course files");
+    assert!(folder.join("a.bin").exists() && folder.join("b.bin").exists());
+}
+
+#[tokio::test]
+async fn a_video_without_a_quality_lists_the_qualities_and_adds_nothing() {
+    let w = world().await;
+    let s = sites().await;
+    let reply = download(&w, json!({ "links": [at(&s, "/m/master.m3u8")] })).await;
+    assert!(reply.text.contains("1080p"), "{}", reply.text);
+    assert!(reply.text.contains("720p"), "{}", reply.text);
+    assert!(
+        reply.text.ends_with("Ask the user which quality."),
+        "{}",
+        reply.text
+    );
+    assert_eq!(reply.data["results"][0]["result"], "not_added");
+    assert!(w.core.list_downloads().is_empty());
+}
+
+#[tokio::test]
+async fn a_quality_that_is_not_offered_takes_the_nearest_below_and_says_so() {
+    let w = world().await;
+    let s = sites().await;
+    let reply = download(
+        &w,
+        json!({ "links": [at(&s, "/m/master.m3u8")], "quality": "900p" }),
+    )
+    .await;
+    assert!(
+        reply
+            .text
+            .contains("900p isn't offered, so 720p was downloaded."),
+        "{}",
+        reply.text
+    );
+    assert_eq!(w.core.list_downloads().len(), 1);
+}
+
+#[tokio::test]
+async fn links_rustdm_will_not_add_get_a_hint_and_the_others_go_on() {
+    let w = world().await;
+    let s = sites().await;
+    let reply = download(
+        &w,
+        json!({ "links": [
+            at(&s, "/page"),
+            at(&s, "/private.zip"),
+            "https://drive.google.com/drive/folders/1AbC",
+            "ftp://example.com/x.zip",
+            at(&s, "/a.bin"),
+        ] }),
+    )
+    .await;
+    let lines: Vec<&str> = reply.text.lines().collect();
+    assert_eq!(lines.len(), 5, "{}", reply.text);
+    assert!(
+        lines[0].contains("This is a web page, not a file."),
+        "{}",
+        lines[0]
+    );
+    assert!(
+        lines[1].contains("This link needs a sign-in"),
+        "{}",
+        lines[1]
+    );
+    assert!(
+        lines[2].contains("Cloud folders aren't supported yet."),
+        "{}",
+        lines[2]
+    );
+    assert!(lines[3].contains("only http and https"), "{}", lines[3]);
+    assert!(
+        lines[4].contains("started") || lines[4].contains("queued"),
+        "{}",
+        lines[4]
+    );
+    assert_eq!(w.core.list_downloads().len(), 1);
+}
+
+#[tokio::test]
+async fn a_folder_outside_the_download_folder_waits_and_says_what_to_do() {
+    let w = world().await;
+    let s = sites().await;
+    let elsewhere = tempfile::tempdir().unwrap();
+    let reply = download(
+        &w,
+        json!({ "links": [at(&s, "/a.bin")], "folder": elsewhere.path() }),
+    )
+    .await;
+    assert_eq!(reply.data["results"][0]["result"], "waiting");
+    assert!(
+        reply
+            .text
+            .contains("waiting for the user's OK (outside the download folder"),
+        "{}",
+        reply.text
+    );
+    assert!(
+        reply.text.ends_with(
+            "Tell the user and ask whether to start it; if they agree, call allow_download."
+        ),
+        "{}",
+        reply.text
+    );
+}
+
+async fn wait_done(core: &DaemonCore, id: &str) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let s = core.get_status(id).unwrap();
+        if s.status == rustdm::ipc::protocol::DownloadStatus::Completed {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{id} never completed: {s:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
