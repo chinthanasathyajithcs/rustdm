@@ -11,6 +11,7 @@ pub mod engine;
 pub mod error;
 pub mod ipc;
 pub mod limiter;
+pub mod mcp;
 pub mod nmhost;
 pub mod pieces;
 pub mod probe;

@@ -165,6 +165,9 @@ enum Commands {
         #[command(subcommand)]
         action: BrowserAction,
     },
+    /// Let Claude download through rustdm: with no action, serve Claude over
+    /// stdin and stdout (Claude starts this itself)
+    Mcp,
     /// Add or remove the rustdm shortcut on the Desktop and in the Start menu
     Shortcut {
         #[command(subcommand)]
@@ -249,6 +252,8 @@ async fn main() -> ExitCode {
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
+        // stdout belongs to the command's output, and to MCP for `rdm mcp`.
+        .with_writer(std::io::stderr)
         .init();
 
     match run(Cli::parse()).await {
@@ -387,6 +392,9 @@ async fn run(cli: Cli) -> CliResult {
             DaemonAction::Stop => daemon_stop(&endpoint).await,
         },
         Commands::Browser { action } => browser(action),
+        Commands::Mcp => rustdm::mcp::serve_stdio(endpoint)
+            .await
+            .map_err(|e| e.to_string().into()),
         Commands::Shortcut { action } => {
             let this_exe = std::env::current_exe()?;
             Ok(shortcut::run(action, &this_exe, &mut std::io::stdout())?)

@@ -1,0 +1,164 @@
+//! The actions Claude can call (spec MCP1, section 5.3). None opens, runs or
+//! reads a downloaded file.
+
+use super::answers::{check_text, failure_text, status_line, view};
+use super::fence::{ai_only, is_ai};
+use super::link::{DaemonLink, McpFailure};
+use crate::ipc::protocol::{DownloadSummary, LinkCheck};
+use rmcp::handler::server::router::tool::ToolRouter;
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
+use rmcp::schemars::{self, JsonSchema};
+use rmcp::{tool, tool_handler, tool_router, ServerHandler};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::sync::Arc;
+
+const INSTRUCTIONS: &str = "rustdm downloads files for the user with its own fast engine (many connections, resume, retries). Use check_link when you are not sure what a link is; never guess links. For a video, ask the user which quality unless they already said. Every answer gives each download's size, so tell the user when something is big. When rustdm can't reach a file, ask the user for a direct download link.";
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct LinkParam {
+    /// The link to check.
+    pub link: String,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct IdsParam {
+    /// Download ids such as "dl_3". Left out: all of your downloads.
+    #[serde(default)]
+    pub ids: Option<Vec<String>>,
+}
+
+#[derive(Clone)]
+pub struct RustdmServer {
+    pub(super) link: Arc<DaemonLink>,
+    tool_router: ToolRouter<Self>,
+}
+
+/// A text line for Claude plus the same facts as fields.
+pub(super) fn answer(text: String, data: Value) -> CallToolResult {
+    let mut result = CallToolResult::structured(data);
+    result.content = vec![ContentBlock::text(text)];
+    result
+}
+
+pub(super) fn failed(failure: &McpFailure) -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(failure_text(failure))])
+}
+
+impl RustdmServer {
+    /// An AI download by id; any other download is "not found".
+    pub(super) async fn ai_download(&self, id: &str) -> Result<DownloadSummary, McpFailure> {
+        let found: DownloadSummary = self
+            .link
+            .call("download.status", Some(json!({ "id": id })))
+            .await?;
+        if is_ai(&found) {
+            Ok(found)
+        } else {
+            Err(McpFailure::NotFound)
+        }
+    }
+
+    pub(super) async fn ai_downloads(&self) -> Result<Vec<DownloadSummary>, McpFailure> {
+        let all: Vec<DownloadSummary> = self.link.call("download.list", None).await?;
+        Ok(ai_only(all))
+    }
+
+    /// Lines and fields for each id: the download, or why it has none.
+    pub(super) async fn each_id<F, Fut>(&self, ids: &[String], act: F) -> CallToolResult
+    where
+        F: Fn(String) -> Fut,
+        Fut: std::future::Future<Output = Result<DownloadSummary, McpFailure>>,
+    {
+        let mut lines = Vec::new();
+        let mut fields = Vec::new();
+        for id in ids {
+            match act(id.clone()).await {
+                Ok(d) => {
+                    lines.push(status_line(&d));
+                    fields.push(json!(view(&d)));
+                }
+                Err(McpFailure::Updated) => return failed(&McpFailure::Updated),
+                Err(f) => {
+                    let why = failure_text(&f);
+                    lines.push(format!("{id}: {why}"));
+                    fields.push(json!({ "id": id, "error": why }));
+                }
+            }
+        }
+        answer(lines.join("\n"), json!({ "downloads": fields }))
+    }
+}
+
+#[tool_router]
+impl RustdmServer {
+    pub fn new(link: DaemonLink) -> Self {
+        Self {
+            link: Arc::new(link),
+            tool_router: Self::tool_router(),
+        }
+    }
+
+    #[tool(
+        description = "Say what a link is without downloading it: a file (name, size, whether it can resume), a video (title, length and its qualities with sizes), a web page, or out of reach.",
+        annotations(read_only_hint = true)
+    )]
+    async fn check_link(&self, Parameters(p): Parameters<LinkParam>) -> CallToolResult {
+        let found: Result<LinkCheck, McpFailure> = self
+            .link
+            .call("link.check", Some(json!({ "url": p.link })))
+            .await;
+        match found {
+            Ok(check) => answer(check_text(&check), json!(check)),
+            Err(f) => failed(&f),
+        }
+    }
+
+    #[tool(
+        description = "Progress of your downloads: state, percent, size, speed, time left, where the file is, and any error. Give ids, or leave them out for all of them.",
+        annotations(read_only_hint = true)
+    )]
+    async fn status(&self, Parameters(p): Parameters<IdsParam>) -> CallToolResult {
+        match p.ids {
+            Some(ids) => {
+                self.each_id(&ids, |id| async move { self.ai_download(&id).await })
+                    .await
+            }
+            None => self.list_answer().await,
+        }
+    }
+
+    #[tool(
+        description = "Your downloads (only the ones you added), newest first, at most 50.",
+        annotations(read_only_hint = true)
+    )]
+    async fn list(&self) -> CallToolResult {
+        self.list_answer().await
+    }
+}
+
+impl RustdmServer {
+    async fn list_answer(&self) -> CallToolResult {
+        match self.ai_downloads().await {
+            Ok(list) if list.is_empty() => answer(
+                "You have not added any downloads yet.".to_string(),
+                json!({ "downloads": [] }),
+            ),
+            Ok(list) => answer(
+                list.iter().map(status_line).collect::<Vec<_>>().join("\n"),
+                json!({ "downloads": list.iter().map(view).collect::<Vec<_>>() }),
+            ),
+            Err(f) => failed(&f),
+        }
+    }
+}
+
+#[tool_handler(router = self.tool_router)]
+impl ServerHandler for RustdmServer {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new("rustdm", crate::VERSION))
+            .with_instructions(INSTRUCTIONS)
+    }
+}
