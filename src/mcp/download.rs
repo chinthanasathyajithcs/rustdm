@@ -146,6 +146,15 @@ impl RustdmServer {
                 Ok(r) => results.push(r),
             }
         }
+        let added = results.iter().any(|r| {
+            matches!(
+                r.result,
+                Outcome::Started | Outcome::Queued | Outcome::Waiting
+            )
+        });
+        if added {
+            self.show_downloads().await;
+        }
         let text = results
             .iter()
             .map(|r| format!("{} → {}", r.link, r.message))

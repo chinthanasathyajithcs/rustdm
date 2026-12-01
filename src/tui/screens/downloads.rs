@@ -457,6 +457,7 @@ mod tests {
                 folder: "/dl".into(),
                 connections: 3,
                 max_bytes_per_sec: 0,
+                show_claude_downloads: true,
             }),
             ..App::default()
         };

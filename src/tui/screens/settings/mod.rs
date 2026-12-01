@@ -45,6 +45,8 @@ pub enum SettingsField {
     YtDlp,
     Ffmpeg,
     Deno,
+    /// Open the dashboard when Claude starts a download; Enter turns it on or off.
+    ShowClaudeDownloads,
     /// Whether Claude is set up to use rustdm; these rows take `i`, `u` and `x`.
     ClaudeDesktop,
     ClaudeCode,
@@ -67,7 +69,7 @@ const GROUPS: [(&str, Group); 4] = [
 ];
 
 impl SettingsField {
-    pub const ALL: [SettingsField; 10] = [
+    pub const ALL: [SettingsField; 11] = [
         SettingsField::MaxActive,
         SettingsField::TotalSpeed,
         SettingsField::Folder,
@@ -76,6 +78,7 @@ impl SettingsField {
         SettingsField::YtDlp,
         SettingsField::Ffmpeg,
         SettingsField::Deno,
+        SettingsField::ShowClaudeDownloads,
         SettingsField::ClaudeDesktop,
         SettingsField::ClaudeCode,
     ];
@@ -90,6 +93,7 @@ impl SettingsField {
             SettingsField::YtDlp => "yt-dlp",
             SettingsField::Ffmpeg => "ffmpeg",
             SettingsField::Deno => "deno",
+            SettingsField::ShowClaudeDownloads => "Show Claude's downloads",
             SettingsField::ClaudeDesktop => "Claude Desktop",
             SettingsField::ClaudeCode => "Claude Code",
         }
@@ -104,6 +108,7 @@ impl SettingsField {
             SettingsField::YtDlp
             | SettingsField::Ffmpeg
             | SettingsField::Deno
+            | SettingsField::ShowClaudeDownloads
             | SettingsField::ClaudeDesktop
             | SettingsField::ClaudeCode => String::new(),
         }
@@ -120,7 +125,9 @@ impl SettingsField {
                 Group::NewDownloads
             }
             SettingsField::YtDlp | SettingsField::Ffmpeg | SettingsField::Deno => Group::Tools,
-            SettingsField::ClaudeDesktop | SettingsField::ClaudeCode => Group::Claude,
+            SettingsField::ShowClaudeDownloads
+            | SettingsField::ClaudeDesktop
+            | SettingsField::ClaudeCode => Group::Claude,
         }
     }
 
@@ -135,7 +142,9 @@ impl SettingsField {
 
     /// Rows that are not values to type: the tools and Claude.
     fn is_editable(self) -> bool {
-        self.tool().is_none() && self.claude().is_none()
+        self.tool().is_none()
+            && self.claude().is_none()
+            && self != SettingsField::ShowClaudeDownloads
     }
 
     /// The tool this row is about, for the three tool rows.
@@ -206,10 +215,25 @@ fn current_value(app: &App, field: SettingsField) -> Option<String> {
         SettingsField::Connections => defaults.map(|d| d.connections.to_string()),
         SettingsField::Speed => defaults.map(|d| format_speed_cap(d.max_bytes_per_sec)),
         SettingsField::YtDlp | SettingsField::Ffmpeg | SettingsField::Deno => None,
+        SettingsField::ShowClaudeDownloads => defaults.map(|d| on_off(d.show_claude_downloads)),
         SettingsField::ClaudeDesktop | SettingsField::ClaudeCode => {
             field.claude().map(|which| claude_value(app, which))
         }
     }
+}
+
+fn on_off(on: bool) -> String {
+    if on { "On" } else { "Off" }.to_string()
+}
+
+/// Enter on "Show Claude's downloads": save the other way round.
+fn toggle_show_claude_downloads(app: &mut App) -> Option<Action> {
+    let now = app.defaults.as_ref()?.show_claude_downloads;
+    app.settings.pending = true;
+    Some(Action::SetDefaults(SetDefaultsParams {
+        show_claude_downloads: Some(!now),
+        ..Default::default()
+    }))
 }
 
 /// Keys, pastes and clicks on the Settings screen. While a field is being
@@ -259,6 +283,9 @@ fn on_key(app: &mut App, key: &KeyEvent) -> Option<Action> {
     match key.code {
         KeyCode::Up | KeyCode::Char('k') => select(app, -1),
         KeyCode::Down | KeyCode::Char('j') => select(app, 1),
+        KeyCode::Enter if app.settings.selected == SettingsField::ShowClaudeDownloads => {
+            return toggle_show_claude_downloads(app)
+        }
         KeyCode::Enter => start_editing(app),
         KeyCode::Char(c @ ('i' | 'u' | 'x')) if app.settings.selected.claude().is_some() => {
             let which = app.settings.selected.claude()?;
@@ -335,8 +362,10 @@ fn parse_field(field: SettingsField, text: &str) -> Result<Action, String> {
         SettingsField::YtDlp | SettingsField::Ffmpeg | SettingsField::Deno => {
             return Err("Tools are updated with u, not edited".to_string())
         }
-        SettingsField::ClaudeDesktop | SettingsField::ClaudeCode => {
-            return Err("Claude is set up with i, not edited".to_string())
+        SettingsField::ShowClaudeDownloads
+        | SettingsField::ClaudeDesktop
+        | SettingsField::ClaudeCode => {
+            return Err("Claude's rows take a key, not typing".to_string())
         }
     })
 }
@@ -389,6 +418,14 @@ fn render_field_block(
     }
     if let Some(which) = field.claude() {
         render_claude_notes(frame, app, which, selected, inner, y);
+    }
+    if selected && field == SettingsField::ShowClaudeDownloads {
+        let indent = Span::raw(" ".repeat((INDENT + LABEL_WIDTH) as usize));
+        let hint = Span::styled(
+            "Enter Turn on or off · opens rdm when Claude downloads",
+            theme::DIM,
+        );
+        put_line(frame, inner, y, Line::from(vec![indent, hint]));
     }
     if selected && app.settings.is_editing() {
         let under = match &app.settings.error {

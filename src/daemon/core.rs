@@ -194,6 +194,8 @@ pub struct DaemonCore {
     /// video, stopped by a call for another.
     pub(super) hover_running: Arc<Mutex<Option<crate::daemon::hover_lookup::RunningLookup>>>,
     pub(super) ai_rules: AiRuleSettings,
+    /// Dashboards open now: connections that follow the progress.
+    pub(super) dashboards: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Default for DaemonCore {
@@ -298,6 +300,7 @@ impl DaemonCore {
             saved_answers: Arc::default(),
             hover_running: Arc::default(),
             ai_rules: AiRuleSettings::default(),
+            dashboards: Arc::default(),
         };
         if restored_changes {
             core.persist();

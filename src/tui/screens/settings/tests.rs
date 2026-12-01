@@ -62,6 +62,7 @@ fn settings_app() -> App {
             folder: PathBuf::from("/data/downloads"),
             connections: 8,
             max_bytes_per_sec: 0,
+            show_claude_downloads: true,
         }),
         ..App::default()
     }
@@ -214,6 +215,7 @@ fn enter_edits_and_saves_one_field() {
             folder: Some(folder),
             connections: None,
             max_bytes_per_sec: None,
+            show_claude_downloads: None,
         }))
     );
     app.apply_outcome(Ok(Default::default()));
@@ -449,4 +451,21 @@ fn an_out_of_date_setup_gives_a_notice_at_start() {
         .starts_with("Claude's rustdm setup points to an old rdm."));
     let app = claude_app([PlaceState::SetUp, PlaceState::NotSetUp]);
     assert_eq!(claude_notice(&app.claude), None);
+}
+
+#[test]
+fn enter_turns_showing_claudes_downloads_on_or_off() {
+    let mut app = settings_app();
+    app.settings.selected = SettingsField::ShowClaudeDownloads;
+    let text = draw(&mut app);
+    assert!(text.contains("Show Claude's downloads"), "{text}");
+    assert!(text.contains("Enter Turn on or off"), "{text}");
+    assert_eq!(
+        send(&mut app, key(KeyCode::Enter)),
+        Some(Action::SetDefaults(SetDefaultsParams {
+            show_claude_downloads: Some(false),
+            ..SetDefaultsParams::default()
+        }))
+    );
+    assert!(!app.settings.is_editing());
 }

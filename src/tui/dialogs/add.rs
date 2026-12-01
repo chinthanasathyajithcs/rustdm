@@ -424,6 +424,7 @@ mod tests {
             folder: DEFAULT_DIR.into(),
             connections: 4,
             max_bytes_per_sec: 512 * 1024,
+            show_claude_downloads: true,
         }
     }
 

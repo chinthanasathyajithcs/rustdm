@@ -4,6 +4,7 @@ use crate::ipc::transport::{IpcEndpoint, IpcListener, IpcTransportError};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -38,6 +39,22 @@ async fn answer_look_up(core: &DaemonCore, req: RpcRequest) -> RpcResponse {
 }
 
 const LINK_CHECK_METHOD: &str = "link.check";
+
+/// One dashboard in `DaemonCore::dashboards`, for as long as it is alive.
+struct Watching(Arc<AtomicUsize>);
+
+impl Watching {
+    fn new(count: &Arc<AtomicUsize>) -> Self {
+        count.fetch_add(1, Ordering::SeqCst);
+        Self(Arc::clone(count))
+    }
+}
+
+impl Drop for Watching {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 /// `link.check` probes the link and may look a video up: like a lookup, it
 /// runs as its own task so a slow server holds up nothing else.
@@ -104,6 +121,7 @@ impl DaemonCore {
                         uptime_secs: uptime,
                         data_dir: self.data_dir().map(|d| d.to_path_buf()),
                         log_path: self.data_dir().map(crate::daemon::log::log_path),
+                        dashboards: self.dashboards.load(Ordering::SeqCst) as u32,
                     }),
                 )
             }
@@ -248,6 +266,8 @@ impl DaemonServer {
                     tokio::spawn(async move {
                         let (mut sender, mut receiver) = conn.into_split();
                         let mut is_subscribed = false;
+                        // Counted while this connection follows the progress.
+                        let mut watching: Option<Watching> = None;
 
                         loop {
                             tokio::select! {
@@ -256,6 +276,9 @@ impl DaemonServer {
                                         Ok(Some(RpcMessage::Request(req))) => {
                                             if req.method == "subscribe.telemetry" {
                                                 is_subscribed = true;
+                                                watching.get_or_insert_with(|| {
+                                                    Watching::new(&client_core.dashboards)
+                                                });
                                             }
                                             let resp = if req.method == LOOK_UP_METHOD {
                                                 answer_look_up(&client_core, req).await

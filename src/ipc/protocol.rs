@@ -418,6 +418,9 @@ pub struct PingResult {
     pub data_dir: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log_path: Option<PathBuf>,
+    /// How many dashboards are open (connections that follow the progress).
+    #[serde(default)]
+    pub dashboards: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -620,6 +623,13 @@ pub struct SavedDefaults {
     /// Speed cap for each new download; 0 means none.
     #[serde(default)]
     pub max_bytes_per_sec: u64,
+    /// Open the dashboard when Claude starts a download. `None` means on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_claude_downloads: Option<bool>,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// Defaults for new downloads with the built-in values filled in.
@@ -628,6 +638,9 @@ pub struct DownloadDefaults {
     pub folder: PathBuf,
     pub connections: u32,
     pub max_bytes_per_sec: u64,
+    /// Open the dashboard when Claude starts a download.
+    #[serde(default = "yes")]
+    pub show_claude_downloads: bool,
 }
 
 /// Fields left out keep their current value.
@@ -639,6 +652,8 @@ pub struct SetDefaultsParams {
     pub connections: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_bytes_per_sec: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_claude_downloads: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1037,6 +1052,7 @@ mod tests {
             uptime_secs: 120,
             data_dir: None,
             log_path: None,
+            dashboards: 0,
         };
         let resp = RpcResponse::success(RpcId::Number(1), serde_json::to_value(&result).unwrap());
 

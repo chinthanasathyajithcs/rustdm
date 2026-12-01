@@ -78,9 +78,22 @@ async fn serve(endpoint: &IpcEndpoint, core: DaemonCore) -> tokio::task::JoinHan
 }
 
 async fn connect(link: DaemonLink) -> RunningService<RoleClient, ()> {
+    connect_with(link, None).await
+}
+
+/// `connect`, with `opener` in place of opening no dashboard at all.
+async fn connect_with(
+    link: DaemonLink,
+    opener: Option<rustdm::mcp::tools::Opener>,
+) -> RunningService<RoleClient, ()> {
     let (server_end, client_end) = tokio::io::duplex(64 * 1024);
+    let opener = opener.unwrap_or_else(|| Arc::new(|| Ok(())));
     tokio::spawn(async move {
-        let running = RustdmServer::new(link).serve(server_end).await.unwrap();
+        let running = RustdmServer::new(link)
+            .with_opener(opener)
+            .serve(server_end)
+            .await
+            .unwrap();
         let _ = running.waiting().await;
     });
     ().serve(client_end).await.unwrap()
@@ -756,4 +769,94 @@ async fn a_home_network_link_is_never_opened_before_the_users_ok() {
     );
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(s.requests().is_empty(), "{:?}", s.requests());
+}
+
+#[tokio::test]
+async fn rdmd_counts_the_dashboards_that_are_open() {
+    use rustdm::ipc::client::DaemonClient;
+    let w = world().await;
+    let mut probe = DaemonClient::connect(&w.endpoint).await.unwrap();
+    assert_eq!(probe.ping().await.unwrap().dashboards, 0);
+    let mut dashboard = DaemonClient::connect(&w.endpoint).await.unwrap();
+    dashboard.subscribe_telemetry().await.unwrap();
+    assert_eq!(probe.ping().await.unwrap().dashboards, 1);
+    drop(dashboard);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while probe.ping().await.unwrap().dashboards != 0 {
+        assert!(
+            Instant::now() < deadline,
+            "a closed dashboard is still counted"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn showing_claudes_downloads_is_on_by_default_and_can_be_turned_off() {
+    let w = world().await;
+    assert!(w.core.get_defaults().show_claude_downloads);
+    let saved = w
+        .core
+        .set_defaults(SetDefaultsParams {
+            show_claude_downloads: Some(false),
+            ..SetDefaultsParams::default()
+        })
+        .unwrap();
+    assert!(!saved.show_claude_downloads);
+}
+
+/// A world whose `rdm mcp` counts the dashboards it would open.
+async fn world_counting_opens() -> (World, Arc<AtomicUsize>) {
+    let w = world().await;
+    let opened = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&opened);
+    let opener: rustdm::mcp::tools::Opener = Arc::new(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    });
+    let claude = connect_with(
+        DaemonLink::new(w.endpoint.clone(), no_spawn()),
+        Some(opener),
+    )
+    .await;
+    (World { claude, ..w }, opened)
+}
+
+#[tokio::test]
+async fn a_download_opens_the_dashboard_once_when_none_is_open() {
+    let (w, opened) = world_counting_opens().await;
+    let s = sites().await;
+    download(&w, json!({ "links": [at(&s, "/a.bin")] })).await;
+    assert_eq!(opened.load(Ordering::SeqCst), 1);
+    download(&w, json!({ "links": [at(&s, "/b.bin")] })).await;
+    assert_eq!(
+        opened.load(Ordering::SeqCst),
+        1,
+        "not again while it starts"
+    );
+}
+
+#[tokio::test]
+async fn no_dashboard_opens_when_one_is_open_nothing_was_added_or_it_is_turned_off() {
+    use rustdm::ipc::client::DaemonClient;
+    let (w, opened) = world_counting_opens().await;
+    let s = sites().await;
+    download(&w, json!({ "links": [at(&s, "/page")] })).await;
+    assert_eq!(opened.load(Ordering::SeqCst), 0, "nothing was added");
+
+    let mut dashboard = DaemonClient::connect(&w.endpoint).await.unwrap();
+    dashboard.subscribe_telemetry().await.unwrap();
+    download(&w, json!({ "links": [at(&s, "/a.bin")] })).await;
+    assert_eq!(opened.load(Ordering::SeqCst), 0, "one is open");
+    drop(dashboard);
+
+    w.core
+        .set_defaults(SetDefaultsParams {
+            show_claude_downloads: Some(false),
+            ..SetDefaultsParams::default()
+        })
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    download(&w, json!({ "links": [at(&s, "/b.bin")] })).await;
+    assert_eq!(opened.load(Ordering::SeqCst), 0, "turned off");
 }

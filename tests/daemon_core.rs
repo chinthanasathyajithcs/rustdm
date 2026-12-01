@@ -413,6 +413,7 @@ fn bad_defaults_are_rejected_with_the_field_named() {
             folder,
             connections,
             max_bytes_per_sec: speed,
+            show_claude_downloads: None,
         }
     };
 
@@ -571,6 +572,7 @@ fn defaults_survive_a_daemon_restart() {
             folder: Some(downloads.path().to_path_buf()),
             connections: Some(3),
             max_bytes_per_sec: Some(1024 * 1024),
+            show_claude_downloads: None,
         })
         .unwrap()
     };
@@ -662,6 +664,7 @@ async fn add_takes_connections_and_speed_from_the_defaults() {
         folder: Some(folder.path().to_path_buf()),
         connections: Some(3),
         max_bytes_per_sec: Some(64 * 1024),
+        show_claude_downloads: None,
     })
     .unwrap();
 

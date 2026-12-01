@@ -143,6 +143,9 @@ enum Commands {
         /// Speed cap for each new download such as 500K or 2M; 0 or "off" removes it
         #[arg(long, value_parser = parse_speed)]
         speed: Option<u64>,
+        /// Open the dashboard when Claude starts a download: on or off
+        #[arg(long, value_parser = parse_on_off)]
+        show_claude_downloads: Option<bool>,
     },
     /// Show, update, or roll back the helper tools (yt-dlp, ffmpeg, deno) the daemon fetches
     Tools {
@@ -388,7 +391,16 @@ async fn run(cli: Cli) -> CliResult {
             dir,
             connections,
             speed,
-        } => defaults(&endpoint, dir, connections, speed).await,
+            show_claude_downloads,
+        } => {
+            let ask = SetDefaultsParams {
+                folder: dir.map(std::path::absolute).transpose()?,
+                connections,
+                max_bytes_per_sec: speed,
+                show_claude_downloads,
+            };
+            defaults(&endpoint, ask).await
+        }
         Commands::Tools { action } => {
             let command = match action {
                 None => ToolsCommand::Status,
@@ -584,23 +596,21 @@ async fn add(endpoint: &IpcEndpoint, params: AddDownloadParams) -> CliResult {
     Ok(())
 }
 
-async fn defaults(
-    endpoint: &IpcEndpoint,
-    dir: Option<PathBuf>,
-    connections: Option<u32>,
-    speed: Option<u64>,
-) -> CliResult {
+/// "on" or "off".
+fn parse_on_off(raw: &str) -> Result<bool, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        _ => Err("use on or off".to_string()),
+    }
+}
+
+async fn defaults(endpoint: &IpcEndpoint, ask: SetDefaultsParams) -> CliResult {
     let mut client = DaemonClient::connect(endpoint).await?;
-    let defaults = if dir.is_none() && connections.is_none() && speed.is_none() {
+    let defaults = if ask == SetDefaultsParams::default() {
         client.get_defaults().await?
     } else {
-        client
-            .set_defaults(SetDefaultsParams {
-                folder: dir.map(std::path::absolute).transpose()?,
-                connections,
-                max_bytes_per_sec: speed,
-            })
-            .await?
+        client.set_defaults(ask).await?
     };
     println!("{}", format_defaults(&defaults));
     Ok(())
@@ -774,10 +784,15 @@ fn format_limits(limits: &DaemonLimits) -> String {
 
 fn format_defaults(defaults: &DownloadDefaults) -> String {
     format!(
-        "Folder: {}\nConnections: {}\nSpeed cap per download: {}",
+        "Folder: {}\nConnections: {}\nSpeed cap per download: {}\nShow Claude's downloads: {}",
         defaults.folder.display(),
         defaults.connections,
-        format_speed_cap(defaults.max_bytes_per_sec)
+        format_speed_cap(defaults.max_bytes_per_sec),
+        if defaults.show_claude_downloads {
+            "on"
+        } else {
+            "off"
+        }
     )
 }
 
@@ -847,9 +862,12 @@ mod tests {
             format_defaults(&DownloadDefaults {
                 folder: "/dl".into(),
                 connections: 8,
-                max_bytes_per_sec: 0
+                max_bytes_per_sec: 0,
+                show_claude_downloads: true,
             }),
-            "Folder: /dl\nConnections: 8\nSpeed cap per download: unlimited"
+            "Folder: /dl\nConnections: 8\nSpeed cap per download: unlimited\nShow Claude's downloads: on"
         );
+        assert_eq!(parse_on_off(" OFF "), Ok(false));
+        assert!(parse_on_off("maybe").is_err());
     }
 }

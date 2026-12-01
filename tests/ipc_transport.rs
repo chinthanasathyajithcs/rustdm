@@ -31,6 +31,7 @@ async fn test_client_server_ping_pong() {
                     uptime_secs: 42,
                     data_dir: None,
                     log_path: None,
+                    dashboards: 0,
                 };
                 let resp = RpcResponse::success(req.id, serde_json::to_value(&result).unwrap());
                 server_conn.send(&resp).await.expect("send response");

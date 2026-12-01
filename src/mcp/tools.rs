@@ -36,9 +36,17 @@ pub struct IdList {
     pub ids: Vec<String>,
 }
 
+/// Opens the dashboard for the user (spec MCP1: show Claude's downloads).
+pub type Opener = Arc<dyn Fn() -> std::io::Result<()> + Send + Sync>;
+
+/// Not again within this long: a dashboard just opened takes a moment to connect.
+const REOPEN_AFTER: std::time::Duration = std::time::Duration::from_secs(15);
+
 #[derive(Clone)]
 pub struct RustdmServer {
     pub(super) link: Arc<DaemonLink>,
+    opener: Opener,
+    last_opened: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
     tool_router: ToolRouter<Self>,
 }
 
@@ -54,6 +62,31 @@ pub(super) fn failed(failure: &McpFailure) -> CallToolResult {
 }
 
 impl RustdmServer {
+    /// Open the dashboard so the user sees Claude's downloads: when the setting
+    /// is on, none is open, and none was opened a moment ago.
+    pub(super) async fn show_downloads(&self) {
+        let defaults: Result<crate::ipc::protocol::DownloadDefaults, _> =
+            self.link.call("daemon.get_defaults", None).await;
+        let ping: Result<crate::ipc::protocol::PingResult, _> =
+            self.link.call("daemon.ping", None).await;
+        let (Ok(defaults), Ok(ping)) = (defaults, ping) else {
+            return;
+        };
+        if !defaults.show_claude_downloads || ping.dashboards > 0 {
+            return;
+        }
+        {
+            let mut last = self.last_opened.lock().unwrap();
+            if last.is_some_and(|at| at.elapsed() < REOPEN_AFTER) {
+                return;
+            }
+            *last = Some(std::time::Instant::now());
+        }
+        if let Err(e) = (self.opener)() {
+            tracing::warn!("could not open the dashboard: {e}");
+        }
+    }
+
     /// An AI download by id; any other download is "not found".
     pub(super) async fn ai_download(&self, id: &str) -> Result<DownloadSummary, McpFailure> {
         let found: DownloadSummary = self
@@ -100,11 +133,19 @@ impl RustdmServer {
 
 #[tool_router]
 impl RustdmServer {
+    /// A server that opens no dashboard; `with_opener` gives it one.
     pub fn new(link: DaemonLink) -> Self {
         Self {
             link: Arc::new(link),
+            opener: Arc::new(|| Ok(())),
+            last_opened: Arc::default(),
             tool_router: Self::tool_router(),
         }
+    }
+
+    pub fn with_opener(mut self, opener: Opener) -> Self {
+        self.opener = opener;
+        self
     }
 
     #[tool(

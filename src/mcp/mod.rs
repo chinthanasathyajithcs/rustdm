@@ -22,8 +22,33 @@ use tools::RustdmServer;
 pub async fn serve_stdio(endpoint: IpcEndpoint) -> Result<(), Box<dyn std::error::Error>> {
     let spawn_at = endpoint.clone();
     let spawn = Arc::new(move || spawn_detached(&daemon_exe_path()?, &spawn_at));
-    let server = RustdmServer::new(DaemonLink::new(endpoint, spawn));
+    let opener = dashboard_opener(endpoint.clone());
+    let server = RustdmServer::new(DaemonLink::new(endpoint, spawn)).with_opener(opener);
     let running = server.serve(rmcp::transport::stdio()).await?;
     running.waiting().await?;
     Ok(())
+}
+
+/// Opens `rdm`'s dashboard in a window of its own. On Windows `start` gives
+/// it a new console, so it never shares this process's stdin and stdout,
+/// which belong to Claude. Elsewhere there is no window to open.
+fn dashboard_opener(endpoint: IpcEndpoint) -> tools::Opener {
+    Arc::new(move || {
+        if !cfg!(windows) {
+            return Ok(());
+        }
+        let rdm = install::this_rdm()?;
+        std::process::Command::new("cmd")
+            // `start` takes its first quoted argument as the window title.
+            .args(["/C", "start", "", "/D"])
+            .arg(rdm.parent().unwrap_or(&rdm))
+            .arg(&rdm)
+            .arg("--endpoint")
+            .arg(endpoint.to_string())
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map(|_| ())
+    })
 }
