@@ -53,6 +53,16 @@ impl DaemonLink {
         self
     }
 
+    /// The same rdmd on a connection of its own, for requests side by side.
+    pub fn another(&self) -> Self {
+        Self {
+            endpoint: self.endpoint.clone(),
+            spawn: Arc::clone(&self.spawn),
+            version: self.version.clone(),
+            client: tokio::sync::Mutex::new(None),
+        }
+    }
+
     /// Send one request; after a lost connection, connect again and send it once more.
     pub async fn call<R: DeserializeOwned>(
         &self,

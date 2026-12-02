@@ -9,7 +9,7 @@ use super::answers::{
 use super::batch::{batch_folder, folder_name};
 use super::link::McpFailure;
 use super::tools::{answer, failed, RustdmServer};
-use crate::cloud::recognise;
+use crate::cloud::{recognise, CloudLink};
 use crate::ipc::protocol::{
     AddDownloadParams, AddedBy, DownloadDefaults, DownloadStatus, DownloadSummary, LinkCheck,
     LinkKind, LookUpResult,
@@ -25,6 +25,7 @@ use url::Url;
 
 /// The most links one `download` call takes.
 pub const MAX_LINKS: usize = 100;
+const FOLDER_ALONE: &str = "Give a folder link on its own.";
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct DownloadParams {
@@ -42,6 +43,14 @@ pub struct DownloadParams {
     /// shared folder's title.
     #[serde(default)]
     pub subfolder: Option<String>,
+    /// For one shared folder link with more than 20 files: download every file.
+    /// Never set it unless the user said to download everything.
+    #[serde(default)]
+    pub all: bool,
+    /// For one shared folder link: only these files, named as check_link or
+    /// download listed them ("Week 1/notes.pdf").
+    #[serde(default)]
+    pub files: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -78,6 +87,11 @@ impl LinkResult {
             video: None,
         }
     }
+}
+
+fn is_folder(link: &str) -> bool {
+    let what = Url::parse(link).ok().and_then(|url| recognise(&url));
+    matches!(what, Some(CloudLink::DriveFolder { .. }))
 }
 
 /// A Drive address or a Dropbox zip says nothing of its name until it starts.
@@ -133,10 +147,20 @@ impl RustdmServer {
             Err(f) => return failed(&f),
         };
         let mut links: Vec<String> = Vec::new();
-        for link in p.links {
-            if !links.contains(&link) {
-                links.push(link);
+        for link in &p.links {
+            if !links.contains(link) {
+                links.push(link.clone());
             }
+        }
+        let folders = links.iter().filter(|link| is_folder(link)).count();
+        let for_a_folder = p.all || p.files.is_some();
+        if (folders > 0 && links.len() > 1) || (folders == 0 && for_a_folder) {
+            return failed(&McpFailure::Refused(FOLDER_ALONE.to_string()));
+        }
+        if folders == 1 {
+            return self
+                .download_shared_folder(&links[0], &p, defaults.folder)
+                .await;
         }
         // A folder Claude named is not looked at before the user's OK (it may be
         // a network share); only the download folder gets " (2)" for a taken name.
@@ -177,6 +201,37 @@ impl RustdmServer {
             .collect::<Vec<_>>()
             .join("\n");
         answer(text, json!({ "folder": folder, "results": results }))
+    }
+
+    async fn download_shared_folder(
+        &self,
+        link: &str,
+        p: &DownloadParams,
+        download_folder: PathBuf,
+    ) -> CallToolResult {
+        let found: Result<LinkCheck, McpFailure> = self
+            .link
+            .call("link.check", Some(json!({ "url": link, "ai": true })))
+            .await;
+        let check = match found {
+            Ok(check) => check,
+            Err(f) => return failed(&f),
+        };
+        match check.folder.clone() {
+            Some(listing) => {
+                let base = p.folder.as_ref().map(PathBuf::from);
+                let base = base.unwrap_or(download_folder);
+                self.download_folder(link, listing, p, base).await
+            }
+            None => {
+                let why = format!("not added: {}", check_text(&check));
+                let result = LinkResult::not_added(link, why);
+                answer(
+                    format!("{link} → {}", result.message),
+                    json!({ "results": [result] }),
+                )
+            }
+        }
     }
 
     async fn download_one(

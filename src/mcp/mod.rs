@@ -7,6 +7,7 @@ pub mod batch;
 mod control;
 mod download;
 pub mod fence;
+pub mod folder;
 pub mod icon;
 pub mod install;
 pub mod link;
