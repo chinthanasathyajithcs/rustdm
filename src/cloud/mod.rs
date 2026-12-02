@@ -4,6 +4,12 @@
 use crate::template::sanitize_component;
 use url::Url;
 
+pub const GOOGLE_DOC_HINT: &str =
+    "This is a Google Doc, not a file. Open it and use File, Download, or ask for a PDF.";
+pub const ONEDRIVE_HINT: &str = "OneDrive links aren't supported yet. Download it in the browser, where the rustdm extension catches it.";
+pub const FOLDER_HINT: &str =
+    "Folders can be downloaded through Claude for now. Paste a file's link instead.";
+
 /// What a link to one of these sites is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CloudLink {

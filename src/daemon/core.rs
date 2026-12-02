@@ -194,6 +194,8 @@ pub struct DaemonCore {
     /// video, stopped by a call for another.
     pub(super) hover_running: Arc<Mutex<Option<crate::daemon::hover_lookup::RunningLookup>>>,
     pub(super) ai_rules: AiRuleSettings,
+    /// Where Google Drive and Dropbox are.
+    pub(super) cloud: crate::cloud::CloudHosts,
     /// Dashboards open now: connections that follow the progress.
     pub(super) dashboards: Arc<std::sync::atomic::AtomicUsize>,
 }
@@ -300,6 +302,7 @@ impl DaemonCore {
             saved_answers: Arc::default(),
             hover_running: Arc::default(),
             ai_rules: AiRuleSettings::default(),
+            cloud: crate::cloud::CloudHosts::default(),
             dashboards: Arc::default(),
         };
         if restored_changes {
@@ -371,6 +374,7 @@ impl DaemonCore {
     pub fn add_download(&self, params: AddDownloadParams) -> Result<DownloadSummary, RpcError> {
         Url::parse(&params.url)
             .map_err(|e| RpcError::invalid_params(format!("Invalid URL: {}", e)))?;
+        let params = self.cloud_add(params)?;
         // Every field the client left out comes from the defaults.
         let defaults = self.get_defaults();
         let max_bytes_per_sec = params
