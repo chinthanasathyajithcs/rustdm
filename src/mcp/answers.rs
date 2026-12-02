@@ -183,7 +183,7 @@ pub fn check_text(check: &LinkCheck) -> String {
             Some(video) => format!("{} {ASK_QUALITY}", video_text(video)),
             None => ASK_QUALITY.to_string(),
         },
-        LinkKind::Page => PAGE_HINT.to_string(),
+        LinkKind::Page | LinkKind::Folder => PAGE_HINT.to_string(),
         LinkKind::Local => format!(
             "This link is on the user's own network ({}). rustdm doesn't open it until the user says OK: download it and it will wait for their OK.",
             check.name.clone().unwrap_or_default()

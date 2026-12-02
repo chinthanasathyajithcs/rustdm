@@ -81,6 +81,7 @@ pub(super) fn empty(kind: LinkKind) -> LinkCheck {
         error: None,
         http_status: None,
         unscanned: false,
+        folder: None,
         hint: None,
     }
 }

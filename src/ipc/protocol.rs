@@ -517,6 +517,28 @@ pub enum LinkKind {
     Unreachable,
     /// On this computer or the home network; not opened without the user's OK.
     Local,
+    /// A shared folder; what is in it is in `folder`.
+    Folder,
+}
+
+/// One file of a shared folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderFile {
+    /// Where it is in the folder: "Week 1/notes.pdf". Every part is a safe name.
+    pub path: String,
+    pub link: String,
+}
+
+/// What is in a shared folder, its subfolders included.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderListing {
+    pub name: String,
+    pub files: Vec<FolderFile>,
+    /// How many subfolders there are.
+    pub folders: usize,
+    /// What cannot be downloaded from here, such as Google Docs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -539,6 +561,9 @@ pub struct LinkCheck {
     /// The site could not scan the file for viruses.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unscanned: bool,
+    /// For a folder: what is in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<FolderListing>,
     /// What to tell the user about a link that is not a file, as it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
@@ -957,6 +982,7 @@ mod tests {
             error: None,
             http_status: None,
             unscanned: false,
+            folder: None,
             hint: None,
         };
         assert_eq!(serde_json::to_string(&check).unwrap(), r#"{"kind":"page"}"#);

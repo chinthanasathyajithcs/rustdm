@@ -1,6 +1,7 @@
 //! Google Drive and Dropbox links through a real daemon core (spec MCP1b,
 //! section 5). A test server stands in for the sites.
 
+use rustdm::cloud::folder::FolderLimits;
 use rustdm::cloud::{CloudHosts, FOLDER_HINT, GOOGLE_DOC_HINT, ONEDRIVE_HINT};
 use rustdm::daemon::queue_store::QueueStore;
 use rustdm::daemon::DaemonCore;
@@ -26,6 +27,7 @@ fn hosts(server: &TestServer) -> CloudHosts {
         drive_folders: server.url(),
         dropbox: server.url(),
         sign_in: "localhost".to_string(),
+        limits: FolderLimits::default(),
     }
 }
 
@@ -405,4 +407,175 @@ async fn what_cannot_be_downloaded_says_why() {
         assert_eq!(found.kind, LinkKind::Page, "{link}");
         assert_eq!(found.hint.as_deref(), Some(hint), "{link}");
     }
+}
+
+/// A folder page as Google writes it, with (link, name) entries.
+fn folder_page(name: &str, entries: &[(String, &str)]) -> Route {
+    let rows: String = entries
+        .iter()
+        .map(|(href, name)| {
+            format!(
+                "<div class=\"flip-entry\" id=\"entry-x\"><a href=\"{href}\"><div class=\"flip-entry-title\">{name}</div></a></div>"
+            )
+        })
+        .collect();
+    Route::ok(format!(
+        "<title>{name}</title><div class=\"flip-entries\">{rows}</div>"
+    ))
+    .with_header("Content-Type", "text/html; charset=utf-8")
+}
+
+fn id_of(n: usize) -> String {
+    format!("1folderOrFile_{n:05}")
+}
+
+fn sub(n: usize) -> String {
+    format!("https://drive.google.com/drive/folders/{}", id_of(n))
+}
+
+fn item(n: usize) -> String {
+    format!(
+        "https://drive.google.com/file/d/{}/view?usp=drive_web",
+        id_of(n)
+    )
+}
+
+fn at(n: usize) -> String {
+    format!("/embeddedfolderview?id={}", id_of(n))
+}
+
+async fn folders(pages: Vec<(usize, Route)>) -> Setup {
+    let s = setup(vec![]).await;
+    for (n, route) in pages {
+        s.server.set_route(&at(n), route);
+    }
+    s
+}
+
+#[tokio::test]
+async fn a_folder_is_listed_with_its_subfolders() {
+    let doc = "https://docs.google.com/document/d/1googleDocument/edit".to_string();
+    let s = folders(vec![
+        (
+            0,
+            folder_page(
+                "Lectures",
+                &[
+                    (sub(1), "Week 1"),
+                    (item(10), "intro.pdf"),
+                    (doc, "Syllabus"),
+                    (sub(2), "Private"),
+                ],
+            ),
+        ),
+        (
+            1,
+            folder_page("Week 1", &[(item(11), "notes.pdf"), (sub(0), "back")]),
+        ),
+        (2, Route::status(403)),
+    ])
+    .await;
+    let found = check(&s.core, &sub(0)).await;
+    assert_eq!(found.kind, LinkKind::Folder);
+    assert_eq!(found.name.as_deref(), Some("Lectures"));
+    let listing = found.folder.unwrap();
+    assert_eq!(listing.name, "Lectures");
+    let paths: Vec<&str> = listing.files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(paths, ["intro.pdf", "Week 1/notes.pdf"]);
+    assert_eq!(
+        listing.files[0].link,
+        format!("https://drive.google.com/file/d/{}/view", id_of(10))
+    );
+    assert_eq!(listing.folders, 2);
+    assert_eq!(listing.skipped, ["Syllabus", "Private (not shared)"]);
+    assert!(s.core.list_downloads().is_empty());
+}
+
+#[tokio::test]
+async fn a_folder_inside_itself_is_read_once() {
+    let s = folders(vec![
+        (0, folder_page("A", &[(sub(1), "B"), (item(10), "a.bin")])),
+        (1, folder_page("B", &[(sub(0), "A"), (sub(1), "B")])),
+    ])
+    .await;
+    let listing = check(&s.core, &sub(0)).await.folder.unwrap();
+    assert_eq!(listing.files.len(), 1);
+    assert_eq!(s.server.requests().len(), 2);
+}
+
+async fn hint_of(s: &Setup) -> Option<String> {
+    let found = check(&s.core, &sub(0)).await;
+    assert_eq!(found.kind, LinkKind::Unreachable);
+    found.hint
+}
+
+#[tokio::test]
+async fn a_folder_past_a_limit_is_too_big() {
+    let too_big = Some(rustdm::cloud::folder::TOO_BIG.to_string());
+
+    let files: Vec<(String, &str)> = (0..501).map(|n| (item(n + 100), "f")).collect();
+    let s = folders(vec![(0, folder_page("many files", &files))]).await;
+    assert_eq!(hint_of(&s).await, too_big);
+    let s = folders(vec![(0, folder_page("just fits", &files[..500]))]).await;
+    let listing = check(&s.core, &sub(0)).await.folder.unwrap();
+    assert_eq!(listing.files.len(), 500);
+
+    let many: Vec<(String, &str)> = (1..=51).map(|n| (sub(n), "d")).collect();
+    let mut pages = vec![(0, folder_page("many folders", &many))];
+    pages.extend((1..=51).map(|n| (n, folder_page("d", &[(item(n + 100), "f")]))));
+    let s = folders(pages).await;
+    assert_eq!(hint_of(&s).await, too_big);
+
+    let deep = |levels: usize| {
+        (0..=levels)
+            .map(|n| {
+                (
+                    n,
+                    folder_page("d", &[(item(n + 100), "f"), (sub(n + 1), "d")]),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let s = folders(deep(11)).await;
+    assert_eq!(hint_of(&s).await, too_big);
+
+    let padding = "x".repeat(4 * 1024 * 1024);
+    let s = folders(vec![(0, folder_page(&padding, &[(item(1), "f")]))]).await;
+    assert_eq!(hint_of(&s).await, too_big);
+}
+
+#[tokio::test]
+async fn a_folder_that_cannot_be_listed_says_why() {
+    let s = folders(vec![(0, page("New Google Drive"))]).await;
+    assert_eq!(
+        hint_of(&s).await.as_deref(),
+        Some("Couldn't read this folder; Google may have changed its page.")
+    );
+    let s = folders(vec![(0, folder_page("Empty", &[]))]).await;
+    assert_eq!(hint_of(&s).await.as_deref(), Some("This folder is empty."));
+    let s = folders(vec![]).await;
+    assert_eq!(
+        hint_of(&s).await.as_deref(),
+        Some("This link doesn't open any more. Ask for a new one.")
+    );
+    let s = setup(vec![("/signin", page("Sign in"))]).await;
+    s.server.set_route(&at(0), sign_in_route(&s.server.url()));
+    let private = check(&s.core, &sub(0)).await;
+    assert_eq!(private.http_status, Some(403));
+}
+
+#[tokio::test]
+async fn a_folder_page_that_never_comes_ends_in_time() {
+    let silent = TestServer::start(vec![0; 1024], rustdm::testing::Mode::Stall { after: 1 }).await;
+    let core = DaemonCore::new().with_cloud_hosts(CloudHosts {
+        limits: FolderLimits {
+            time: Duration::from_millis(300),
+            ..FolderLimits::default()
+        },
+        ..hosts(&silent)
+    });
+    let start = Instant::now();
+    let found = check(&core, &sub(0)).await;
+    assert_eq!(found.kind, LinkKind::Unreachable);
+    assert!(start.elapsed() < Duration::from_secs(5));
 }

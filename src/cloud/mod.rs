@@ -1,6 +1,7 @@
 //! Google Drive, Dropbox and OneDrive links: what one is, and the address its
 //! file is really at (spec MCP1b, section 5). Nothing here uses the network.
 
+pub mod folder;
 pub mod pages;
 
 use crate::template::sanitize_component;
@@ -172,6 +173,7 @@ pub struct CloudHosts {
     pub dropbox: Url,
     /// The host of Google's sign-in page.
     pub sign_in: String,
+    pub limits: folder::FolderLimits,
 }
 
 impl Default for CloudHosts {
@@ -182,6 +184,7 @@ impl Default for CloudHosts {
             drive_folders: site("https://drive.google.com/"),
             dropbox: site("https://www.dropbox.com/"),
             sign_in: "accounts.google.com".to_string(),
+            limits: folder::FolderLimits::default(),
         }
     }
 }

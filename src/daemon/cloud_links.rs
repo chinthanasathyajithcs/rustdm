@@ -3,14 +3,19 @@
 use super::link_check::{empty, file_found, unreachable};
 use super::task::TaskRecord;
 use super::DaemonCore;
+use crate::cloud::folder::{
+    read_page, Entry, FolderPage, ListingProblem, Names, EMPTY, TOO_BIG, UNREADABLE,
+};
 use crate::cloud::pages::{page_kind, page_message, CloudPage, PAGE_LIMIT};
 use crate::cloud::{recognise, CloudHosts, CloudLink, FOLDER_HINT, GOOGLE_DOC_HINT, ONEDRIVE_HINT};
 use crate::engine::Outcome;
 use crate::error::Error;
 use crate::ipc::protocol::{
-    AddDownloadParams, AddedBy, LinkCheck, LinkKind, RpcError, CODE_INVALID_PARAMS,
+    AddDownloadParams, AddedBy, FolderFile, FolderListing, LinkCheck, LinkKind, RpcError,
+    CODE_INVALID_PARAMS,
 };
 use crate::probe::{probe, Probe};
+use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use url::Url;
@@ -115,10 +120,137 @@ impl DaemonCore {
                 let (address, name) = self.cloud.direct(url)?;
                 self.check_cloud_file(&address, name).await
             }
-            CloudLink::DriveFolder { .. } => hinted(LinkKind::Page, FOLDER_HINT),
+            CloudLink::DriveFolder { id, resource_key } => {
+                match self.list_drive_folder(&id, resource_key.as_deref()).await {
+                    Ok(listing) => LinkCheck {
+                        name: Some(listing.name.clone()),
+                        folder: Some(listing),
+                        ..empty(LinkKind::Folder)
+                    },
+                    Err(problem) => not_listed(problem),
+                }
+            }
             CloudLink::GoogleDoc => hinted(LinkKind::Page, GOOGLE_DOC_HINT),
             CloudLink::OneDrive => hinted(LinkKind::Page, ONEDRIVE_HINT),
         })
+    }
+
+    /// Everything in a shared Drive folder, its subfolders included.
+    pub(super) async fn list_drive_folder(
+        &self,
+        id: &str,
+        key: Option<&str>,
+    ) -> Result<FolderListing, ListingProblem> {
+        let limit = self.cloud.limits.time;
+        match tokio::time::timeout(limit, self.walk_folder(id, key)).await {
+            Ok(listing) => listing,
+            Err(_) => Err(ListingProblem::Unreachable(
+                "Google took too long to list this folder".to_string(),
+            )),
+        }
+    }
+
+    async fn walk_folder(
+        &self,
+        id: &str,
+        key: Option<&str>,
+    ) -> Result<FolderListing, ListingProblem> {
+        let limits = self.cloud.limits;
+        let mut names = Names::default();
+        let mut listing = FolderListing::default();
+        let mut seen = HashSet::from([id.to_string()]);
+        let mut waiting = VecDeque::from([Subfolder {
+            id: id.to_string(),
+            key: key.map(str::to_string),
+            path: String::new(),
+            level: 0,
+        }]);
+        while let Some(folder) = waiting.pop_front() {
+            let top = folder.level == 0;
+            let page = match self.folder_page(&folder.id, folder.key.as_deref()).await {
+                Ok(page) => page,
+                Err(problem) if top || problem == ListingProblem::TooBig => return Err(problem),
+                Err(ListingProblem::SignIn | ListingProblem::Gone) => {
+                    listing
+                        .skipped
+                        .push(format!("{} (not shared)", folder.path));
+                    continue;
+                }
+                Err(_) => {
+                    let path = &folder.path;
+                    listing.skipped.push(format!("{path} (couldn't be read)"));
+                    continue;
+                }
+            };
+            if top {
+                listing.name = page.name;
+            }
+            for entry in page.entries {
+                match entry {
+                    Entry::Skipped { name } => {
+                        listing.skipped.push(names.place(&folder.path, &name))
+                    }
+                    Entry::File { link, name } => {
+                        let path = names.place(&folder.path, &name);
+                        listing.files.push(FolderFile { path, link });
+                    }
+                    Entry::Folder {
+                        id,
+                        resource_key,
+                        name,
+                    } => {
+                        if !seen.insert(id.clone()) {
+                            continue;
+                        }
+                        listing.folders += 1;
+                        waiting.push_back(Subfolder {
+                            id,
+                            key: resource_key,
+                            path: names.place(&folder.path, &name),
+                            level: folder.level + 1,
+                        });
+                    }
+                }
+            }
+            if listing.files.len() > limits.files
+                || listing.folders > limits.folders
+                || waiting.iter().any(|f| f.level > limits.levels)
+            {
+                return Err(ListingProblem::TooBig);
+            }
+        }
+        if listing.files.is_empty() && listing.skipped.is_empty() {
+            return Err(ListingProblem::Empty);
+        }
+        Ok(listing)
+    }
+
+    /// One folder's page.
+    async fn folder_page(&self, id: &str, key: Option<&str>) -> Result<FolderPage, ListingProblem> {
+        let url = self.cloud.drive_folder(id, key);
+        let failed = |e: reqwest::Error| ListingProblem::Unreachable(e.to_string());
+        let mut answer = self.client.get(url).send().await.map_err(failed)?;
+        if answer.url().host_str() == Some(self.cloud.sign_in.as_str()) {
+            return Err(ListingProblem::SignIn);
+        }
+        match answer.status().as_u16() {
+            401 | 403 => return Err(ListingProblem::SignIn),
+            404 | 410 => return Err(ListingProblem::Gone),
+            status if !answer.status().is_success() => {
+                return Err(ListingProblem::Unreachable(format!(
+                    "Google answered {status}"
+                )))
+            }
+            _ => {}
+        }
+        let mut html = Vec::new();
+        while let Some(chunk) = answer.chunk().await.map_err(failed)? {
+            html.extend_from_slice(&chunk);
+            if html.len() > self.cloud.limits.page_bytes {
+                return Err(ListingProblem::TooBig);
+            }
+        }
+        read_page(&String::from_utf8_lossy(&html)).ok_or(ListingProblem::Unreadable)
     }
 
     /// Asked without passing Google's warning first, to know whether it has one.
@@ -166,6 +298,27 @@ impl DaemonCore {
             },
             Err(e) => unreachable(e.to_string()),
         }
+    }
+}
+
+/// A folder still to be read.
+struct Subfolder {
+    id: String,
+    key: Option<String>,
+    path: String,
+    /// 0 for the folder that was asked for.
+    level: usize,
+}
+
+/// The answer about a folder that could not be listed.
+fn not_listed(problem: ListingProblem) -> LinkCheck {
+    match problem {
+        ListingProblem::SignIn => page_found(CloudPage::SignIn),
+        ListingProblem::Gone => page_found(CloudPage::Gone),
+        ListingProblem::TooBig => hinted(LinkKind::Unreachable, TOO_BIG),
+        ListingProblem::Unreadable => hinted(LinkKind::Unreachable, UNREADABLE),
+        ListingProblem::Empty => hinted(LinkKind::Unreachable, EMPTY),
+        ListingProblem::Unreachable(why) => unreachable(why),
     }
 }
 
