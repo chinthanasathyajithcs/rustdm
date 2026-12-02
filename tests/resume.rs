@@ -246,3 +246,45 @@ async fn resume_stops_when_the_link_now_answers_with_a_web_page() {
     assert!(matches!(err, Error::WebPage), "{err:?}");
     assert!(state_p.exists(), "the partial download is left as it was");
 }
+
+#[tokio::test]
+async fn a_resume_that_cannot_connect_still_knows_what_is_saved() {
+    let dir = tempdir().unwrap();
+    let output = dir.path().join("offline.bin");
+    PartFile::create(&part_path(&output), Some(1000)).unwrap();
+    let url = "http://127.0.0.1:9/offline.bin".to_string();
+    let saved = ByteRange { start: 0, end: 250 };
+    let state = State {
+        version: STATE_VERSION,
+        url: url.clone(),
+        final_url: url,
+        total: 1000,
+        validator: Validator {
+            etag: Some("\"v1\"".to_string()),
+            last_modified: None,
+        },
+        completed: vec![saved],
+        output: output.clone(),
+        connections: None,
+    };
+    save_atomic(&state_path(&output), &state).unwrap();
+
+    let progress = std::sync::Arc::new(rustdm::engine::Progress::new());
+    // Stopped while it is still connecting.
+    let (_stop, stopped) = tokio::sync::watch::channel(true);
+    let result = rustdm::engine::resume_with_options(
+        &build_client(),
+        &state_path(&output),
+        None,
+        Some(progress.clone()),
+        Some(stopped),
+    )
+    .await;
+
+    assert!(result.is_err());
+    let downloaded = progress
+        .downloaded
+        .load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(downloaded, 250);
+    assert_eq!(progress.completed.lock().unwrap().ranges(), &[saved]);
+}

@@ -12,6 +12,7 @@ use crate::ipc::protocol::{AddedBy, DownloadStatus, DownloadSummary, WaitReason}
 use crate::limiter::RateLimiter;
 use crate::request_context::RequestContext;
 use crate::state::{part_path, state_path};
+use crate::template::native_path;
 use crate::tools::Tool;
 use crate::video::{Quality, VideoPlan};
 use std::path::PathBuf;
@@ -194,7 +195,8 @@ impl TaskRecord {
             saved.connections,
         );
         rec.filename = saved.filename;
-        rec.output = saved.output;
+        // Older versions saved `C:\dl/a.zip`.
+        rec.output = saved.output.map(|path| native_path(&path));
         rec.total_bytes = saved.total_bytes;
         rec.downloaded_bytes = saved.downloaded_bytes;
         rec.error_message = saved.error_message;
@@ -502,6 +504,25 @@ impl TaskRecord {
             self.retries,
             delay.as_secs()
         ));
+    }
+
+    /// Give the next engine run its own counters. A run that resumes keeps the
+    /// bytes it has: a video's are its finished streams, in `progress_base`.
+    pub fn start_progress(&mut self, resuming: bool) -> Arc<Progress> {
+        let progress = Arc::new(Progress::with_rate_limiters(
+            Arc::clone(&self.share_limiter),
+            Arc::clone(&self.speed_limiter),
+        ));
+        if !resuming {
+            self.output = None;
+            self.downloaded_bytes = 0;
+        } else if self.video.is_none() {
+            progress
+                .downloaded
+                .store(self.downloaded_bytes, Ordering::Relaxed);
+        }
+        self.progress = Arc::clone(&progress);
+        progress
     }
 
     /// Get ready for a new engine run.
@@ -887,6 +908,58 @@ mod tests {
         fail(&mut rec, Error::Protocol("status 500".into()));
         assert_eq!(rec.status, DownloadStatus::Failed);
         assert_eq!(rec.retry_at, None);
+    }
+
+    #[test]
+    fn a_resumed_run_keeps_the_saved_bytes_while_it_is_still_connecting() {
+        let mut rec = record(DownloadStatus::Active);
+        rec.total_bytes = Some(100_000);
+        rec.downloaded_bytes = 25_000;
+        rec.start_progress(true);
+        rec.begin_run();
+        rec.measure(rec.run_started + Duration::from_secs(1));
+        assert_eq!(rec.downloaded_bytes, 25_000);
+        assert_eq!(rec.speed_bps, 0);
+        fail(&mut rec, Error::Protocol("connection dropped".into()));
+        assert_eq!(rec.downloaded_bytes, 25_000);
+    }
+
+    #[test]
+    fn a_fresh_run_starts_from_nothing() {
+        let mut rec = record(DownloadStatus::Active);
+        rec.downloaded_bytes = 25_000;
+        rec.start_progress(false);
+        assert_eq!(rec.downloaded_bytes, 0);
+        rec.measure(Instant::now());
+        assert_eq!(rec.downloaded_bytes, 0);
+    }
+
+    #[test]
+    fn a_video_run_does_not_count_its_finished_streams_twice() {
+        let mut rec = record(DownloadStatus::Active);
+        rec.video = Some(choosing_plan());
+        rec.progress_base = 10_000;
+        rec.downloaded_bytes = 10_000;
+        rec.start_progress(true);
+        rec.measure(Instant::now());
+        assert_eq!(rec.downloaded_bytes, 10_000);
+    }
+
+    #[test]
+    fn reading_back_saved_bytes_is_not_progress() {
+        // Every other run connects, finds the saved bytes, and is dropped.
+        let mut rec = record(DownloadStatus::Active);
+        rec.downloaded_bytes = 25_000;
+        for run in 0..=MAX_AUTO_RETRIES {
+            assert_ne!(rec.status, DownloadStatus::Failed);
+            rec.start_progress(true);
+            rec.begin_run();
+            if run % 2 == 1 {
+                rec.progress.downloaded.store(25_000, Ordering::Relaxed);
+            }
+            fail(&mut rec, Error::Protocol("connection dropped".into()));
+        }
+        assert_eq!(rec.status, DownloadStatus::Failed);
     }
 
     #[test]

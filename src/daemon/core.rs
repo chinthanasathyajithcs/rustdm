@@ -7,7 +7,7 @@ use crate::daemon::task::TaskRecord;
 use crate::daemon::video_run;
 use crate::daemon::video_task::{self, ExtractorUpdateGate};
 use crate::daemon::{defaults, fair_share, queue_order, sign_in};
-use crate::engine::{self, build_client, DownloadRequest, Outcome, Progress};
+use crate::engine::{self, build_client, DownloadRequest, Outcome};
 use crate::error::Error;
 use crate::ipc::protocol::*;
 use crate::video::{parse_quality, Quality};
@@ -894,21 +894,13 @@ impl DaemonCore {
         }
 
         let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
-        let progress = Arc::new(Progress::with_rate_limiters(
-            Arc::clone(&task.share_limiter),
-            Arc::clone(&task.speed_limiter),
-        ));
         let resume_from = task.state_file().filter(|p| p.exists());
-        if resume_from.is_none() {
-            task.output = None;
-            task.downloaded_bytes = 0;
-        }
+        let progress = task.start_progress(resume_from.is_some());
 
         task.status = DownloadStatus::Active;
         task.running = true;
         task.cancel_tx = Some(cancel_tx);
         task.error_message = None;
-        task.progress = Arc::clone(&progress);
         task.begin_run();
 
         // The requested name is a value for {name}, never part of the template,
