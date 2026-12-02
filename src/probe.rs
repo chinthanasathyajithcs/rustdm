@@ -33,6 +33,19 @@ const HLS_TYPES: [&str; 4] = [
     "audio/x-mpegurl",
 ];
 
+/// True on the sites of Google Drive's and Dropbox's files.
+fn is_file_site(url: &url::Url) -> bool {
+    let host = url.host_str().unwrap_or_default();
+    matches!(
+        host,
+        "accounts.google.com"
+            | "drive.google.com"
+            | "drive.usercontent.google.com"
+            | "dropbox.com"
+            | "www.dropbox.com"
+    ) || host.ends_with(".dl.dropboxusercontent.com")
+}
+
 /// File name endings that show the user asked for a web page on purpose.
 const PAGE_EXTENSIONS: [&str; 4] = [".html", ".htm", ".xhtml", ".mhtml"];
 
@@ -42,6 +55,14 @@ impl Probe {
     pub fn is_unwanted_web_page(&self) -> bool {
         if !self.is_web_page_type() {
             return false;
+        }
+        if is_file_site(&self.final_url) {
+            // They name their own pages as they like: a file comes as one.
+            let sent_as = self.content_disposition.as_deref().unwrap_or_default();
+            return !sent_as
+                .trim()
+                .to_ascii_lowercase()
+                .starts_with("attachment");
         }
         let path = self.final_url.path().to_ascii_lowercase();
         !PAGE_EXTENSIONS.iter().any(|ext| path.ends_with(ext))
@@ -265,6 +286,36 @@ mod tests {
             let probe = probe_of("http://example.com/watch?v=1", Some(content_type));
             assert!(probe.is_unwanted_web_page(), "{content_type}");
         }
+    }
+
+    #[test]
+    fn a_page_from_google_or_dropbox_is_never_the_file_whatever_the_link_ends_in() {
+        for url in [
+            "https://www.dropbox.com/scl/fi/dead/report.html?dl=1",
+            "https://accounts.google.com/signin/a.html",
+            "https://drive.usercontent.google.com/a.htm",
+        ] {
+            assert!(
+                probe_of(url, Some("text/html")).is_unwanted_web_page(),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_page_google_or_dropbox_sends_as_a_file_is_the_file() {
+        for url in [
+            "https://drive.usercontent.google.com/download?id=x",
+            "https://x.dl.dropboxusercontent.com/cd/0/inline/Abc",
+        ] {
+            let mut found = probe_of(url, Some("text/html"));
+            found.content_disposition = Some("Attachment; filename=\"page.html\"".to_string());
+            assert!(!found.is_unwanted_web_page(), "{url}");
+        }
+        // Elsewhere nothing changes.
+        let mut found = probe_of("http://example.com/x", Some("text/html"));
+        found.content_disposition = Some("attachment".to_string());
+        assert!(found.is_unwanted_web_page());
     }
 
     #[test]

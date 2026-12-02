@@ -149,7 +149,7 @@ impl RustdmServer {
     }
 
     #[tool(
-        description = "Say what a link is without downloading it: a file (name, size, whether it can resume), a video (title, length and its qualities with sizes), a web page, or out of reach.",
+        description = "Say what a link is without downloading it: a file (name, size, whether it can resume), a video (title, length and its qualities with sizes), a shared Google Drive folder (its files and subfolders), a web page, or out of reach.",
         annotations(read_only_hint = true)
     )]
     async fn check_link(&self, Parameters(p): Parameters<LinkParam>) -> CallToolResult {
@@ -164,7 +164,7 @@ impl RustdmServer {
     }
 
     #[tool(
-        description = "Download one or more links (up to 100) with rustdm's fast engine. One link goes to the user's download folder; several go into one new folder named by `subfolder` (use the page or shared folder's title). A video link without `quality` is not downloaded: you get its qualities with sizes to ask the user from. A `folder` outside the download folder, or a link on the user's own network, waits for the user's OK. Each line says what happened and the size."
+        description = "Download one or more links (up to 100) with rustdm's fast engine. One link goes to the user's download folder; several go into one new folder named by `subfolder` (use the page or shared folder's title). A video link without `quality` is not downloaded: you get its qualities with sizes to ask the user from. A `folder` outside the download folder, or a link on the user's own network, waits for the user's OK. Each line says what happened and the size. A shared Google Drive folder goes alone, as the only link: up to 20 files start, more than that adds nothing and you ask the user. Never set `all` unless the user said to download everything; use `files` for only some."
     )]
     async fn download(
         &self,

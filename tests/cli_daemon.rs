@@ -193,6 +193,21 @@ async fn rdm_add_refuses_a_referer_that_is_not_a_web_address() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn rdm_add_says_why_it_will_not_take_a_shared_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let rdm = Rdm::new(dir.path());
+    let link = "https://drive.google.com/drive/folders/1folderOrFile_00000";
+    let out = tokio::task::block_in_place(|| rdm.run(&["add", link]));
+    assert!(!out.status.success());
+    let text = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(
+        text.contains("Folders can be downloaded through Claude for now."),
+        "{text}"
+    );
+    assert!(!text.contains("Invalid params"), "{text}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn rdm_pauses_resumes_and_cancels_background_downloads() {
     let mock = TestServer::start(
         pattern_bytes(8 * 1024 * 1024),

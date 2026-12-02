@@ -3,6 +3,7 @@
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub mod cancel;
+pub mod cloud;
 pub mod console;
 pub mod daemon;
 pub mod dirs;
