@@ -212,7 +212,14 @@ fn parse_content_disposition(cd: &str) -> (Option<String>, Option<String>) {
 }
 
 pub fn pick_name(content_disposition: Option<&str>, url: &url::Url) -> String {
-    if let Some(cd) = content_disposition {
+    let dropbox = url
+        .host_str()
+        .is_some_and(|host| host.ends_with(".dl.dropboxusercontent.com"));
+    let given = content_disposition.filter(|cd| {
+        // What Dropbox says when it gives no name.
+        !dropbox || parse_content_disposition(cd) != (None, Some("unspecified".to_string()))
+    });
+    if let Some(cd) = given {
         let (star, plain) = parse_content_disposition(cd);
         if let Some(name) = star {
             return name;
@@ -222,6 +229,9 @@ pub fn pick_name(content_disposition: Option<&str>, url: &url::Url) -> String {
         }
     }
 
+    if dropbox && url.path().starts_with("/zip_download_get/") {
+        return "Dropbox folder.zip".to_string();
+    }
     if let Some(mut segments) = url.path_segments() {
         if let Some(last) = segments.rfind(|s| !s.is_empty()) {
             let decoded = percent_encoding::percent_decode_str(last)
@@ -366,6 +376,26 @@ mod tests {
             ("file.tar".into(), "gz".into())
         );
         assert_eq!(split_stem_ext(".bashrc"), (".bashrc".into(), "".into()));
+    }
+
+    #[test]
+    fn dropbox_names() {
+        let file =
+            url::Url::parse("https://x.dl.dropboxusercontent.com/cd/0/inline/a.pdf").unwrap();
+        let zip =
+            url::Url::parse("https://x.dl.dropboxusercontent.com/zip_download_get/Cwe").unwrap();
+        // Dropbox says "unspecified" when it gives no name.
+        let unspecified = Some("attachment; filename=unspecified");
+        assert_eq!(pick_name(unspecified, &file), "a.pdf");
+        assert_eq!(pick_name(None, &zip), "Dropbox folder.zip");
+        assert_eq!(pick_name(unspecified, &zip), "Dropbox folder.zip");
+        assert_eq!(
+            pick_name(Some("attachment; filename=\"Photos.zip\""), &zip),
+            "Photos.zip"
+        );
+        // Elsewhere, "unspecified" is a name like any other.
+        let other = url::Url::parse("https://example.com/b.bin").unwrap();
+        assert_eq!(pick_name(unspecified, &other), "unspecified");
     }
 
     #[test]
