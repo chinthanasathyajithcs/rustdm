@@ -5,8 +5,8 @@ use rustdm::cloud::{CloudHosts, FOLDER_HINT, GOOGLE_DOC_HINT, ONEDRIVE_HINT};
 use rustdm::daemon::queue_store::QueueStore;
 use rustdm::daemon::DaemonCore;
 use rustdm::ipc::protocol::{
-    AddDownloadParams, AddedBy, DownloadStatus, DownloadSummary, SetDefaultsParams,
-    SetLimitsParams, CODE_DUPLICATE_DOWNLOAD, CODE_INVALID_PARAMS,
+    AddDownloadParams, AddedBy, DownloadStatus, DownloadSummary, LinkCheck, LinkCheckParams,
+    LinkKind, SetDefaultsParams, SetLimitsParams, CODE_DUPLICATE_DOWNLOAD, CODE_INVALID_PARAMS,
 };
 use rustdm::testing::{pattern_bytes, Route, TestServer};
 use std::time::{Duration, Instant};
@@ -209,4 +209,200 @@ async fn an_ai_drive_download_outside_the_folder_waits() {
     assert_eq!(added.status, DownloadStatus::Waiting);
     assert!(added.url.contains("/download?id="), "{}", added.url);
     assert!(s.server.requests().is_empty());
+}
+
+fn page(title: &str) -> Route {
+    Route::ok(format!("<html><head><title>{title}</title></head></html>"))
+        .with_header("Content-Type", "text/html; charset=utf-8")
+}
+
+/// Where the server is reached under the sign-in host's name.
+fn sign_in_route(server_url: &url::Url) -> Route {
+    let port = server_url.port().unwrap();
+    Route::status(302).with_header("Location", &format!("http://localhost:{port}/signin"))
+}
+
+fn files_in(folder: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[tokio::test]
+async fn a_sign_in_page_fails_with_its_message_and_saves_nothing() {
+    let s = setup(vec![("/signin", page("Sign in"))]).await;
+    s.server
+        .set_route("/download", sign_in_route(&s.server.url()));
+    let added = s.core.add_download(add(&drive_link())).unwrap();
+    let failed = wait_for(&s.core, &added.id, DownloadStatus::Failed).await;
+    assert_eq!(
+        failed.error_message.as_deref(),
+        Some("This link needs a sign-in.")
+    );
+    assert_eq!(files_in(s.folder.path()), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_resume_whose_link_became_private_keeps_the_partial_file() {
+    let s = setup(vec![
+        ("/download", file(1 << 20, "a.bin").throttled(40_000)),
+        ("/signin", page("Sign in")),
+    ])
+    .await;
+    let added = s.core.add_download(add(&drive_link())).unwrap();
+    let start = Instant::now();
+    while s.core.get_status(&added.id).unwrap().downloaded_bytes < 100_000 {
+        s.core.tick_telemetry();
+        assert!(start.elapsed() < Duration::from_secs(10));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    s.core.pause_download(&added.id).unwrap();
+    wait_for(&s.core, &added.id, DownloadStatus::Paused).await;
+    let before = files_in(s.folder.path());
+
+    s.server
+        .set_route("/download", sign_in_route(&s.server.url()));
+    s.core.resume_download(&added.id).unwrap();
+    let failed = wait_for(&s.core, &added.id, DownloadStatus::Failed).await;
+    assert_eq!(
+        failed.error_message.as_deref(),
+        Some("This link needs a sign-in.")
+    );
+    assert!(failed.downloaded_bytes >= 100_000, "{failed:?}");
+    assert_eq!(files_in(s.folder.path()), before);
+}
+
+#[tokio::test]
+async fn a_quota_page_fails_once_without_retrying() {
+    let s = setup(vec![("/download", page("Google Drive - Quota exceeded"))]).await;
+    let added = s.core.add_download(add(&drive_link())).unwrap();
+    let failed = wait_for(&s.core, &added.id, DownloadStatus::Failed).await;
+    let text = failed.error_message.unwrap();
+    assert!(text.starts_with("Google is limiting downloads"), "{text}");
+    let asked = s.server.requests().len();
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(s.server.requests().len(), asked);
+}
+
+#[tokio::test]
+async fn no_cloud_page_is_looked_up_as_a_video() {
+    let world = rustdm::testing::video::VideoWorld::new().await;
+    let s = setup(vec![("/download", page("My holiday.mp4 - Google Drive"))]).await;
+    let core = s
+        .core
+        .clone()
+        .with_tools(std::sync::Arc::clone(&world.store));
+    let added = core.add_download(add(&drive_link())).unwrap();
+    let failed = wait_for(&core, &added.id, DownloadStatus::Failed).await;
+    assert_eq!(
+        failed.error_message.as_deref(),
+        Some("The site answered with a web page instead of the file.")
+    );
+    let check = check(&core, &drive_link()).await;
+    assert_eq!(check.kind, LinkKind::Unreachable);
+    let calls = rustdm::testing::video::recorded_args(&world.ytdlp.exe);
+    assert_eq!(calls, Vec::<Vec<String>>::new());
+}
+
+async fn check(core: &DaemonCore, link: &str) -> LinkCheck {
+    core.check_link(LinkCheckParams {
+        url: link.to_string(),
+        ai: true,
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_big_drive_file_was_not_scanned_and_a_small_one_was() {
+    let asked = format!("/download?id={ID}&export=download");
+    let confirmed = format!("{asked}&confirm=t");
+    let s = setup(vec![
+        (&asked, page("Google Drive - Virus scan warning")),
+        (&confirmed, file(4096, "big.iso")),
+    ])
+    .await;
+    let big = check(&s.core, &drive_link()).await;
+    assert_eq!(big.kind, LinkKind::File);
+    assert_eq!(big.name.as_deref(), Some("big.iso"));
+    assert_eq!(big.size_bytes, Some(4096));
+    assert_eq!(big.resumable, Some(true));
+    assert!(big.unscanned);
+
+    s.server.set_route(&asked, file(512, "small.txt"));
+    let small = check(&s.core, &drive_link()).await;
+    assert_eq!(small.name.as_deref(), Some("small.txt"));
+    assert!(!small.unscanned);
+}
+
+#[tokio::test]
+async fn a_dropbox_folder_is_a_zip_that_cannot_resume() {
+    let s = setup(vec![(
+        "/scl/fo/k1/h1",
+        file(4096, "Photos.zip").ignoring_range(),
+    )])
+    .await;
+    let zip = check(&s.core, "https://www.dropbox.com/scl/fo/k1/h1?rlkey=r&dl=0").await;
+    assert_eq!(zip.kind, LinkKind::File);
+    assert_eq!(zip.name.as_deref(), Some("Photos.zip"));
+    assert_eq!(zip.size_bytes, Some(4096));
+    assert_eq!(zip.resumable, Some(false));
+}
+
+#[tokio::test]
+async fn a_dropbox_file_is_checked_under_its_links_name() {
+    let s = setup(vec![(
+        "/scl/fi/k1/report%20v2.pdf",
+        file(2048, "unspecified"),
+    )])
+    .await;
+    let found = check(
+        &s.core,
+        "https://www.dropbox.com/scl/fi/k1/report%20v2.pdf?rlkey=r",
+    )
+    .await;
+    assert_eq!(found.name.as_deref(), Some("report v2.pdf"));
+}
+
+#[tokio::test]
+async fn what_cannot_be_downloaded_says_why() {
+    let s = setup(vec![
+        ("/signin", page("Sign in")),
+        ("/scl/fi/dead/a.pdf", page("Dropbox - No Access - Simplify")),
+    ])
+    .await;
+    s.server
+        .set_route("/download", sign_in_route(&s.server.url()));
+    let private = check(&s.core, &drive_link()).await;
+    assert_eq!(private.kind, LinkKind::Unreachable);
+    assert_eq!(private.http_status, Some(403));
+
+    let dead = check(&s.core, "https://www.dropbox.com/scl/fi/dead/a.pdf?rlkey=r").await;
+    assert_eq!(dead.kind, LinkKind::Unreachable);
+    assert_eq!(
+        dead.hint.as_deref(),
+        Some("Dropbox doesn't give access to this link. Ask for a new one.")
+    );
+
+    let gone = check(&s.core, "https://www.dropbox.com/scl/fi/none/a.pdf?rlkey=r").await;
+    assert_eq!(gone.http_status, Some(404));
+    assert_eq!(
+        gone.hint.as_deref(),
+        Some("This link doesn't open any more. Ask for a new one.")
+    );
+
+    for (link, hint) in [
+        (
+            format!("https://docs.google.com/document/d/{ID}/edit"),
+            GOOGLE_DOC_HINT,
+        ),
+        ("https://1drv.ms/f/s!Abc".to_string(), ONEDRIVE_HINT),
+    ] {
+        let found = check(&s.core, &link).await;
+        assert_eq!(found.kind, LinkKind::Page, "{link}");
+        assert_eq!(found.hint.as_deref(), Some(hint), "{link}");
+    }
 }

@@ -536,6 +536,12 @@ pub struct LinkCheck {
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub http_status: Option<u16>,
+    /// The site could not scan the file for viruses.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unscanned: bool,
+    /// What to tell the user about a link that is not a file, as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
 }
 
 /// `download.choose_quality`: pick the quality of a download that is `choosing`.
@@ -950,6 +956,8 @@ mod tests {
             video: None,
             error: None,
             http_status: None,
+            unscanned: false,
+            hint: None,
         };
         assert_eq!(serde_json::to_string(&check).unwrap(), r#"{"kind":"page"}"#);
     }

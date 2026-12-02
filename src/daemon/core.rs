@@ -956,6 +956,7 @@ impl DaemonCore {
                     Err(e) => Err(Error::Protocol(format!("invalid URL: {e}"))),
                 },
             };
+            let outcome = core.cloud_page_to_error(&record, outcome).await;
             // A playlist is read as a video, a web page may be a video page.
             let Some(outcome) = core
                 .playlist_to_video(&record, outcome, video_cancel.clone(), fresh)

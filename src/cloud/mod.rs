@@ -1,6 +1,8 @@
 //! Google Drive, Dropbox and OneDrive links: what one is, and the address its
 //! file is really at (spec MCP1b, section 5). Nothing here uses the network.
 
+pub mod pages;
+
 use crate::template::sanitize_component;
 use url::Url;
 

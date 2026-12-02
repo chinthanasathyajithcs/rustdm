@@ -1,9 +1,24 @@
 //! Google Drive and Dropbox links in rdmd (spec MCP1b, section 5).
 
+use super::link_check::{empty, file_found, unreachable};
+use super::task::TaskRecord;
 use super::DaemonCore;
+use crate::cloud::pages::{page_kind, page_message, CloudPage, PAGE_LIMIT};
 use crate::cloud::{recognise, CloudHosts, CloudLink, FOLDER_HINT, GOOGLE_DOC_HINT, ONEDRIVE_HINT};
-use crate::ipc::protocol::{AddDownloadParams, AddedBy, RpcError, CODE_INVALID_PARAMS};
+use crate::engine::Outcome;
+use crate::error::Error;
+use crate::ipc::protocol::{
+    AddDownloadParams, AddedBy, LinkCheck, LinkKind, RpcError, CODE_INVALID_PARAMS,
+};
+use crate::probe::{probe, Probe};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use url::Url;
+
+/// The longest wait for a page that says why the file was not sent.
+const PAGE_TIMEOUT: Duration = Duration::from_secs(20);
+/// The answer Claude reads as "this link needs a sign-in".
+const SIGN_IN_STATUS: u16 = 403;
 
 impl DaemonCore {
     /// Reach the sites at `hosts` instead. For tests.
@@ -42,5 +57,138 @@ impl DaemonCore {
             },
             None => params,
         })
+    }
+
+    /// The engine's run ended with `outcome`. A web page in place of a Drive or
+    /// Dropbox file is a failure with its reason: never the file, and never
+    /// looked up as a video.
+    pub(super) async fn cloud_page_to_error(
+        &self,
+        record: &Arc<Mutex<TaskRecord>>,
+        outcome: Result<Outcome, Error>,
+    ) -> Result<Outcome, Error> {
+        if !matches!(outcome, Err(Error::WebPage)) {
+            return outcome;
+        }
+        let address = {
+            let rec = record.lock().unwrap();
+            let ours = rec.added_by != Some(AddedBy::Browser);
+            Url::parse(&rec.url)
+                .ok()
+                .filter(|url| ours && self.cloud.is_direct(url))
+        };
+        match address {
+            Some(url) => Err(Error::CloudPage(page_message(self.cloud_page(&url).await))),
+            None => outcome,
+        }
+    }
+
+    /// Why `url` answers with a page: reads the start of it.
+    async fn cloud_page(&self, url: &Url) -> CloudPage {
+        let reading = async {
+            let mut answer = self.client.get(url.clone()).send().await.ok()?;
+            let (at, status) = (answer.url().clone(), answer.status().as_u16());
+            let mut html = Vec::new();
+            while html.len() < PAGE_LIMIT {
+                match answer.chunk().await {
+                    Ok(Some(chunk)) => html.extend_from_slice(&chunk),
+                    _ => break,
+                }
+            }
+            html.truncate(PAGE_LIMIT);
+            let html = String::from_utf8_lossy(&html);
+            Some(page_kind(&at, status, &html, &self.cloud))
+        };
+        match tokio::time::timeout(PAGE_TIMEOUT, reading).await {
+            Ok(Some(page)) => page,
+            _ => CloudPage::Other,
+        }
+    }
+
+    /// `link.check` of a share link; none when `url` is not one.
+    pub(super) async fn check_cloud_link(&self, url: &Url) -> Option<LinkCheck> {
+        Some(match recognise(url)? {
+            CloudLink::DriveFile { id, resource_key } => {
+                self.check_drive_file(&id, resource_key.as_deref()).await
+            }
+            CloudLink::DropboxFile { .. } | CloudLink::DropboxFolder => {
+                let (address, name) = self.cloud.direct(url)?;
+                self.check_cloud_file(&address, name).await
+            }
+            CloudLink::DriveFolder { .. } => hinted(LinkKind::Page, FOLDER_HINT),
+            CloudLink::GoogleDoc => hinted(LinkKind::Page, GOOGLE_DOC_HINT),
+            CloudLink::OneDrive => hinted(LinkKind::Page, ONEDRIVE_HINT),
+        })
+    }
+
+    /// Asked without passing Google's warning first, to know whether it has one.
+    async fn check_drive_file(&self, id: &str, key: Option<&str>) -> LinkCheck {
+        let plain = self.cloud.drive_file(id, key, false);
+        match probe(&self.client, &plain).await {
+            Ok(found) if found.is_unwanted_web_page() => match self.cloud_page(&plain).await {
+                CloudPage::VirusWarning => {
+                    let confirmed = self.cloud.drive_file(id, key, true);
+                    LinkCheck {
+                        unscanned: true,
+                        ..self.check_cloud_file(&confirmed, None).await
+                    }
+                }
+                page => page_found(page),
+            },
+            answer => self.describe(&plain, None, answer).await,
+        }
+    }
+
+    async fn check_cloud_file(&self, address: &Url, name: Option<String>) -> LinkCheck {
+        let answer = probe(&self.client, address).await;
+        self.describe(address, name, answer).await
+    }
+
+    async fn describe(
+        &self,
+        address: &Url,
+        name: Option<String>,
+        answer: Result<Probe, Error>,
+    ) -> LinkCheck {
+        match answer {
+            Ok(found) if found.is_unwanted_web_page() => page_found(self.cloud_page(address).await),
+            Ok(found) => {
+                let file = file_found(&found);
+                LinkCheck {
+                    name: name.or(file.name.clone()),
+                    ..file
+                }
+            }
+            Err(Error::LinkExpired { status: 404 | 410 }) => page_found(CloudPage::Gone),
+            Err(Error::LinkExpired { status }) => LinkCheck {
+                http_status: Some(status),
+                ..unreachable(format!("The server answered {status}"))
+            },
+            Err(e) => unreachable(e.to_string()),
+        }
+    }
+}
+
+fn hinted(kind: LinkKind, hint: &str) -> LinkCheck {
+    LinkCheck {
+        hint: Some(hint.to_string()),
+        ..empty(kind)
+    }
+}
+
+/// The answer about a link that leads to `page`.
+fn page_found(page: CloudPage) -> LinkCheck {
+    let message = page_message(page);
+    match page {
+        // Claude has a hint of its own for a sign-in.
+        CloudPage::SignIn => LinkCheck {
+            http_status: Some(SIGN_IN_STATUS),
+            ..unreachable(message.to_string())
+        },
+        CloudPage::Gone => LinkCheck {
+            http_status: Some(404),
+            ..hinted(LinkKind::Unreachable, message)
+        },
+        _ => hinted(LinkKind::Unreachable, message),
     }
 }

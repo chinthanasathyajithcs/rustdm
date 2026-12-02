@@ -4,7 +4,7 @@
 use super::{ai_rules, DaemonCore};
 use crate::error::Error;
 use crate::ipc::protocol::{LinkCheck, LinkCheckParams, LinkKind, LookUpParams, RpcError};
-use crate::probe::probe;
+use crate::probe::{probe, Probe};
 use crate::template::pick_name;
 use url::Url;
 
@@ -19,6 +19,9 @@ impl DaemonCore {
                     ..empty(LinkKind::Local)
                 });
             }
+        }
+        if let Some(answer) = self.check_cloud_link(&url).await {
+            return Ok(answer);
         }
         let found = match probe(&self.client, &url).await {
             Ok(found) => found,
@@ -52,19 +55,23 @@ impl DaemonCore {
                 },
             });
         }
-        Ok(LinkCheck {
-            name: Some(pick_name(
-                found.content_disposition.as_deref(),
-                &found.final_url,
-            )),
-            size_bytes: found.total,
-            resumable: Some(found.ranges_supported),
-            ..empty(LinkKind::File)
-        })
+        Ok(file_found(&found))
     }
 }
 
-fn empty(kind: LinkKind) -> LinkCheck {
+pub(super) fn file_found(found: &Probe) -> LinkCheck {
+    LinkCheck {
+        name: Some(pick_name(
+            found.content_disposition.as_deref(),
+            &found.final_url,
+        )),
+        size_bytes: found.total,
+        resumable: Some(found.ranges_supported),
+        ..empty(LinkKind::File)
+    }
+}
+
+pub(super) fn empty(kind: LinkKind) -> LinkCheck {
     LinkCheck {
         kind,
         name: None,
@@ -73,10 +80,12 @@ fn empty(kind: LinkKind) -> LinkCheck {
         video: None,
         error: None,
         http_status: None,
+        unscanned: false,
+        hint: None,
     }
 }
 
-fn unreachable(why: String) -> LinkCheck {
+pub(super) fn unreachable(why: String) -> LinkCheck {
     LinkCheck {
         error: Some(why),
         ..empty(LinkKind::Unreachable)

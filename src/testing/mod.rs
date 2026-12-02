@@ -278,7 +278,8 @@ impl TestServer {
         Self::start_at("127.0.0.1:0", body, mode).await.unwrap()
     }
 
-    /// A server that answers each path in `routes` as described, and 404 for any other.
+    /// A server that answers each path in `routes` as described, and 404 for any
+    /// other. A path with a query answers only that query.
     /// Change an answer while it runs with `set_route`.
     pub async fn start_routes(routes: Vec<(String, Route)>) -> Self {
         let table: Routes = Arc::new(RwLock::new(routes.into_iter().collect()));
@@ -429,11 +430,13 @@ impl TestServer {
 
                             let response = match &mode_clone {
                                 Mode::Routes(table) => {
-                                    let route = table
-                                        .read()
-                                        .unwrap()
-                                        .get(path.split('?').next().unwrap_or(""))
-                                        .cloned();
+                                    let route = {
+                                        let table = table.read().unwrap();
+                                        table
+                                            .get(path.as_str())
+                                            .or_else(|| table.get(path.split('?').next().unwrap_or("")))
+                                            .cloned()
+                                    };
                                     let Some(route) = route else {
                                         let _ = socket
                                             .write_all(b"HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")

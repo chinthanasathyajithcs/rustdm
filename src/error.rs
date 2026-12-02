@@ -8,6 +8,10 @@ pub enum Error {
     LinkExpired { status: u16 },
     #[error("the link opened a web page, not a file")]
     WebPage,
+    /// Google or Dropbox answered with a page instead of the file. Shown to the
+    /// user as it is.
+    #[error("{0}")]
+    CloudPage(&'static str),
     /// The link is an HLS playlist: it is read as a video, not saved as a file.
     #[error("the link is a video playlist")]
     Playlist,
@@ -107,6 +111,7 @@ mod tests {
         assert!(!Error::LinkExpired { status: 404 }.is_transient());
         assert!(!Error::Cancelled.is_transient());
         assert!(!Error::WebPage.is_transient());
+        assert!(!Error::CloudPage("no").is_transient());
         assert!(Error::Video {
             message: "slow".into(),
             transient: true
