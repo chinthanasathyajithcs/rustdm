@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 pub const UPDATED: &str =
     "rustdm was updated. Ask the user to restart it: `rdm daemon stop`, and it starts again by itself.";
-pub const SIGN_IN_HINT: &str = "This link needs a sign-in, and rustdm's AI side never uses your browser's sign-in. Ask the user to start it from the browser (the rustdm extension catches it) or to paste a direct download link.";
+pub const SIGN_IN_HINT: &str = "This link needs a sign-in, and downloads you add never use the user's browser sign-in. Ask the user to paste a direct download link, or to start the download from the browser, where the rustdm extension catches it.";
 pub const PAGE_HINT: &str = "This is a web page, not a file. Read the page and pass the file links, or ask the user for the direct link.";
 pub const CLOUD_HINT: &str =
     "Cloud folders aren't supported yet. Ask the user for direct file links.";

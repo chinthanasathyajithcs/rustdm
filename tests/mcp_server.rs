@@ -490,6 +490,8 @@ async fn links_rustdm_will_not_add_get_a_hint_and_the_others_go_on() {
         "{}",
         lines[1]
     );
+    assert!(lines[1].contains("Ask the user"), "{}", lines[1]);
+    assert!(!lines[1].contains("AI side"), "{}", lines[1]);
     assert!(
         lines[2].contains("Cloud folders aren't supported yet."),
         "{}",
