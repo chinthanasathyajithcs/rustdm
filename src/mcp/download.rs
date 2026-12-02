@@ -3,11 +3,13 @@
 //! plain hint for every link rustdm will not add.
 
 use super::answers::{
-    self, check_text, size_text, video_text, wait_text, ASK_QUALITY, CLOUD_HINT, WAITING_HINT,
+    self, check_text, scan_note, size_text, video_text, wait_text, ASK_QUALITY, NO_RESUME,
+    WAITING_HINT,
 };
-use super::batch::{batch_folder, folder_name, is_cloud_folder};
+use super::batch::{batch_folder, folder_name};
 use super::link::McpFailure;
 use super::tools::{answer, failed, RustdmServer};
+use crate::cloud::recognise;
 use crate::ipc::protocol::{
     AddDownloadParams, AddedBy, DownloadDefaults, DownloadStatus, DownloadSummary, LinkCheck,
     LinkKind, LookUpResult,
@@ -76,6 +78,20 @@ impl LinkResult {
             video: None,
         }
     }
+}
+
+/// A Drive address or a Dropbox zip says nothing of its name until it starts.
+fn cloud_name(url: &Url, check: &LinkCheck) -> Option<String> {
+    recognise(url).and(check.name.clone())
+}
+
+/// What the user should know about a file: not scanned, or cannot resume.
+fn file_notes(check: &LinkCheck) -> String {
+    let resume = match (check.kind, check.resumable) {
+        (LinkKind::File, Some(false)) => format!(" It {NO_RESUME}."),
+        _ => String::new(),
+    };
+    format!("{resume}{}", scan_note(check.unscanned))
 }
 
 /// The video's row the quality word picks, and a note when it is not the one asked for.
@@ -178,12 +194,6 @@ impl RustdmServer {
                 ))
             }
         };
-        if is_cloud_folder(&url) {
-            return Ok(LinkResult::not_added(
-                link,
-                format!("not added: {CLOUD_HINT}"),
-            ));
-        }
         let check: LinkCheck = self
             .link
             .call("link.check", Some(json!({ "url": link, "ai": true })))
@@ -217,7 +227,7 @@ impl RustdmServer {
                 Some(json!(AddDownloadParams {
                     url: link.to_string(),
                     destination: Some(folder.to_path_buf()),
-                    filename: None,
+                    filename: cloud_name(&url, &check),
                     connections: None,
                     max_bytes_per_sec: None,
                     context: None,
@@ -259,6 +269,7 @@ impl RustdmServer {
         if let Some(note) = note {
             message.push_str(&format!(" {note}"));
         }
+        message.push_str(&file_notes(&check));
         Ok(LinkResult {
             link: link.to_string(),
             result,

@@ -3,7 +3,7 @@
 
 use super::link::McpFailure;
 use crate::ipc::protocol::{
-    DownloadStatus, DownloadSummary, LinkCheck, LinkKind, LookUpResult, WaitReason,
+    DownloadStatus, DownloadSummary, FolderListing, LinkCheck, LinkKind, LookUpResult, WaitReason,
 };
 use crate::tui::format::{format_bytes, format_eta, format_speed};
 use serde::Serialize;
@@ -13,8 +13,10 @@ pub const UPDATED: &str =
     "rustdm was updated. Ask the user to restart it: `rdm daemon stop`, and it starts again by itself.";
 pub const SIGN_IN_HINT: &str = "This link needs a sign-in, and downloads you add never use the user's browser sign-in. Ask the user to paste a direct download link, or to start the download from the browser, where the rustdm extension catches it.";
 pub const PAGE_HINT: &str = "This is a web page, not a file. Read the page and pass the file links, or ask the user for the direct link.";
-pub const CLOUD_HINT: &str =
-    "Cloud folders aren't supported yet. Ask the user for direct file links.";
+pub const UNSCANNED: &str = "Google hasn't scanned it for viruses.";
+pub const NO_RESUME: &str = "can't resume if it stops";
+/// The most files of a folder an answer names.
+pub const MAX_LINES: usize = 100;
 pub const ASK_QUALITY: &str = "Ask the user which quality.";
 pub const WAITING_HINT: &str =
     "Tell the user and ask whether to start it; if they agree, call allow_download.";
@@ -169,21 +171,26 @@ pub fn video_text(video: &LookUpResult) -> String {
 }
 
 pub fn check_text(check: &LinkCheck) -> String {
+    if let Some(hint) = &check.hint {
+        return hint.clone();
+    }
     match check.kind {
         LinkKind::File => {
             let name = check.name.clone().unwrap_or_default();
-            let resume = if check.resumable == Some(true) {
-                ", can resume"
-            } else {
-                ""
+            let resume = match check.resumable {
+                Some(true) => ", can resume".to_string(),
+                Some(false) => format!(", {NO_RESUME}"),
+                None => String::new(),
             };
-            format!("A file: {name}, {}{resume}.", size_text(check.size_bytes))
+            let size = size_text(check.size_bytes);
+            format!("A file: {name}, {size}{resume}.{}", scan_note(check.unscanned))
         }
+        LinkKind::Folder => check.folder.as_ref().map(folder_text).unwrap_or_default(),
         LinkKind::Video => match &check.video {
             Some(video) => format!("{} {ASK_QUALITY}", video_text(video)),
             None => ASK_QUALITY.to_string(),
         },
-        LinkKind::Page | LinkKind::Folder => PAGE_HINT.to_string(),
+        LinkKind::Page => PAGE_HINT.to_string(),
         LinkKind::Local => format!(
             "This link is on the user's own network ({}). rustdm doesn't open it until the user says OK: download it and it will wait for their OK.",
             check.name.clone().unwrap_or_default()
@@ -196,4 +203,65 @@ pub fn check_text(check: &LinkCheck) -> String {
             ),
         },
     }
+}
+
+/// " Google hasn't scanned it for viruses.", or nothing.
+pub fn scan_note(unscanned: bool) -> String {
+    if unscanned {
+        format!(" {UNSCANNED}")
+    } else {
+        String::new()
+    }
+}
+
+/// "1 file", "3 files".
+pub fn count_text(n: usize, one: &str) -> String {
+    if n == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{n} {one}s")
+    }
+}
+
+/// "120 files in 3 subfolders".
+pub fn folder_size_text(listing: &FolderListing) -> String {
+    let files = count_text(listing.files.len(), "file");
+    match listing.folders {
+        0 => files,
+        n => format!("{files} in {}", count_text(n, "subfolder")),
+    }
+}
+
+/// The folder's name and size, its files, and what is left out.
+pub fn folder_text(listing: &FolderListing) -> String {
+    let mut lines = vec![format!(
+        "A folder: {}, {}.",
+        listing.name,
+        folder_size_text(listing)
+    )];
+    lines.extend(at_most(
+        listing.files.iter().map(|f| f.path.clone()).collect(),
+    ));
+    lines.extend(skipped_line(listing));
+    lines.join("\n")
+}
+
+/// The first `MAX_LINES` of `lines`, then "… and N more".
+pub fn at_most(lines: Vec<String>) -> Vec<String> {
+    let more = lines.len().saturating_sub(MAX_LINES);
+    let mut shown: Vec<String> = lines.into_iter().take(MAX_LINES).collect();
+    if more > 0 {
+        shown.push(format!("… and {more} more"));
+    }
+    shown
+}
+
+pub fn skipped_line(listing: &FolderListing) -> Option<String> {
+    if listing.skipped.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "Skipped (not files rustdm can download): {}",
+        at_most(listing.skipped.clone()).join(", ")
+    ))
 }

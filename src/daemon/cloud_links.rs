@@ -183,7 +183,8 @@ impl DaemonCore {
                 }
             };
             if top {
-                listing.name = page.name;
+                // As one plain name: it goes into answers and becomes a folder.
+                listing.name = Names::default().place("", &page.name);
             }
             for entry in page.entries {
                 match entry {
