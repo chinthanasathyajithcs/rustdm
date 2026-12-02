@@ -73,8 +73,8 @@ pub fn sanitize_component(raw: &str) -> String {
 }
 
 /// The longest ending rustdm puts after a file's name while it works on it
-/// (a pieces stream's state file).
-pub const LONGEST_WORK_ENDING: &str = ".part.pieces";
+/// (a pieces stream's state file, while a new one is being written).
+pub const LONGEST_WORK_ENDING: &str = ".part.pieces.tmp";
 
 /// The most a made-safe name may take, so that the name with any work ending
 /// still fits the 255 a file system allows.
@@ -115,7 +115,9 @@ pub fn cap_keeping_ending(name: &str, limit: usize) -> String {
             let stem = cap_units(&name[..dot], limit - name_units(ending));
             format!("{}{ending}", stem.trim_end_matches([' ', '.']))
         }
-        _ => cap_units(name, limit),
+        _ => cap_units(name, limit)
+            .trim_end_matches([' ', '.'])
+            .to_string(),
     }
 }
 
@@ -229,7 +231,7 @@ pub fn pick_name(content_disposition: Option<&str>, url: &url::Url) -> String {
         }
     }
 
-    if dropbox && url.path().starts_with("/zip_download_get/") {
+    if is_dropbox_zip(url) {
         return "Dropbox folder.zip".to_string();
     }
     if let Some(mut segments) = url.path_segments() {
@@ -244,6 +246,23 @@ pub fn pick_name(content_disposition: Option<&str>, url: &url::Url) -> String {
     }
 
     "download".to_string()
+}
+
+/// True for the address Dropbox sends a folder's zip from.
+fn is_dropbox_zip(url: &url::Url) -> bool {
+    url.host_str()
+        .is_some_and(|host| host.ends_with(".dl.dropboxusercontent.com"))
+        && url.path().starts_with("/zip_download_get/")
+}
+
+/// `name` for what `final_url` sends: a Dropbox subfolder's link looks like a
+/// file's, so its zip gets the ending its name lacks.
+pub fn with_zip_ending(name: &str, final_url: &url::Url) -> String {
+    if is_dropbox_zip(final_url) && !name.to_ascii_lowercase().ends_with(".zip") {
+        format!("{name}.zip")
+    } else {
+        name.to_string()
+    }
 }
 
 pub fn is_inside(base: &str, candidate: &str) -> bool {
@@ -276,13 +295,24 @@ pub fn native_path(path: &Path) -> PathBuf {
     path.components().collect()
 }
 
+/// `file_name` with a number, such as "a (2).pdf". The name is cut where needed
+/// so that the number always fits: one cut off would give the first name again.
 pub fn collision_name(file_name: &str, n: u32) -> String {
     let (stem, ext) = split_stem_ext(file_name);
-    if ext.is_empty() {
-        format!("{stem} ({n})")
-    } else {
-        format!("{stem} ({n}).{ext}")
+    let (stem, ending) = match ext.as_str() {
+        "" => (stem, format!(" ({n})")),
+        // As in `cap_keeping_ending`: a long ending is no ending.
+        long if long.len() >= KEPT_ENDING && name_units(file_name) + 12 > NAME_LIMIT => {
+            (file_name.to_string(), format!(" ({n})"))
+        }
+        ext => (stem, format!(" ({n}).{ext}")),
+    };
+    let room = NAME_LIMIT.saturating_sub(name_units(&ending));
+    if name_units(&stem) <= room {
+        return format!("{stem}{ending}");
     }
+    let cut = cap_units(&stem, room);
+    format!("{}{ending}", cut.trim_end_matches([' ', '.']))
 }
 
 #[cfg(test)]
@@ -379,6 +409,36 @@ mod tests {
     }
 
     #[test]
+    fn a_numbered_name_still_fits_so_the_number_is_never_cut_off() {
+        for name in [
+            format!("{}.pdf", "a".repeat(300)),
+            "a".repeat(300),
+            "ශ".repeat(300),
+            format!("a.{}", "b".repeat(300)),
+        ] {
+            let name = sanitize_component(&name);
+            let mut seen = std::collections::HashSet::from([name.clone()]);
+            for n in [1, 2, 10, 1000] {
+                let numbered = collision_name(&name, n);
+                assert!(name_units(&numbered) <= NAME_LIMIT, "{numbered}");
+                // What the engine makes of it is the same name.
+                assert_eq!(sanitize_component(&numbered), numbered);
+                assert!(numbered.contains(&format!("({n})")), "{numbered}");
+                assert!(seen.insert(numbered));
+            }
+        }
+        assert_eq!(collision_name("a.pdf", 2), "a (2).pdf");
+    }
+
+    #[test]
+    fn a_cut_name_never_ends_in_a_space_or_a_dot() {
+        for end in [" ", "."] {
+            let name = format!("{}{end}{}", "a".repeat(NAME_LIMIT - 1), "b".repeat(50));
+            assert_eq!(sanitize_component(&name), "a".repeat(NAME_LIMIT - 1));
+        }
+    }
+
+    #[test]
     fn dropbox_names() {
         let file =
             url::Url::parse("https://x.dl.dropboxusercontent.com/cd/0/inline/a.pdf").unwrap();
@@ -396,6 +456,18 @@ mod tests {
         // Elsewhere, "unspecified" is a name like any other.
         let other = url::Url::parse("https://example.com/b.bin").unwrap();
         assert_eq!(pick_name(unspecified, &other), "unspecified");
+    }
+
+    #[test]
+    fn a_dropbox_zip_has_its_ending() {
+        let zip =
+            url::Url::parse("https://x.dl.dropboxusercontent.com/zip_download_get/Cwe").unwrap();
+        let file = url::Url::parse("https://x.dl.dropboxusercontent.com/cd/0/inline/A").unwrap();
+        assert_eq!(with_zip_ending("Week 1", &zip), "Week 1.zip");
+        assert_eq!(with_zip_ending("a.ZIP", &zip), "a.ZIP");
+        assert_eq!(with_zip_ending("LICENSE", &file), "LICENSE");
+        let other = url::Url::parse("https://example.com/zip_download_get/x").unwrap();
+        assert_eq!(with_zip_ending("Week 1", &other), "Week 1");
     }
 
     #[test]

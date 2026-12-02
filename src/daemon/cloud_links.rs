@@ -15,6 +15,7 @@ use crate::ipc::protocol::{
     CODE_INVALID_PARAMS,
 };
 use crate::probe::{probe, Probe};
+use crate::template::{sanitize_component, with_zip_ending};
 use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -22,6 +23,7 @@ use url::Url;
 
 /// The longest wait for a page that says why the file was not sent.
 const PAGE_TIMEOUT: Duration = Duration::from_secs(20);
+const OPEN_HINT: &str = "If it is a folder, paste the folder's own link.";
 /// The answer Claude reads as "this link needs a sign-in".
 const SIGN_IN_STATUS: u16 = 403;
 
@@ -77,7 +79,8 @@ impl DaemonCore {
         }
         let address = {
             let rec = record.lock().unwrap();
-            let ours = rec.added_by != Some(AddedBy::Browser);
+            // One with cookies came from the browser, whatever an old queue says.
+            let ours = rec.added_by != Some(AddedBy::Browser) && !rec.has_cookies;
             Url::parse(&rec.url)
                 .ok()
                 .filter(|url| ours && self.cloud.is_direct(url))
@@ -114,7 +117,15 @@ impl DaemonCore {
     pub(super) async fn check_cloud_link(&self, url: &Url) -> Option<LinkCheck> {
         Some(match recognise(url)? {
             CloudLink::DriveFile { id, resource_key } => {
-                self.check_drive_file(&id, resource_key.as_deref()).await
+                let found = self.check_drive_file(&id, resource_key.as_deref()).await;
+                // `open?id=` is also how Drive names a folder.
+                match (url.path(), &found.hint) {
+                    ("/open", Some(hint)) => LinkCheck {
+                        hint: Some(format!("{hint} {OPEN_HINT}")),
+                        ..found
+                    },
+                    _ => found,
+                }
             }
             CloudLink::DropboxFile { .. } | CloudLink::DropboxFolder => {
                 let (address, name) = self.cloud.direct(url)?;
@@ -157,6 +168,7 @@ impl DaemonCore {
     ) -> Result<FolderListing, ListingProblem> {
         let limits = self.cloud.limits;
         let mut names = Names::default();
+        let mut skipped = Skipped::default();
         let mut listing = FolderListing::default();
         let mut seen = HashSet::from([id.to_string()]);
         let mut waiting = VecDeque::from([Subfolder {
@@ -171,9 +183,7 @@ impl DaemonCore {
                 Ok(page) => page,
                 Err(problem) if top || problem == ListingProblem::TooBig => return Err(problem),
                 Err(ListingProblem::SignIn | ListingProblem::Gone) => {
-                    listing
-                        .skipped
-                        .push(format!("{} (not shared)", folder.path));
+                    skipped.add(format!("{} (not shared)", folder.path));
                     continue;
                 }
                 Err(_) => {
@@ -188,10 +198,11 @@ impl DaemonCore {
             }
             for entry in page.entries {
                 match entry {
-                    Entry::Skipped { name } => {
-                        listing.skipped.push(names.place(&folder.path, &name))
-                    }
+                    Entry::Skipped { name } => skipped.add(under(&folder.path, &name)),
                     Entry::File { link, name } => {
+                        if listing.files.len() >= limits.files {
+                            return Err(ListingProblem::TooBig);
+                        }
                         let path = names.place(&folder.path, &name);
                         listing.files.push(FolderFile { path, link });
                     }
@@ -204,6 +215,9 @@ impl DaemonCore {
                             continue;
                         }
                         listing.folders += 1;
+                        if listing.folders > limits.folders {
+                            return Err(ListingProblem::TooBig);
+                        }
                         waiting.push_back(Subfolder {
                             id,
                             key: resource_key,
@@ -213,13 +227,11 @@ impl DaemonCore {
                     }
                 }
             }
-            if listing.files.len() > limits.files
-                || listing.folders > limits.folders
-                || waiting.iter().any(|f| f.level > limits.levels)
-            {
+            if waiting.iter().any(|f| f.level > limits.levels) {
                 return Err(ListingProblem::TooBig);
             }
         }
+        listing.skipped = skipped.into_names();
         if listing.files.is_empty() && listing.skipped.is_empty() {
             return Err(ListingProblem::Empty);
         }
@@ -288,7 +300,9 @@ impl DaemonCore {
             Ok(found) => {
                 let file = file_found(&found);
                 LinkCheck {
-                    name: name.or(file.name.clone()),
+                    name: name
+                        .map(|name| with_zip_ending(&name, &found.final_url))
+                        .or(file.name.clone()),
                     ..file
                 }
             }
@@ -309,6 +323,44 @@ struct Subfolder {
     path: String,
     /// 0 for the folder that was asked for.
     level: usize,
+}
+
+/// What a folder's answer leaves out, by name: not without end.
+#[derive(Default)]
+struct Skipped {
+    names: Vec<String>,
+    more: usize,
+}
+
+/// The most skipped names an answer carries.
+const MAX_SKIPPED: usize = 500;
+
+impl Skipped {
+    fn add(&mut self, name: String) {
+        if self.names.len() < MAX_SKIPPED {
+            self.names.push(name);
+        } else {
+            self.more += 1;
+        }
+    }
+
+    fn into_names(mut self) -> Vec<String> {
+        if self.more > 0 {
+            self.names.push(format!("… and {} more", self.more));
+        }
+        self.names
+    }
+}
+
+/// `name` made safe, under `parent` ("" for the top). Nothing is saved there,
+/// so it takes no name from a file.
+fn under(parent: &str, name: &str) -> String {
+    let name = sanitize_component(name);
+    if parent.is_empty() {
+        name
+    } else {
+        format!("{parent}/{name}")
+    }
 }
 
 /// The answer about a folder that could not be listed.

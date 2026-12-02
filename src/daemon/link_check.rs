@@ -5,7 +5,7 @@ use super::{ai_rules, DaemonCore};
 use crate::error::Error;
 use crate::ipc::protocol::{LinkCheck, LinkCheckParams, LinkKind, LookUpParams, RpcError};
 use crate::probe::{probe, Probe};
-use crate::template::pick_name;
+use crate::template::{pick_name, sanitize_component};
 use url::Url;
 
 impl DaemonCore {
@@ -60,11 +60,15 @@ impl DaemonCore {
 }
 
 pub(super) fn file_found(found: &Probe) -> LinkCheck {
+    let name = pick_name(found.content_disposition.as_deref(), &found.final_url);
+    // The name it is saved under: one line, whatever the server sent.
+    let safe = sanitize_component(&name);
     LinkCheck {
-        name: Some(pick_name(
-            found.content_disposition.as_deref(),
-            &found.final_url,
-        )),
+        name: Some(if safe.is_empty() {
+            "download".to_string()
+        } else {
+            safe
+        }),
         size_bytes: found.total,
         resumable: Some(found.ranges_supported),
         ..empty(LinkKind::File)

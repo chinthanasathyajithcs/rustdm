@@ -302,6 +302,15 @@ mod tests {
     }
 
     #[test]
+    fn long_same_names_are_told_apart_and_still_fit() {
+        let mut names = Names::default();
+        let long = format!("{}.pdf", "a".repeat(300));
+        let placed: HashSet<String> = (0..5).map(|_| names.place("", &long)).collect();
+        assert_eq!(placed.len(), 5);
+        assert!(placed.iter().all(|p| name_units(p) <= NAME_LIMIT));
+    }
+
+    #[test]
     fn same_names_are_told_apart() {
         let mut names = Names::default();
         let mut place = |parent: &str, name: &str| names.place(parent, name);

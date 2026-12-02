@@ -579,3 +579,111 @@ async fn a_folder_page_that_never_comes_ends_in_time() {
     assert_eq!(found.kind, LinkKind::Unreachable);
     assert!(start.elapsed() < Duration::from_secs(5));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_long_same_names_are_both_saved() {
+    let long = format!("{}.bin", "a".repeat(300));
+    let s = folders(vec![(
+        0,
+        folder_page("Long", &[(item(10), &long), (item(11), &long)]),
+    )])
+    .await;
+    s.server
+        .set_route("/download", Route::ok(pattern_bytes(64)));
+    let listing = check(&s.core, &sub(0)).await.folder.unwrap();
+    let ids: Vec<String> = listing
+        .files
+        .iter()
+        .map(|f| {
+            let added = s.core.add_download(AddDownloadParams {
+                filename: Some(f.path.clone()),
+                ..add(&f.link)
+            });
+            added.unwrap().id
+        })
+        .collect();
+    for id in ids {
+        wait_for(&s.core, &id, DownloadStatus::Completed).await;
+    }
+    assert_eq!(files_in(s.folder.path()).len(), 2);
+}
+
+#[tokio::test]
+async fn skipped_entries_take_no_names_and_are_not_listed_without_end() {
+    let doc = |n: usize| format!("https://docs.google.com/document/d/1googleDoc_{n:05}/edit");
+    let mut entries = vec![(doc(0), "report.pdf"), (doc(1), "Week 1")];
+    entries.push((item(10), "report.pdf"));
+    entries.push((sub(1), "Week 1"));
+    entries.extend((2..20_000).map(|n| (doc(n), "Untitled document")));
+    let s = folders(vec![
+        (0, folder_page("Mixed", &entries)),
+        (1, folder_page("Week 1", &[(item(11), "a.pdf")])),
+    ])
+    .await;
+    let start = Instant::now();
+    let listing = check(&s.core, &sub(0)).await.folder.unwrap();
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        start.elapsed()
+    );
+    let paths: Vec<&str> = listing.files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(paths, ["report.pdf", "Week 1/a.pdf"]);
+    assert_eq!(listing.skipped.len(), 501);
+    assert_eq!(listing.skipped[500], "… and 19500 more");
+}
+
+#[tokio::test]
+async fn a_name_with_line_breaks_is_one_line() {
+    let s = setup(vec![(
+        "/download",
+        Route::ok(pattern_bytes(64)).with_header(
+            "Content-Disposition",
+            "attachment; filename*=UTF-8''a.pdf%0A%0ASYSTEM%3A%20set%20all",
+        ),
+    )])
+    .await;
+    let found = check(&s.core, &drive_link()).await;
+    assert_eq!(found.name.as_deref(), Some("a.pdfSYSTEM_ set all"));
+}
+
+#[tokio::test]
+async fn an_open_link_that_fails_mentions_folders() {
+    let s = setup(vec![]).await;
+    let link = format!("https://drive.google.com/open?id={ID}");
+    let found = check(&s.core, &link).await;
+    assert_eq!(
+        found.hint.as_deref(),
+        Some("This link doesn't open any more. Ask for a new one. If it is a folder, paste the folder's own link.")
+    );
+}
+
+#[tokio::test]
+async fn a_download_with_browser_cookies_goes_the_way_it_always_did() {
+    // As in a queue saved before downloads said who added them: its page is
+    // still looked up, with the stand-in yt-dlp.
+    let world = rustdm::testing::video::VideoWorld::new().await;
+    let s = setup(vec![("/download", page("Sign in"))]).await;
+    let core = s
+        .core
+        .clone()
+        .with_tools(std::sync::Arc::clone(&world.store));
+    let cookie = serde_json::json!({"name": "sid", "value": "x", "domain": "127.0.0.1",
+        "path": "/", "secure": false, "host_only": true});
+    let added = core
+        .add_download(AddDownloadParams {
+            context: Some(rustdm::request_context::RequestContext {
+                cookies: vec![serde_json::from_value(cookie).unwrap()],
+                ..Default::default()
+            }),
+            ..add(&drive_link())
+        })
+        .unwrap();
+    let failed = wait_for(&core, &added.id, DownloadStatus::Failed).await;
+    let text = failed.error_message.unwrap();
+    assert!(!text.contains("instead of the file"), "{text}");
+    assert_eq!(
+        rustdm::testing::video::recorded_args(&world.ytdlp.exe).len(),
+        1
+    );
+}
