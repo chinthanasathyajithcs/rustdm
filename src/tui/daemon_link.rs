@@ -92,7 +92,7 @@ pub(crate) async fn refresh(
                 app.log_path = conn.ping().await.ok().and_then(|p| p.log_path);
             }
             app.connected = true;
-            app.set_downloads(list);
+            app.refresh_downloads(list);
             if let Ok(limits) = conn.get_limits().await {
                 app.limits = Some(limits);
             }

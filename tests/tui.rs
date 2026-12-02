@@ -189,18 +189,18 @@ async fn the_dashboard_reorders_the_queue_and_resumes_downloads() {
     .await;
 
     let (events, dashboard) = start_dashboard(&endpoint);
-    // dl_1 is selected first; move it below dl_2.
-    events.send(shift(KeyCode::Down)).await.unwrap();
+    // dl_2, the newest, is selected first; move it above dl_1.
+    events.send(shift(KeyCode::Up)).await.unwrap();
     let list = wait_for(&mut client, "the dashboard never moved it", |list| {
         list[0].id == "dl_2"
     })
     .await;
     assert_eq!(list[1].id, "dl_1");
 
-    // The highlight follows the moved download, so "r" resumes dl_1; then
-    // select dl_2 above it and resume that too.
+    // The highlight follows the moved download, so "r" resumes dl_2; then
+    // select dl_1 below it and resume that too.
     events.send(key(KeyCode::Char('r'))).await.unwrap();
-    events.send(key(KeyCode::Up)).await.unwrap();
+    events.send(key(KeyCode::Down)).await.unwrap();
     events.send(key(KeyCode::Char('r'))).await.unwrap();
     wait_for(&mut client, "resumed downloads never finished", |list| {
         list.iter().all(|d| d.status == DownloadStatus::Completed)

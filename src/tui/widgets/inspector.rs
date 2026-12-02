@@ -1,6 +1,6 @@
 //! The inspector pane under the table: details of the selected download.
 
-use crate::ipc::protocol::{DownloadSummary, TelemetryTick};
+use crate::ipc::protocol::{AddedBy, DownloadSummary, TelemetryTick};
 use crate::tui::format::{format_eta, format_speed, format_speed_cap, status_span, step_text};
 use crate::tui::state::App;
 use crate::tui::theme;
@@ -34,6 +34,12 @@ pub fn render_inspector(frame: &mut Frame, app: &App, area: Rect) {
         .title(format!(" {} ", d.filename))
         .title_style(theme::PANEL_TITLE)
         .border_style(theme::PANEL);
+    // On the bottom border, where no long name can push it out.
+    let block = if d.added_by == Some(AddedBy::Ai) {
+        block.title_bottom(Span::styled(" Added by Claude ", theme::AI_BADGE))
+    } else {
+        block
+    };
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
@@ -162,6 +168,27 @@ mod tests {
         let text = screen_text(&terminal);
         assert!(text.contains(&format!("Waiting {reason}")), "{text}");
         assert!(text.contains("Status stalled"), "{text}");
+    }
+
+    #[test]
+    fn the_details_say_when_claude_added_the_download() {
+        use crate::ipc::protocol::AddedBy;
+        for (added_by, shown) in [
+            (Some(AddedBy::Ai), true),
+            (Some(AddedBy::Browser), false),
+            (None, false),
+        ] {
+            let mut app = sample_app();
+            app.downloads[0].added_by = added_by;
+            // A name as long as they come must not push it out.
+            app.downloads[0].filename = "x".repeat(200);
+            let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+            terminal
+                .draw(|f| crate::tui::screens::render(f, &mut app))
+                .unwrap();
+            let text = screen_text(&terminal);
+            assert_eq!(text.contains("Added by Claude"), shown, "{text}");
+        }
     }
 
     #[test]

@@ -58,6 +58,11 @@ pub const BRAND: Style = Style::new()
     .fg(ON_AMBER)
     .bg(AMBER)
     .add_modifier(Modifier::BOLD);
+/// The badge on downloads Claude added.
+pub const AI_BADGE: Style = Style::new()
+    .fg(ON_AMBER)
+    .bg(LAVENDER)
+    .add_modifier(Modifier::BOLD);
 /// Highlights: total speed, dialog borders, Help's keys.
 pub const ACCENT: Style = fg(AMBER);
 /// The screen being shown, in the header.

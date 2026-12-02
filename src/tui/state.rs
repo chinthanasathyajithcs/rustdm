@@ -257,6 +257,25 @@ impl App {
         self.visible().iter().position(|d| &d.id == id)
     }
 
+    /// Take the daemon's latest list. The first one opens the dashboard on the
+    /// newest download, the one the user (or Claude) just added.
+    pub fn refresh_downloads(&mut self, downloads: Vec<DownloadSummary>) {
+        let opening = self.downloads.is_empty();
+        self.set_downloads(downloads);
+        if opening {
+            self.select_newest();
+        }
+    }
+
+    /// Select the download added last, wherever it is in the queue.
+    fn select_newest(&mut self) {
+        let number =
+            |d: &&DownloadSummary| d.id.strip_prefix("dl_").and_then(|n| n.parse::<u64>().ok());
+        if let Some(newest) = self.visible().into_iter().max_by_key(number) {
+            self.selected = Some(newest.id.clone());
+        }
+    }
+
     /// Replace the list with the daemon's, which comes in queue order.
     pub fn set_downloads(&mut self, downloads: Vec<DownloadSummary>) {
         self.ticks
@@ -631,6 +650,26 @@ mod tests {
         let ids: Vec<_> = app.downloads.iter().map(|d| d.id.as_str()).collect();
         assert_eq!(ids, vec!["dl_10", "dl_2"]);
         assert_eq!(app.selected.as_deref(), Some("dl_10"));
+    }
+
+    #[test]
+    fn the_dashboard_opens_on_the_newest_download_and_then_stays_put() {
+        let mut app = App::default();
+        // The user moved dl_10 up the queue; it is still the newest.
+        app.refresh_downloads(vec![
+            summary("dl_2", DownloadStatus::Completed),
+            summary("dl_10", DownloadStatus::Queued),
+            summary("dl_9", DownloadStatus::Queued),
+        ]);
+        assert_eq!(app.selected.as_deref(), Some("dl_10"));
+
+        app.selected = Some("dl_2".to_string());
+        app.refresh_downloads(vec![
+            summary("dl_2", DownloadStatus::Completed),
+            summary("dl_10", DownloadStatus::Queued),
+            summary("dl_11", DownloadStatus::Queued),
+        ]);
+        assert_eq!(app.selected.as_deref(), Some("dl_2"));
     }
 
     #[test]
