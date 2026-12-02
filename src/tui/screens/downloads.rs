@@ -88,7 +88,16 @@ fn handle_key(app: &mut App, key: &KeyEvent) -> Option<Action> {
         KeyCode::Char('v') => press(app, Button::Speed),
         KeyCode::Char('o') => open_selected_folder(app),
         KeyCode::Enter => {
-            open_quality_list(app);
+            match app
+                .selected_summary()
+                .filter(|d| d.status == DownloadStatus::Waiting)
+            {
+                Some(d) => {
+                    let dialog = ConfirmDialog::allow(d);
+                    app.dialogs.push(Dialog::Confirm(dialog));
+                }
+                None => open_quality_list(app),
+            }
             None
         }
         _ => None,
@@ -448,6 +457,7 @@ mod tests {
                 folder: "/dl".into(),
                 connections: 3,
                 max_bytes_per_sec: 0,
+                show_claude_downloads: true,
             }),
             ..App::default()
         };
@@ -650,5 +660,24 @@ mod tests {
         app.set_downloads(vec![waiting]);
         let text = draw(&mut app, 100, 32);
         assert!(text.contains("Getting yt-dlp: 12/24 MB"), "{text}");
+    }
+
+    #[test]
+    fn enter_on_a_waiting_row_asks_to_allow_it() {
+        use crate::ipc::protocol::{AddedBy, WaitReason};
+        let mut app = app_with(&[DownloadStatus::Waiting]);
+        app.downloads[0].added_by = Some(AddedBy::Ai);
+        app.downloads[0].wait_reason = Some(WaitReason::OutsideFolder {
+            folder: PathBuf::from(r"D:\Games"),
+        });
+        app.selected = Some(app.downloads[0].id.clone());
+        assert_eq!(handle_event(&mut app, &key(KeyCode::Enter)), None);
+        let Some(Dialog::Confirm(question)) = app.dialogs.last_mut() else {
+            panic!("Enter did not ask");
+        };
+        assert_eq!(question.question(), r"Allow this download into D:\Games?");
+        let id = app.downloads[0].id.clone();
+        let answer = crate::tui::screens::handle_event(&mut app, &key(KeyCode::Char('y')));
+        assert_eq!(answer, Some(Action::Allow(id)));
     }
 }

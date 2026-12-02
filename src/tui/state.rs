@@ -60,6 +60,7 @@ impl Tab {
                     | DownloadStatus::Pausing
                     | DownloadStatus::Retrying
                     | DownloadStatus::Choosing
+                    | DownloadStatus::Waiting
             ),
             Tab::Queued => status == DownloadStatus::Queued,
             Tab::Completed => status == DownloadStatus::Completed,
@@ -187,6 +188,8 @@ pub struct App {
     /// Index of the first visible table row.
     pub table_offset: usize,
     pub notice: Option<Notice>,
+    /// Where Claude is set up to use rustdm (the Settings screen's Claude rows).
+    pub claude: Vec<crate::mcp::install::PlaceReport>,
     /// Every notice shown, oldest first, up to `NOTICE_HISTORY`.
     pub history: VecDeque<Notice>,
     pub hits: HitMap,
@@ -213,6 +216,7 @@ impl Default for App {
             own_adds: HashSet::new(),
             table_offset: 0,
             notice: None,
+            claude: Vec::new(),
             history: VecDeque::new(),
             hits: HitMap::default(),
         }
@@ -251,6 +255,25 @@ impl App {
     pub fn selected_index(&self) -> Option<usize> {
         let id = self.selected.as_ref()?;
         self.visible().iter().position(|d| &d.id == id)
+    }
+
+    /// Take the daemon's latest list. The first one opens the dashboard on the
+    /// newest download, the one the user (or Claude) just added.
+    pub fn refresh_downloads(&mut self, downloads: Vec<DownloadSummary>) {
+        let opening = self.downloads.is_empty();
+        self.set_downloads(downloads);
+        if opening {
+            self.select_newest();
+        }
+    }
+
+    /// Select the download added last, wherever it is in the queue.
+    fn select_newest(&mut self) {
+        let number =
+            |d: &&DownloadSummary| d.id.strip_prefix("dl_").and_then(|n| n.parse::<u64>().ok());
+        if let Some(newest) = self.visible().into_iter().max_by_key(number) {
+            self.selected = Some(newest.id.clone());
+        }
     }
 
     /// Replace the list with the daemon's, which comes in queue order.
@@ -331,6 +354,14 @@ impl App {
         self.ticks.insert(tick.id.clone(), tick);
     }
 
+    /// Read again where Claude is set up to use this rdm (Settings → Claude).
+    pub fn refresh_claude(&mut self) {
+        use crate::mcp::install::{self, Places};
+        if let Ok(exe) = install::this_rdm() {
+            self.claude = install::status(&Places::from_env(), &exe);
+        }
+    }
+
     pub fn notify(&mut self, text: impl Into<String>, is_error: bool) {
         let notice = Notice {
             text: text.into(),
@@ -398,6 +429,17 @@ impl App {
 }
 
 /// Builders shared by the TUI's unit tests.
+/// The start-up notice when Claude still points to an old rdm (spec MCP1, 6.3).
+pub fn claude_notice(reports: &[crate::mcp::install::PlaceReport]) -> Option<&'static str> {
+    use crate::mcp::install::PlaceState;
+    reports
+        .iter()
+        .any(|r| matches!(r.state, PlaceState::Stale { .. }))
+        .then_some(
+            "Claude's rustdm setup points to an old rdm. Fix it in Settings (s), under Claude.",
+        )
+}
+
 #[cfg(test)]
 pub(crate) mod test_support {
     use super::*;
@@ -423,6 +465,7 @@ pub(crate) mod test_support {
             video: None,
             step: None,
             added_by: None,
+            wait_reason: None,
         }
     }
 
@@ -544,6 +587,7 @@ pub(crate) mod test_support {
             video: None,
             step: None,
             added_by: None,
+            wait_reason: None,
         }]);
         app.apply_tick(TelemetryTick {
             id: "dl_1".to_string(),
@@ -609,6 +653,26 @@ mod tests {
     }
 
     #[test]
+    fn the_dashboard_opens_on_the_newest_download_and_then_stays_put() {
+        let mut app = App::default();
+        // The user moved dl_10 up the queue; it is still the newest.
+        app.refresh_downloads(vec![
+            summary("dl_2", DownloadStatus::Completed),
+            summary("dl_10", DownloadStatus::Queued),
+            summary("dl_9", DownloadStatus::Queued),
+        ]);
+        assert_eq!(app.selected.as_deref(), Some("dl_10"));
+
+        app.selected = Some("dl_2".to_string());
+        app.refresh_downloads(vec![
+            summary("dl_2", DownloadStatus::Completed),
+            summary("dl_10", DownloadStatus::Queued),
+            summary("dl_11", DownloadStatus::Queued),
+        ]);
+        assert_eq!(app.selected.as_deref(), Some("dl_2"));
+    }
+
+    #[test]
     fn choosing_rows_show_choose_quality_in_the_active_tab() {
         let mut app = App::default();
         app.set_downloads(vec![
@@ -616,6 +680,8 @@ mod tests {
             summary("dl_2", DownloadStatus::Queued),
         ]);
         assert!(Tab::Active.includes(DownloadStatus::Choosing));
+        assert!(Tab::Active.includes(DownloadStatus::Waiting));
+        assert!(!Tab::Stopped.includes(DownloadStatus::Waiting));
         assert!(!Tab::Queued.includes(DownloadStatus::Choosing));
         assert!(!Tab::Stopped.includes(DownloadStatus::Choosing));
         assert_eq!(app.count(Tab::Active), 1);

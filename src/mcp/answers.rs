@@ -1,0 +1,199 @@
+//! What `rdm mcp` says back to Claude: short plain lines, every download with
+//! its size, and hints that tell Claude what to do next (spec MCP1, 5.3-5.4).
+
+use super::link::McpFailure;
+use crate::ipc::protocol::{
+    DownloadStatus, DownloadSummary, LinkCheck, LinkKind, LookUpResult, WaitReason,
+};
+use crate::tui::format::{format_bytes, format_eta, format_speed};
+use serde::Serialize;
+use std::path::PathBuf;
+
+pub const UPDATED: &str =
+    "rustdm was updated. Ask the user to restart it: `rdm daemon stop`, and it starts again by itself.";
+pub const SIGN_IN_HINT: &str = "This link needs a sign-in, and downloads you add never use the user's browser sign-in. Ask the user to paste a direct download link, or to start the download from the browser, where the rustdm extension catches it.";
+pub const PAGE_HINT: &str = "This is a web page, not a file. Read the page and pass the file links, or ask the user for the direct link.";
+pub const CLOUD_HINT: &str =
+    "Cloud folders aren't supported yet. Ask the user for direct file links.";
+pub const ASK_QUALITY: &str = "Ask the user which quality.";
+pub const WAITING_HINT: &str =
+    "Tell the user and ask whether to start it; if they agree, call allow_download.";
+pub const SIZE_UNKNOWN: &str = "size not known yet";
+
+/// "5.8 GiB", or "size not known yet".
+pub fn size_text(bytes: Option<u64>) -> String {
+    bytes.map_or_else(|| SIZE_UNKNOWN.to_string(), format_bytes)
+}
+
+pub fn failure_text(failure: &McpFailure) -> String {
+    match failure {
+        McpFailure::Updated => UPDATED.to_string(),
+        McpFailure::NotStarted(why) => format!(
+            "rustdm's background service couldn't start ({why}). Ask the user to run `rdm daemon start`."
+        ),
+        McpFailure::NotFound => "not found".to_string(),
+        McpFailure::Refused(why) => why.clone(),
+    }
+}
+
+pub fn wait_text(reason: &WaitReason) -> String {
+    match reason {
+        WaitReason::OutsideFolder { folder } => {
+            format!("outside the download folder: {}", folder.display())
+        }
+        WaitReason::LocalNetwork { host } => format!("on the local network: {host}"),
+    }
+}
+
+/// One download as Claude sees it.
+#[derive(Debug, Clone, Serialize)]
+pub struct DownloadView {
+    pub id: String,
+    pub name: String,
+    pub state: DownloadStatus,
+    /// Missing while the server has not said.
+    pub size_bytes: Option<u64>,
+    pub downloaded_bytes: u64,
+    pub percent: Option<u8>,
+    pub speed_bps: u64,
+    pub eta_secs: Option<u64>,
+    /// The folder, or the file once it is known.
+    pub path: PathBuf,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waiting_for: Option<String>,
+}
+
+pub fn view(d: &DownloadSummary) -> DownloadView {
+    DownloadView {
+        id: d.id.clone(),
+        name: d.filename.clone(),
+        state: d.status,
+        size_bytes: d.total_bytes,
+        downloaded_bytes: d.downloaded_bytes,
+        percent: percent(d),
+        speed_bps: d.speed_bps,
+        eta_secs: d.eta_secs,
+        path: d.destination.clone(),
+        error: d.error_message.clone(),
+        waiting_for: d.wait_reason.as_ref().map(wait_text),
+    }
+}
+
+fn percent(d: &DownloadSummary) -> Option<u8> {
+    let total = d.total_bytes.filter(|t| *t > 0)?;
+    Some((d.downloaded_bytes.min(total) * 100 / total) as u8)
+}
+
+/// "dl_3 · ubuntu.iso · active · 42% of 5.8 GiB · 12.0 MiB/s · 3m left".
+pub fn status_line(d: &DownloadSummary) -> String {
+    let mut parts = vec![d.id.clone(), d.filename.clone()];
+    match d.status {
+        DownloadStatus::Active => {
+            parts.push("active".to_string());
+            parts.push(match (percent(d), d.downloaded_bytes) {
+                (Some(p), _) => format!("{p}% of {}", size_text(d.total_bytes)),
+                (None, 0) => format!("starting, {SIZE_UNKNOWN}"),
+                (None, done) => format!("{} so far, {SIZE_UNKNOWN}", format_bytes(done)),
+            });
+            if d.speed_bps > 0 {
+                parts.push(format_speed(d.speed_bps));
+            }
+            if d.eta_secs.is_some() {
+                parts.push(format!("{} left", format_eta(d.eta_secs)));
+            }
+        }
+        DownloadStatus::Waiting => {
+            let why = d.wait_reason.as_ref().map(wait_text).unwrap_or_default();
+            parts.push(format!("waiting for the user's OK ({why})"));
+            parts.push(size_text(d.total_bytes));
+        }
+        DownloadStatus::Completed => {
+            parts.push("completed".to_string());
+            parts.push(size_text(d.total_bytes));
+            parts.push(format!("saved as {}", d.destination.display()));
+        }
+        DownloadStatus::Failed => {
+            let why = d.error_message.clone().unwrap_or_default();
+            parts.push(format!("failed: {why}"));
+        }
+        other => {
+            parts.push(
+                serde_json::to_value(other)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_string))
+                    .unwrap_or_default(),
+            );
+            parts.push(size_text(d.total_bytes));
+            if let Some(why) = &d.error_message {
+                parts.push(why.clone());
+            }
+        }
+    }
+    parts.join(" · ")
+}
+
+/// "42 min", "1 h 5 min", "45 s".
+fn duration_text(secs: u64) -> String {
+    match secs {
+        s if s < 60 => format!("{s} s"),
+        s if s < 3600 => format!("{} min", s / 60),
+        s => format!("{} h {} min", s / 3600, s % 3600 / 60),
+    }
+}
+
+/// "A video: "Talk" (42 min). Qualities: 1080p MP4 (850.0 MiB) · Audio only M4A (40.0 MiB)."
+pub fn video_text(video: &LookUpResult) -> String {
+    let length = video
+        .duration_secs
+        .map(|s| format!(" ({})", duration_text(s)))
+        .unwrap_or_default();
+    let qualities: Vec<String> = video
+        .choices
+        .iter()
+        .map(|c| {
+            format!(
+                "{} {} ({})",
+                c.label,
+                c.container.ext().to_uppercase(),
+                size_text(c.size_bytes)
+            )
+        })
+        .collect();
+    format!(
+        "A video: \"{}\"{length}. Qualities: {}.",
+        video.title,
+        qualities.join(" · ")
+    )
+}
+
+pub fn check_text(check: &LinkCheck) -> String {
+    match check.kind {
+        LinkKind::File => {
+            let name = check.name.clone().unwrap_or_default();
+            let resume = if check.resumable == Some(true) {
+                ", can resume"
+            } else {
+                ""
+            };
+            format!("A file: {name}, {}{resume}.", size_text(check.size_bytes))
+        }
+        LinkKind::Video => match &check.video {
+            Some(video) => format!("{} {ASK_QUALITY}", video_text(video)),
+            None => ASK_QUALITY.to_string(),
+        },
+        LinkKind::Page => PAGE_HINT.to_string(),
+        LinkKind::Local => format!(
+            "This link is on the user's own network ({}). rustdm doesn't open it until the user says OK: download it and it will wait for their OK.",
+            check.name.clone().unwrap_or_default()
+        ),
+        LinkKind::Unreachable => match check.http_status {
+            Some(401 | 403) => SIGN_IN_HINT.to_string(),
+            _ => format!(
+                "rustdm can't reach this link ({}). Ask the user for a direct download link.",
+                check.error.clone().unwrap_or_default()
+            ),
+        },
+    }
+}

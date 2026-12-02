@@ -51,6 +51,7 @@ fn test_integration_full_rpc_cycle() {
         video: None,
         step: None,
         added_by: None,
+        wait_reason: None,
     };
     let server_resp = RpcResponse::success(server_req.id, serde_json::to_value(&summary).unwrap());
     let wire_resp = encode_message(&server_resp).expect("should encode response");

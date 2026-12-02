@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 fn is_reserved_device_name(name: &str) -> bool {
     let upper = name.to_ascii_uppercase();
     matches!(
@@ -258,6 +260,12 @@ pub fn is_inside(base: &str, candidate: &str) -> bool {
     true
 }
 
+/// `path` with the system's own separators: `C:\dl/a.zip` is `C:\dl\a.zip` on
+/// Windows, where Explorer is particular about them.
+pub fn native_path(path: &Path) -> PathBuf {
+    path.components().collect()
+}
+
 pub fn collision_name(file_name: &str, n: u32) -> String {
     let (stem, ext) = split_stem_ext(file_name);
     if ext.is_empty() {
@@ -393,6 +401,25 @@ mod tests {
             expand("{stem}-{date}.{ext}", &t),
             "{date} {downloads}-2026-10-14.zip"
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn paths_are_written_with_backslashes_on_windows() {
+        let tidy = |p: &str| native_path(Path::new(p)).into_os_string();
+        assert_eq!(
+            tidy(r"C:\Users\me\Downloads/a b.zip"),
+            r"C:\Users\me\Downloads\a b.zip"
+        );
+        assert_eq!(tidy(r"\\nas\share\x/y.zip"), r"\\nas\share\x\y.zip");
+        assert_eq!(tidy("D:/y.zip"), r"D:\y.zip");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_backslash_in_a_name_is_left_alone_elsewhere() {
+        let path = Path::new(r"/dl/odd\name.zip");
+        assert_eq!(native_path(path).into_os_string(), path.as_os_str());
     }
 
     #[test]

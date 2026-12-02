@@ -232,7 +232,7 @@ fn resolve_output(req: &DownloadRequest, probe: &Probe) -> PathBuf {
         };
 
         let expanded = template::expand(&req.template, &tokens);
-        let candidate = PathBuf::from(expanded);
+        let candidate = template::native_path(Path::new(&expanded));
         let part = part_path(&candidate);
 
         if !candidate.exists() && !part.exists() {
@@ -436,6 +436,16 @@ pub async fn resume_with(
     };
 
     let progress = custom_progress.unwrap_or_else(|| Arc::new(Progress::new()));
+    // What is saved counts from the start, so a server that is slow to answer
+    // doesn't make the download look as if it had lost everything.
+    let mut range_set = RangeSet::new();
+    for r in &state.completed {
+        range_set.insert(*r);
+    }
+    progress
+        .downloaded
+        .store(range_set.covered(), Ordering::SeqCst);
+    *progress.completed.lock().unwrap() = range_set.clone();
     let probe_result =
         probe::probe_for(client, &target_url, cancel.as_ref(), Some(&progress)).await?;
     // A link that now opens a sign-in screen would be saved over the real file.
@@ -461,10 +471,6 @@ pub async fn resume_with(
     let part_file = PartFile::open(&part_p)?;
     let part_arc = Arc::new(part_file);
 
-    let mut range_set = RangeSet::new();
-    for r in &state.completed {
-        range_set.insert(*r);
-    }
     let missing_ranges = range_set.complement(state.total);
     let conns = state
         .connections
@@ -473,12 +479,6 @@ pub async fn resume_with(
 
     progress.total.store(state.total, Ordering::SeqCst);
     *progress.output.lock().unwrap() = Some(state.output.clone());
-    progress
-        .downloaded
-        .store(range_set.covered(), Ordering::SeqCst);
-    {
-        *progress.completed.lock().unwrap() = range_set;
-    }
 
     let result = if !missing_ranges.is_empty() {
         download_ranges(

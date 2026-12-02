@@ -111,7 +111,7 @@ impl DaemonCore {
     ) -> Option<LookupOutcome> {
         let (key, first_lookup) = {
             let rec = record.lock().unwrap();
-            if rec.added_by != Some(AddedBy::Browser) {
+            if !matches!(rec.added_by, Some(AddedBy::Browser | AddedBy::Ai)) {
                 return None;
             }
             let key = AnswerKey {

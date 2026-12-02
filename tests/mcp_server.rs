@@ -1,0 +1,875 @@
+//! `rdm mcp` as Claude sees it (spec MCP1, section 5): an MCP client talks to
+//! the server in-process, with a real rdmd core behind a test pipe.
+
+use rmcp::model::CallToolRequestParams;
+use rmcp::service::RunningService;
+use rmcp::{RoleClient, ServiceExt};
+use rustdm::daemon::queue_store::QueueStore;
+use rustdm::daemon::{DaemonCore, DaemonServer};
+use rustdm::ipc::protocol::{AddDownloadParams, AddedBy, SetDefaultsParams};
+use rustdm::ipc::transport::IpcEndpoint;
+use rustdm::mcp::link::{DaemonLink, Spawn};
+use rustdm::mcp::tools::RustdmServer;
+use rustdm::testing::{pattern_bytes, Mode, Route, TestServer};
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+static NEXT: AtomicUsize = AtomicUsize::new(1);
+
+fn endpoint() -> IpcEndpoint {
+    let n = NEXT.fetch_add(1, Ordering::SeqCst);
+    IpcEndpoint::test_endpoint(&format!("mcp_{}_{n}", std::process::id()))
+}
+
+fn no_spawn() -> Spawn {
+    Arc::new(|| Err(std::io::Error::other("no rdmd here")))
+}
+
+struct World {
+    _data: tempfile::TempDir,
+    folder: tempfile::TempDir,
+    core: DaemonCore,
+    endpoint: IpcEndpoint,
+    claude: RunningService<RoleClient, ()>,
+}
+
+/// An rdmd core on a test pipe (download folder = a temp dir, home-network
+/// rule off since the test servers run on 127.0.0.1) and Claude connected to
+/// `rdm mcp` in front of it.
+async fn world() -> World {
+    world_with(false).await
+}
+
+/// `world()`, with the home-network rule on when `local_rule` is set.
+async fn world_with(local_rule: bool) -> World {
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let core = DaemonCore::with_store(QueueStore::in_dir(data.path())).unwrap();
+    let core = if local_rule {
+        core
+    } else {
+        core.allowing_local_network()
+    };
+    core.set_defaults(SetDefaultsParams {
+        folder: Some(folder.path().to_path_buf()),
+        ..SetDefaultsParams::default()
+    })
+    .unwrap();
+    let endpoint = endpoint();
+    serve(&endpoint, core.clone()).await;
+    let claude = connect(DaemonLink::new(endpoint.clone(), no_spawn())).await;
+    World {
+        _data: data,
+        folder,
+        core,
+        endpoint,
+        claude,
+    }
+}
+
+async fn serve(endpoint: &IpcEndpoint, core: DaemonCore) -> tokio::task::JoinHandle<()> {
+    let server = DaemonServer::bind_with_core(endpoint, core).await.unwrap();
+    tokio::spawn(async move {
+        let _ = server.run().await;
+    })
+}
+
+async fn connect(link: DaemonLink) -> RunningService<RoleClient, ()> {
+    connect_with(link, None).await
+}
+
+/// `connect`, with `opener` in place of opening no dashboard at all.
+async fn connect_with(
+    link: DaemonLink,
+    opener: Option<rustdm::mcp::tools::Opener>,
+) -> RunningService<RoleClient, ()> {
+    let (server_end, client_end) = tokio::io::duplex(64 * 1024);
+    let opener = opener.unwrap_or_else(|| Arc::new(|| Ok(())));
+    tokio::spawn(async move {
+        let running = RustdmServer::new(link)
+            .with_opener(opener)
+            .serve(server_end)
+            .await
+            .unwrap();
+        let _ = running.waiting().await;
+    });
+    ().serve(client_end).await.unwrap()
+}
+
+struct Reply {
+    text: String,
+    data: Value,
+    is_error: bool,
+}
+
+async fn call(claude: &RunningService<RoleClient, ()>, tool: &str, args: Value) -> Reply {
+    let params = CallToolRequestParams::new(tool.to_string())
+        .with_arguments(args.as_object().cloned().unwrap_or_default());
+    let result = claude.peer().call_tool(params).await.unwrap();
+    let text = result
+        .content
+        .iter()
+        .filter_map(|c| c.as_text().map(|t| t.text.clone()))
+        .collect::<Vec<_>>()
+        .join("\n");
+    Reply {
+        text,
+        data: result.structured_content.unwrap_or(Value::Null),
+        is_error: result.is_error == Some(true),
+    }
+}
+
+fn add(core: &DaemonCore, url: &str, by: Option<AddedBy>, folder: PathBuf) -> String {
+    core.add_download(AddDownloadParams {
+        url: url.to_string(),
+        destination: Some(folder),
+        filename: None,
+        connections: None,
+        max_bytes_per_sec: None,
+        context: None,
+        quality: None,
+        added_by: by,
+        choice_id: None,
+        page: None,
+    })
+    .unwrap()
+    .id
+}
+
+#[tokio::test]
+async fn check_link_describes_a_file_with_its_size() {
+    let w = world().await;
+    let server = TestServer::start(pattern_bytes(4096), Mode::Normal).await;
+    let link = server.url().join("/report.pdf").unwrap().to_string();
+    let reply = call(&w.claude, "check_link", json!({ "link": link })).await;
+    assert!(!reply.is_error, "{}", reply.text);
+    assert_eq!(reply.text, "A file: report.pdf, 4.0 KiB, can resume.");
+    assert_eq!(reply.data["kind"], "file");
+    assert_eq!(reply.data["size_bytes"], 4096);
+}
+
+#[tokio::test]
+async fn status_of_a_download_the_user_added_says_not_found() {
+    let w = world().await;
+    let id = add(
+        &w.core,
+        "http://127.0.0.1:9/a",
+        None,
+        w.folder.path().to_path_buf(),
+    );
+    let reply = call(&w.claude, "status", json!({ "ids": [id] })).await;
+    assert_eq!(reply.text, format!("{id}: not found"));
+}
+
+#[tokio::test]
+async fn list_shows_only_ai_downloads_newest_first() {
+    let w = world().await;
+    let folder = w.folder.path().to_path_buf();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let first = add(
+        &w.core,
+        "http://127.0.0.1:9/one",
+        Some(AddedBy::Ai),
+        elsewhere.path().into(),
+    );
+    let _mine = add(&w.core, "http://127.0.0.1:9/mine", None, folder);
+    let second = add(
+        &w.core,
+        "http://127.0.0.1:9/two",
+        Some(AddedBy::Ai),
+        elsewhere.path().into(),
+    );
+    let reply = call(&w.claude, "list", json!({})).await;
+    let ids: Vec<&str> = reply.data["downloads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec![second.as_str(), first.as_str()]);
+    assert!(
+        reply.text.contains("waiting for the user's OK"),
+        "{}",
+        reply.text
+    );
+}
+
+#[tokio::test]
+async fn a_size_the_server_does_not_give_is_said_plainly() {
+    let w = world().await;
+    let server = TestServer::start(pattern_bytes(64 * 1024), Mode::Chunked).await;
+    let id = add(
+        &w.core,
+        server.url().as_str(),
+        Some(AddedBy::Ai),
+        w.folder.path().into(),
+    );
+    let reply = call(&w.claude, "status", json!({ "ids": [id] })).await;
+    assert!(
+        reply.text.contains("size not known yet") || reply.text.contains("completed"),
+        "{}",
+        reply.text
+    );
+    assert!(!reply.text.contains(" 0 B"), "{}", reply.text);
+}
+
+#[tokio::test]
+async fn a_different_rdmd_version_answers_with_the_update_message() {
+    let w = world().await;
+    let claude =
+        connect(DaemonLink::new(w.endpoint.clone(), no_spawn()).expecting_version("0.0.0-other"))
+            .await;
+    let reply = call(&claude, "list", json!({})).await;
+    assert!(reply.is_error);
+    assert!(
+        reply.text.starts_with("rustdm was updated."),
+        "{}",
+        reply.text
+    );
+}
+
+#[tokio::test]
+async fn a_daemon_that_cannot_start_gives_the_start_hint() {
+    let claude = connect(DaemonLink::new(endpoint(), no_spawn())).await;
+    let reply = call(&claude, "list", json!({})).await;
+    assert!(reply.is_error);
+    assert!(
+        reply
+            .text
+            .starts_with("rustdm's background service couldn't start ("),
+        "{}",
+        reply.text
+    );
+    assert!(
+        reply
+            .text
+            .ends_with("Ask the user to run `rdm daemon start`."),
+        "{}",
+        reply.text
+    );
+}
+
+// Unix only: on Windows rdmd claims its pipe name for itself, and the old
+// in-process server's open connection keeps it claimed, so a second server in
+// the same test cannot take it. A real restart frees it when the old process
+// exits; the reconnect code is the same everywhere (hand-tested on Windows).
+#[cfg(unix)]
+#[tokio::test]
+async fn the_link_reconnects_once_after_rdmd_restarts() {
+    let data = tempfile::tempdir().unwrap();
+    let endpoint = endpoint();
+    let core = DaemonCore::with_store(QueueStore::in_dir(data.path())).unwrap();
+    let first = serve(&endpoint, core.clone()).await;
+    let claude = connect(DaemonLink::new(endpoint.clone(), no_spawn())).await;
+    assert!(!call(&claude, "list", json!({})).await.is_error);
+
+    core.shutdown();
+    let _ = tokio::time::timeout(Duration::from_secs(5), first).await;
+    let again = DaemonCore::with_store(QueueStore::in_dir(data.path())).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let server = loop {
+        match DaemonServer::bind_with_core(&endpoint, again.clone()).await {
+            Ok(server) => break server,
+            Err(_) if Instant::now() < deadline => {
+                tokio::time::sleep(Duration::from_millis(50)).await
+            }
+            Err(e) => panic!("could not serve again: {e}"),
+        }
+    };
+    tokio::spawn(async move {
+        let _ = server.run().await;
+    });
+    let reply = call(&claude, "list", json!({})).await;
+    assert!(!reply.is_error, "{}", reply.text);
+}
+
+#[test]
+fn rdm_mcp_writes_only_json_rpc_to_stdout() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Command, Stdio};
+    let home = tempfile::tempdir().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rdm"))
+        .args(["--endpoint", &endpoint().to_string(), "mcp"])
+        .env("RUST_LOG", "debug")
+        .env("HOME", home.path())
+        .env("LOCALAPPDATA", home.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let init = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+        "protocolVersion":"2025-06-18","capabilities":{},
+        "clientInfo":{"name":"test","version":"1"}}});
+    writeln!(stdin, "{init}").unwrap();
+    writeln!(
+        stdin,
+        "{}",
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"})
+    )
+    .unwrap();
+    writeln!(
+        stdin,
+        "{}",
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})
+    )
+    .unwrap();
+    stdin.flush().unwrap();
+
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut seen = Vec::new();
+    while seen.len() < 2 {
+        let line = lines.next().expect("an answer").unwrap();
+        let message: Value = serde_json::from_str(&line)
+            .unwrap_or_else(|e| panic!("not JSON on stdout: {line:?} ({e})"));
+        assert_eq!(message["jsonrpc"], "2.0", "{line}");
+        seen.push(message);
+    }
+    drop(stdin);
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!(seen[1]["id"], 2);
+    assert!(seen[1]["result"]["tools"].as_array().unwrap().len() >= 3);
+}
+
+const MASTER: &str = "#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=8000000,CODECS=\"avc1.64002a,mp4a.40.2\",RESOLUTION=1920x1080
+1080/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=3000000,CODECS=\"avc1.640020,mp4a.40.2\",RESOLUTION=1280x720
+720/index.m3u8
+";
+
+/// A server with a file, a web page, a sign-in link and a video playlist.
+async fn sites() -> TestServer {
+    TestServer::start_routes(vec![
+        ("/a.bin".to_string(), Route::ok(pattern_bytes(4096))),
+        ("/b.bin".to_string(), Route::ok(pattern_bytes(2048))),
+        (
+            "/page".to_string(),
+            Route::ok("<html><body>hi</body></html>").with_header("Content-Type", "text/html"),
+        ),
+        ("/private.zip".to_string(), Route::status(403)),
+        (
+            "/m/master.m3u8".to_string(),
+            Route::ok(MASTER).with_header("Content-Type", "application/vnd.apple.mpegurl"),
+        ),
+    ])
+    .await
+}
+
+fn at(server: &TestServer, path: &str) -> String {
+    server.url().join(path).unwrap().to_string()
+}
+
+async fn download(w: &World, args: Value) -> Reply {
+    call(&w.claude, "download", args).await
+}
+
+#[tokio::test]
+async fn more_than_100_links_or_none_are_refused_whole() {
+    let w = world().await;
+    let many: Vec<String> = (0..101)
+        .map(|i| format!("https://example.com/{i}"))
+        .collect();
+    let reply = download(&w, json!({ "links": many })).await;
+    assert!(reply.is_error);
+    assert!(reply.text.contains("1 to 100 links"), "{}", reply.text);
+    assert!(download(&w, json!({ "links": [] })).await.is_error);
+    assert!(w.core.list_downloads().is_empty());
+}
+
+#[tokio::test]
+async fn an_unknown_quality_word_is_refused_whole() {
+    let w = world().await;
+    let reply = download(
+        &w,
+        json!({ "links": ["https://example.com/a"], "quality": "fast" }),
+    )
+    .await;
+    assert!(reply.is_error, "{}", reply.text);
+    assert!(w.core.list_downloads().is_empty());
+}
+
+#[tokio::test]
+async fn one_file_goes_to_the_download_folder_with_its_size() {
+    let w = world().await;
+    let s = sites().await;
+    let reply = download(&w, json!({ "links": [at(&s, "/a.bin")] })).await;
+    assert!(!reply.is_error, "{}", reply.text);
+    assert!(
+        reply.text.contains("dl_1 · a.bin · 4.0 KiB"),
+        "{}",
+        reply.text
+    );
+    assert_eq!(reply.data["results"][0]["size_bytes"], 4096);
+    wait_done(&w.core, "dl_1").await;
+    assert!(w.folder.path().join("a.bin").exists());
+}
+
+#[tokio::test]
+async fn several_links_share_one_new_folder_and_a_repeat_is_downloaded_once() {
+    let w = world().await;
+    let s = sites().await;
+    let (a, b) = (at(&s, "/a.bin"), at(&s, "/b.bin"));
+    let reply = download(
+        &w,
+        json!({ "links": [a, b, a], "subfolder": "Course files" }),
+    )
+    .await;
+    assert!(!reply.is_error, "{}", reply.text);
+    assert_eq!(w.core.list_downloads().len(), 2);
+    wait_done(&w.core, "dl_1").await;
+    wait_done(&w.core, "dl_2").await;
+    let folder = w.folder.path().join("Course files");
+    assert!(folder.join("a.bin").exists() && folder.join("b.bin").exists());
+}
+
+#[tokio::test]
+async fn a_video_without_a_quality_lists_the_qualities_and_adds_nothing() {
+    let w = world().await;
+    let s = sites().await;
+    let reply = download(&w, json!({ "links": [at(&s, "/m/master.m3u8")] })).await;
+    assert!(reply.text.contains("1080p"), "{}", reply.text);
+    assert!(reply.text.contains("720p"), "{}", reply.text);
+    assert!(
+        reply.text.ends_with("Ask the user which quality."),
+        "{}",
+        reply.text
+    );
+    assert_eq!(reply.data["results"][0]["result"], "not_added");
+    assert!(w.core.list_downloads().is_empty());
+}
+
+#[tokio::test]
+async fn a_quality_that_is_not_offered_takes_the_nearest_below_and_says_so() {
+    let w = world().await;
+    let s = sites().await;
+    let reply = download(
+        &w,
+        json!({ "links": [at(&s, "/m/master.m3u8")], "quality": "900p" }),
+    )
+    .await;
+    assert!(
+        reply
+            .text
+            .contains("900p isn't offered, so 720p was downloaded."),
+        "{}",
+        reply.text
+    );
+    assert_eq!(w.core.list_downloads().len(), 1);
+}
+
+#[tokio::test]
+async fn links_rustdm_will_not_add_get_a_hint_and_the_others_go_on() {
+    let w = world().await;
+    let s = sites().await;
+    let reply = download(
+        &w,
+        json!({ "links": [
+            at(&s, "/page"),
+            at(&s, "/private.zip"),
+            "https://drive.google.com/drive/folders/1AbC",
+            "ftp://example.com/x.zip",
+            at(&s, "/a.bin"),
+        ] }),
+    )
+    .await;
+    let lines: Vec<&str> = reply.text.lines().collect();
+    assert_eq!(lines.len(), 5, "{}", reply.text);
+    assert!(
+        lines[0].contains("This is a web page, not a file."),
+        "{}",
+        lines[0]
+    );
+    assert!(
+        lines[1].contains("This link needs a sign-in"),
+        "{}",
+        lines[1]
+    );
+    assert!(lines[1].contains("Ask the user"), "{}", lines[1]);
+    assert!(!lines[1].contains("AI side"), "{}", lines[1]);
+    assert!(
+        lines[2].contains("Cloud folders aren't supported yet."),
+        "{}",
+        lines[2]
+    );
+    assert!(lines[3].contains("only http and https"), "{}", lines[3]);
+    assert!(
+        lines[4].contains("started") || lines[4].contains("queued"),
+        "{}",
+        lines[4]
+    );
+    assert_eq!(w.core.list_downloads().len(), 1);
+}
+
+#[tokio::test]
+async fn a_folder_outside_the_download_folder_waits_and_says_what_to_do() {
+    let w = world().await;
+    let s = sites().await;
+    let elsewhere = tempfile::tempdir().unwrap();
+    let reply = download(
+        &w,
+        json!({ "links": [at(&s, "/a.bin")], "folder": elsewhere.path() }),
+    )
+    .await;
+    assert_eq!(reply.data["results"][0]["result"], "waiting");
+    assert!(
+        reply
+            .text
+            .contains("waiting for the user's OK (outside the download folder"),
+        "{}",
+        reply.text
+    );
+    assert!(
+        reply.text.ends_with(
+            "Tell the user and ask whether to start it; if they agree, call allow_download."
+        ),
+        "{}",
+        reply.text
+    );
+}
+
+async fn wait_done(core: &DaemonCore, id: &str) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let s = core.get_status(id).unwrap();
+        if s.status == rustdm::ipc::protocol::DownloadStatus::Completed {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{id} never completed: {s:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn there_are_exactly_nine_actions_and_none_opens_files() {
+    let w = world().await;
+    let mut names: Vec<String> = w
+        .claude
+        .peer()
+        .list_all_tools()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|t| t.name.to_string())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "allow_download",
+            "cancel",
+            "check_link",
+            "download",
+            "list",
+            "pause",
+            "resume",
+            "status",
+            "wait"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn wait_returns_when_the_download_completes() {
+    let w = world().await;
+    let s = sites().await;
+    download(&w, json!({ "links": [at(&s, "/a.bin")] })).await;
+    let reply = call(
+        &w.claude,
+        "wait",
+        json!({ "ids": ["dl_1"], "max_seconds": 20 }),
+    )
+    .await;
+    assert!(reply.text.contains("completed"), "{}", reply.text);
+    assert_eq!(reply.data["still_running"], false);
+}
+
+async fn slow_file() -> TestServer {
+    TestServer::start_routes(vec![(
+        "/slow.bin".to_string(),
+        Route::ok(pattern_bytes(4 * 1024 * 1024)).throttled(64 * 1024),
+    )])
+    .await
+}
+
+#[tokio::test]
+async fn wait_stops_at_its_time_limit_and_says_what_still_runs() {
+    let w = world().await;
+    let s = slow_file().await;
+    download(&w, json!({ "links": [at(&s, "/slow.bin")] })).await;
+    let reply = call(
+        &w.claude,
+        "wait",
+        json!({ "ids": ["dl_1"], "max_seconds": 1 }),
+    )
+    .await;
+    assert_eq!(reply.data["still_running"], true);
+    assert!(reply.text.contains("call wait again"), "{}", reply.text);
+}
+
+#[tokio::test]
+async fn wait_caps_max_seconds_at_600() {
+    let w = world().await;
+    let s = sites().await;
+    download(&w, json!({ "links": [at(&s, "/a.bin")] })).await;
+    let reply = call(
+        &w.claude,
+        "wait",
+        json!({ "ids": ["dl_1"], "max_seconds": 100000 }),
+    )
+    .await;
+    assert_eq!(reply.data["waited_up_to_secs"], 600);
+}
+
+#[derive(Clone, Default)]
+struct Counting(Arc<AtomicUsize>);
+
+impl rmcp::ClientHandler for Counting {
+    async fn on_progress(
+        &self,
+        _params: rmcp::model::ProgressNotificationParam,
+        _context: rmcp::service::NotificationContext<RoleClient>,
+    ) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[tokio::test]
+async fn wait_sends_progress_when_asked() {
+    use rmcp::model::{NumberOrString, ProgressToken, RequestParamsMeta};
+    let w = world().await;
+    let s = slow_file().await;
+    download(&w, json!({ "links": [at(&s, "/slow.bin")] })).await;
+
+    let (server_end, client_end) = tokio::io::duplex(64 * 1024);
+    let link = DaemonLink::new(w.endpoint.clone(), no_spawn());
+    tokio::spawn(async move {
+        let running = RustdmServer::new(link).serve(server_end).await.unwrap();
+        let _ = running.waiting().await;
+    });
+    let counter = Counting::default();
+    let claude = counter.clone().serve(client_end).await.unwrap();
+    let mut params = CallToolRequestParams::new("wait").with_arguments(
+        json!({ "ids": ["dl_1"], "max_seconds": 1 })
+            .as_object()
+            .cloned()
+            .unwrap(),
+    );
+    params.set_progress_token(ProgressToken(NumberOrString::Number(7)));
+    claude.peer().call_tool(params).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(counter.0.load(Ordering::SeqCst) >= 1);
+}
+
+#[tokio::test]
+async fn pause_acts_on_its_own_downloads_and_says_not_found_for_the_others() {
+    let w = world().await;
+    let s = slow_file().await;
+    download(&w, json!({ "links": [at(&s, "/slow.bin")] })).await;
+    let mine_link = format!("{}?mine", at(&s, "/slow.bin"));
+    let mine = add(
+        &w.core,
+        &mine_link,
+        None,
+        tempfile::tempdir().unwrap().keep(),
+    );
+    let reply = call(&w.claude, "pause", json!({ "ids": ["dl_1", mine] })).await;
+    let lines: Vec<&str> = reply.text.lines().collect();
+    assert!(lines[0].starts_with("dl_1"), "{}", reply.text);
+    assert_eq!(lines[1], format!("{mine}: not found"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while w.core.get_status("dl_1").unwrap().status != rustdm::ipc::protocol::DownloadStatus::Paused
+    {
+        assert!(Instant::now() < deadline, "dl_1 never paused");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_ne!(
+        w.core.get_status(&mine).unwrap().status,
+        rustdm::ipc::protocol::DownloadStatus::Paused
+    );
+}
+
+#[tokio::test]
+async fn cancel_deletes_the_unfinished_part() {
+    let w = world().await;
+    let s = slow_file().await;
+    download(&w, json!({ "links": [at(&s, "/slow.bin")] })).await;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while w.core.get_status("dl_1").unwrap().downloaded_bytes == 0 {
+        assert!(Instant::now() < deadline, "nothing arrived");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    call(&w.claude, "cancel", json!({ "ids": ["dl_1"] })).await;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let left: Vec<_> = std::fs::read_dir(w.folder.path()).unwrap().collect();
+        if left.is_empty() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "parts left: {left:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test]
+async fn allow_download_starts_a_waiting_download_and_not_the_users() {
+    let w = world().await;
+    let s = sites().await;
+    let elsewhere = tempfile::tempdir().unwrap();
+    download(
+        &w,
+        json!({ "links": [at(&s, "/a.bin")], "folder": elsewhere.path() }),
+    )
+    .await;
+    let reply = call(&w.claude, "allow_download", json!({ "id": "dl_1" })).await;
+    assert!(reply.text.starts_with("Allowed."), "{}", reply.text);
+    wait_done(&w.core, "dl_1").await;
+
+    let mine = add(&w.core, &at(&s, "/b.bin"), None, w.folder.path().into());
+    let reply = call(&w.claude, "allow_download", json!({ "id": mine })).await;
+    assert_eq!(reply.text, format!("{mine}: not found"));
+}
+
+#[tokio::test]
+async fn a_link_the_user_already_downloads_does_not_reveal_their_download() {
+    let w = world().await;
+    let s = slow_file().await;
+    let link = at(&s, "/slow.bin");
+    add(&w.core, &link, None, w.folder.path().into());
+    let reply = download(&w, json!({ "links": [link] })).await;
+    assert!(
+        reply
+            .text
+            .contains("This link is already being downloaded."),
+        "{}",
+        reply.text
+    );
+    assert!(!reply.text.contains("dl_1"), "{}", reply.text);
+}
+
+#[tokio::test]
+async fn a_home_network_link_is_never_opened_before_the_users_ok() {
+    let w = world_with(true).await;
+    let s = sites().await;
+    let reply = call(&w.claude, "check_link", json!({ "link": at(&s, "/a.bin") })).await;
+    assert!(
+        reply.text.contains("on the user's own network"),
+        "{}",
+        reply.text
+    );
+    assert_eq!(reply.data["kind"], "local");
+    let reply = download(&w, json!({ "links": [at(&s, "/a.bin")] })).await;
+    assert_eq!(
+        reply.data["results"][0]["result"], "waiting",
+        "{}",
+        reply.text
+    );
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(s.requests().is_empty(), "{:?}", s.requests());
+}
+
+#[tokio::test]
+async fn rdmd_counts_the_dashboards_that_are_open() {
+    use rustdm::ipc::client::DaemonClient;
+    let w = world().await;
+    let mut probe = DaemonClient::connect(&w.endpoint).await.unwrap();
+    assert_eq!(probe.ping().await.unwrap().dashboards, 0);
+    let mut dashboard = DaemonClient::connect(&w.endpoint).await.unwrap();
+    dashboard.subscribe_telemetry().await.unwrap();
+    assert_eq!(probe.ping().await.unwrap().dashboards, 1);
+    drop(dashboard);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while probe.ping().await.unwrap().dashboards != 0 {
+        assert!(
+            Instant::now() < deadline,
+            "a closed dashboard is still counted"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn showing_claudes_downloads_is_on_by_default_and_can_be_turned_off() {
+    let w = world().await;
+    assert!(w.core.get_defaults().show_claude_downloads);
+    let saved = w
+        .core
+        .set_defaults(SetDefaultsParams {
+            show_claude_downloads: Some(false),
+            ..SetDefaultsParams::default()
+        })
+        .unwrap();
+    assert!(!saved.show_claude_downloads);
+}
+
+/// A world whose `rdm mcp` counts the dashboards it would open.
+async fn world_counting_opens() -> (World, Arc<AtomicUsize>) {
+    let w = world().await;
+    let opened = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&opened);
+    let opener: rustdm::mcp::tools::Opener = Arc::new(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    });
+    let claude = connect_with(
+        DaemonLink::new(w.endpoint.clone(), no_spawn()),
+        Some(opener),
+    )
+    .await;
+    (World { claude, ..w }, opened)
+}
+
+#[tokio::test]
+async fn a_download_opens_the_dashboard_once_when_none_is_open() {
+    let (w, opened) = world_counting_opens().await;
+    let s = sites().await;
+    download(&w, json!({ "links": [at(&s, "/a.bin")] })).await;
+    assert_eq!(opened.load(Ordering::SeqCst), 1);
+    download(&w, json!({ "links": [at(&s, "/b.bin")] })).await;
+    assert_eq!(
+        opened.load(Ordering::SeqCst),
+        1,
+        "not again while it starts"
+    );
+}
+
+#[tokio::test]
+async fn no_dashboard_opens_when_one_is_open_nothing_was_added_or_it_is_turned_off() {
+    use rustdm::ipc::client::DaemonClient;
+    let (w, opened) = world_counting_opens().await;
+    let s = sites().await;
+    download(&w, json!({ "links": [at(&s, "/page")] })).await;
+    assert_eq!(opened.load(Ordering::SeqCst), 0, "nothing was added");
+
+    let mut dashboard = DaemonClient::connect(&w.endpoint).await.unwrap();
+    dashboard.subscribe_telemetry().await.unwrap();
+    download(&w, json!({ "links": [at(&s, "/a.bin")] })).await;
+    assert_eq!(opened.load(Ordering::SeqCst), 0, "one is open");
+    drop(dashboard);
+
+    w.core
+        .set_defaults(SetDefaultsParams {
+            show_claude_downloads: Some(false),
+            ..SetDefaultsParams::default()
+        })
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    download(&w, json!({ "links": [at(&s, "/b.bin")] })).await;
+    assert_eq!(opened.load(Ordering::SeqCst), 0, "turned off");
+}
+
+#[tokio::test]
+async fn claude_gets_rustdms_name_and_crab_icon() {
+    let w = world().await;
+    let info = w.claude.peer_info().expect("the server introduced itself");
+    let me = info.server_info.clone().expect("its name");
+    assert_eq!(me.name, "rustdm");
+    let icons = me.icons.unwrap_or_default();
+    assert_eq!(icons.len(), 2);
+    assert!(icons[0].src.starts_with("data:image/png;base64,"));
+}

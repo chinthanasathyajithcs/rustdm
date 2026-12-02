@@ -58,6 +58,11 @@ pub const BRAND: Style = Style::new()
     .fg(ON_AMBER)
     .bg(AMBER)
     .add_modifier(Modifier::BOLD);
+/// The badge on downloads Claude added.
+pub const AI_BADGE: Style = Style::new()
+    .fg(ON_AMBER)
+    .bg(LAVENDER)
+    .add_modifier(Modifier::BOLD);
 /// Highlights: total speed, dialog borders, Help's keys.
 pub const ACCENT: Style = fg(AMBER);
 /// The screen being shown, in the header.
@@ -121,7 +126,7 @@ pub fn status_style(status: DownloadStatus) -> Style {
         DownloadStatus::Failed => fg(RED),
         DownloadStatus::Cancelled => fg(DUSK),
         // Waiting for the user, so it stands out from the downloads that run alone.
-        DownloadStatus::Choosing => CONFIRM,
+        DownloadStatus::Choosing | DownloadStatus::Waiting => CONFIRM,
     }
 }
 

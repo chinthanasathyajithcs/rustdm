@@ -23,6 +23,7 @@ pub fn resolve(saved: &SavedDefaults) -> DownloadDefaults {
         folder: saved.folder.clone().unwrap_or_else(default_downloads_dir),
         connections: saved.connections.unwrap_or(DEFAULT_CONNECTIONS),
         max_bytes_per_sec: saved.max_bytes_per_sec,
+        show_claude_downloads: saved.show_claude_downloads.unwrap_or(true),
     }
 }
 
@@ -54,6 +55,7 @@ pub fn updated(
         folder: params.folder.or_else(|| saved.folder.clone()),
         connections: params.connections.or(saved.connections),
         max_bytes_per_sec: params.max_bytes_per_sec.unwrap_or(saved.max_bytes_per_sec),
+        show_claude_downloads: params.show_claude_downloads.or(saved.show_claude_downloads),
     })
 }
 

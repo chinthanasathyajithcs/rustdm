@@ -99,6 +99,9 @@ enum Commands {
     List,
     /// Pause a background download (a queued one stays out of the queue)
     Pause { id: String },
+    /// Start a download that waits for your OK (one Claude added outside the
+    /// download folder, or from your home network)
+    Allow { id: String },
     /// Stop a background download for good
     Cancel {
         id: String,
@@ -140,6 +143,9 @@ enum Commands {
         /// Speed cap for each new download such as 500K or 2M; 0 or "off" removes it
         #[arg(long, value_parser = parse_speed)]
         speed: Option<u64>,
+        /// Open the dashboard when Claude starts a download: on or off
+        #[arg(long, value_parser = parse_on_off)]
+        show_claude_downloads: Option<bool>,
     },
     /// Show, update, or roll back the helper tools (yt-dlp, ffmpeg, deno) the daemon fetches
     Tools {
@@ -161,6 +167,12 @@ enum Commands {
     Browser {
         #[command(subcommand)]
         action: BrowserAction,
+    },
+    /// Let Claude download through rustdm: with no action, serve Claude over
+    /// stdin and stdout (Claude starts this itself)
+    Mcp {
+        #[command(subcommand)]
+        action: Option<McpAction>,
     },
     /// Add or remove the rustdm shortcut on the Desktop and in the Start menu
     Shortcut {
@@ -220,6 +232,16 @@ enum ToolsAction {
 }
 
 #[derive(Subcommand)]
+enum McpAction {
+    /// Set up Claude Desktop and Claude Code to use rustdm
+    Install,
+    /// Show where Claude is set up to use rustdm
+    Status,
+    /// Remove rustdm from Claude Desktop and Claude Code
+    Uninstall,
+}
+
+#[derive(Subcommand)]
 enum DaemonAction {
     /// Start the daemon if it is not already running
     Start,
@@ -246,6 +268,8 @@ async fn main() -> ExitCode {
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
+        // stdout belongs to the command's output, and to MCP for `rdm mcp`.
+        .with_writer(std::io::stderr)
         .init();
 
     match run(Cli::parse()).await {
@@ -321,6 +345,11 @@ async fn run(cli: Cli) -> CliResult {
             add(&endpoint, params).await
         }
         Commands::List => list(&endpoint).await,
+        Commands::Allow { id } => {
+            let summary = DaemonClient::connect(&endpoint).await?.allow(&id).await?;
+            print_status(&summary);
+            Ok(())
+        }
         Commands::Pause { id } => {
             let summary = DaemonClient::connect(&endpoint).await?.pause(&id).await?;
             print_status(&summary);
@@ -362,7 +391,16 @@ async fn run(cli: Cli) -> CliResult {
             dir,
             connections,
             speed,
-        } => defaults(&endpoint, dir, connections, speed).await,
+            show_claude_downloads,
+        } => {
+            let ask = SetDefaultsParams {
+                folder: dir.map(std::path::absolute).transpose()?,
+                connections,
+                max_bytes_per_sec: speed,
+                show_claude_downloads,
+            };
+            defaults(&endpoint, ask).await
+        }
         Commands::Tools { action } => {
             let command = match action {
                 None => ToolsCommand::Status,
@@ -379,6 +417,12 @@ async fn run(cli: Cli) -> CliResult {
             DaemonAction::Stop => daemon_stop(&endpoint).await,
         },
         Commands::Browser { action } => browser(action),
+        Commands::Mcp { action: None } => rustdm::mcp::serve_stdio(endpoint)
+            .await
+            .map_err(|e| e.to_string().into()),
+        Commands::Mcp {
+            action: Some(action),
+        } => mcp_setup(action),
         Commands::Shortcut { action } => {
             let this_exe = std::env::current_exe()?;
             Ok(shortcut::run(action, &this_exe, &mut std::io::stdout())?)
@@ -552,23 +596,21 @@ async fn add(endpoint: &IpcEndpoint, params: AddDownloadParams) -> CliResult {
     Ok(())
 }
 
-async fn defaults(
-    endpoint: &IpcEndpoint,
-    dir: Option<PathBuf>,
-    connections: Option<u32>,
-    speed: Option<u64>,
-) -> CliResult {
+/// "on" or "off".
+fn parse_on_off(raw: &str) -> Result<bool, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        _ => Err("use on or off".to_string()),
+    }
+}
+
+async fn defaults(endpoint: &IpcEndpoint, ask: SetDefaultsParams) -> CliResult {
     let mut client = DaemonClient::connect(endpoint).await?;
-    let defaults = if dir.is_none() && connections.is_none() && speed.is_none() {
+    let defaults = if ask == SetDefaultsParams::default() {
         client.get_defaults().await?
     } else {
-        client
-            .set_defaults(SetDefaultsParams {
-                folder: dir.map(std::path::absolute).transpose()?,
-                connections,
-                max_bytes_per_sec: speed,
-            })
-            .await?
+        client.set_defaults(ask).await?
     };
     println!("{}", format_defaults(&defaults));
     Ok(())
@@ -615,6 +657,21 @@ async fn list(endpoint: &IpcEndpoint) -> CliResult {
     );
     for summary in &downloads {
         println!("{}", format_row(summary));
+    }
+    Ok(())
+}
+
+fn mcp_setup(action: McpAction) -> CliResult {
+    use rustdm::mcp::install::{self, Places, RealClaudeCli};
+    let places = Places::from_env();
+    let exe = install::this_rdm()?;
+    let lines = match action {
+        McpAction::Install => install::install(&places, &RealClaudeCli, &exe),
+        McpAction::Status => install::status_lines(&install::status(&places, &exe)),
+        McpAction::Uninstall => install::uninstall(&places, &RealClaudeCli),
+    };
+    for line in lines {
+        println!("{line}");
     }
     Ok(())
 }
@@ -727,10 +784,15 @@ fn format_limits(limits: &DaemonLimits) -> String {
 
 fn format_defaults(defaults: &DownloadDefaults) -> String {
     format!(
-        "Folder: {}\nConnections: {}\nSpeed cap per download: {}",
+        "Folder: {}\nConnections: {}\nSpeed cap per download: {}\nShow Claude's downloads: {}",
         defaults.folder.display(),
         defaults.connections,
-        format_speed_cap(defaults.max_bytes_per_sec)
+        format_speed_cap(defaults.max_bytes_per_sec),
+        if defaults.show_claude_downloads {
+            "on"
+        } else {
+            "off"
+        }
     )
 }
 
@@ -800,9 +862,12 @@ mod tests {
             format_defaults(&DownloadDefaults {
                 folder: "/dl".into(),
                 connections: 8,
-                max_bytes_per_sec: 0
+                max_bytes_per_sec: 0,
+                show_claude_downloads: true,
             }),
-            "Folder: /dl\nConnections: 8\nSpeed cap per download: unlimited"
+            "Folder: /dl\nConnections: 8\nSpeed cap per download: unlimited\nShow Claude's downloads: on"
         );
+        assert_eq!(parse_on_off(" OFF "), Ok(false));
+        assert!(parse_on_off("maybe").is_err());
     }
 }

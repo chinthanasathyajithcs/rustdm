@@ -1,0 +1,271 @@
+//! The `download` action (spec MCP1, 5.4): many links at once, a new folder
+//! for several, a video only once the user has picked its quality, and a
+//! plain hint for every link rustdm will not add.
+
+use super::answers::{
+    self, check_text, size_text, video_text, wait_text, ASK_QUALITY, CLOUD_HINT, WAITING_HINT,
+};
+use super::batch::{batch_folder, folder_name, is_cloud_folder};
+use super::link::McpFailure;
+use super::tools::{answer, failed, RustdmServer};
+use crate::ipc::protocol::{
+    AddDownloadParams, AddedBy, DownloadDefaults, DownloadStatus, DownloadSummary, LinkCheck,
+    LinkKind, LookUpResult,
+};
+use crate::video::choices::pick;
+use crate::video::{parse_quality, Quality, VideoChoices};
+use rmcp::model::CallToolResult;
+use rmcp::schemars::{self, JsonSchema};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::path::PathBuf;
+use url::Url;
+
+/// The most links one `download` call takes.
+pub const MAX_LINKS: usize = 100;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DownloadParams {
+    /// The links to download, 1 to 100.
+    pub links: Vec<String>,
+    /// For video links: "best", "audio", or a height such as "1080p". Leave it
+    /// out to get the list of qualities to ask the user from.
+    #[serde(default)]
+    pub quality: Option<String>,
+    /// A folder other than the user's download folder. The download then waits
+    /// for the user's OK.
+    #[serde(default)]
+    pub folder: Option<String>,
+    /// A name for the new folder several files go into, such as the page or
+    /// shared folder's title.
+    #[serde(default)]
+    pub subfolder: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Outcome {
+    Started,
+    Queued,
+    Waiting,
+    NotAdded,
+    Failed,
+}
+
+#[derive(Debug, Serialize)]
+struct LinkResult {
+    link: String,
+    result: Outcome,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    size_bytes: Option<u64>,
+    message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    video: Option<LookUpResult>,
+}
+
+impl LinkResult {
+    fn not_added(link: &str, message: String) -> Self {
+        Self {
+            link: link.to_string(),
+            result: Outcome::NotAdded,
+            id: None,
+            size_bytes: None,
+            message,
+            video: None,
+        }
+    }
+}
+
+/// The video's row the quality word picks, and a note when it is not the one asked for.
+fn picked(video: &LookUpResult, quality: &str) -> (Option<u64>, Option<String>) {
+    let Ok(wanted) = parse_quality(quality) else {
+        return (None, None);
+    };
+    let choices = VideoChoices {
+        title: video.title.clone(),
+        duration_secs: video.duration_secs,
+        choices: video.choices.clone(),
+        default: video.default,
+    };
+    let Some(row) = choices.choices.get(pick(&choices, wanted)) else {
+        return (None, None);
+    };
+    let note = match wanted {
+        Quality::Height(h) if row.height != Some(h) => Some(format!(
+            "{h}p isn't offered, so {} was downloaded.",
+            row.label
+        )),
+        _ => None,
+    };
+    (row.size_bytes, note)
+}
+
+impl RustdmServer {
+    pub(super) async fn download_links(&self, p: DownloadParams) -> CallToolResult {
+        if p.links.is_empty() || p.links.len() > MAX_LINKS {
+            return failed(&McpFailure::Refused(format!(
+                "Give 1 to {MAX_LINKS} links per call; send the rest in another call."
+            )));
+        }
+        if let Some(Err(why)) = p.quality.as_deref().map(parse_quality) {
+            return failed(&McpFailure::Refused(why));
+        }
+        let defaults: DownloadDefaults = match self.link.call("daemon.get_defaults", None).await {
+            Ok(d) => d,
+            Err(f) => return failed(&f),
+        };
+        let mut links: Vec<String> = Vec::new();
+        for link in p.links {
+            if !links.contains(&link) {
+                links.push(link);
+            }
+        }
+        // A folder Claude named is not looked at before the user's OK (it may be
+        // a network share); only the download folder gets " (2)" for a taken name.
+        let looked_at = p.folder.is_none();
+        let base = p.folder.map(PathBuf::from).unwrap_or(defaults.folder);
+        let folder = match (links.len(), p.subfolder.as_deref()) {
+            (1, None) => base,
+            (1, Some(name)) => base.join(folder_name(Some(name))),
+            (_, name) if looked_at => batch_folder(&base, name, |path| path.exists()),
+            (_, name) => base.join(folder_name(name)),
+        };
+
+        let mut results = Vec::new();
+        for link in &links {
+            let result = self.download_one(link, p.quality.as_deref(), &folder).await;
+            match result {
+                Err(McpFailure::Updated) => return failed(&McpFailure::Updated),
+                Err(f @ McpFailure::NotStarted(_)) => return failed(&f),
+                Err(f) => results.push(LinkResult {
+                    result: Outcome::Failed,
+                    ..LinkResult::not_added(link, answers::failure_text(&f))
+                }),
+                Ok(r) => results.push(r),
+            }
+        }
+        let added = results.iter().any(|r| {
+            matches!(
+                r.result,
+                Outcome::Started | Outcome::Queued | Outcome::Waiting
+            )
+        });
+        if added {
+            self.show_downloads().await;
+        }
+        let text = results
+            .iter()
+            .map(|r| format!("{} → {}", r.link, r.message))
+            .collect::<Vec<_>>()
+            .join("\n");
+        answer(text, json!({ "folder": folder, "results": results }))
+    }
+
+    async fn download_one(
+        &self,
+        link: &str,
+        quality: Option<&str>,
+        folder: &std::path::Path,
+    ) -> Result<LinkResult, McpFailure> {
+        let url = match Url::parse(link) {
+            Ok(url) if matches!(url.scheme(), "http" | "https") => url,
+            _ => {
+                return Ok(LinkResult::not_added(
+                    link,
+                    "not added: only http and https links can be downloaded.".to_string(),
+                ))
+            }
+        };
+        if is_cloud_folder(&url) {
+            return Ok(LinkResult::not_added(
+                link,
+                format!("not added: {CLOUD_HINT}"),
+            ));
+        }
+        let check: LinkCheck = self
+            .link
+            .call("link.check", Some(json!({ "url": link, "ai": true })))
+            .await?;
+        let (size, note) = match (check.kind, &check.video, quality) {
+            (LinkKind::Video, Some(video), None) => {
+                return Ok(LinkResult {
+                    video: Some(video.clone()),
+                    ..LinkResult::not_added(
+                        link,
+                        format!("not added yet: {} {ASK_QUALITY}", video_text(video)),
+                    )
+                });
+            }
+            (LinkKind::Video, Some(video), Some(q)) => picked(video, q),
+            (LinkKind::File, _, _) => (check.size_bytes, None),
+            // rdmd adds it waiting for the user's OK; nothing is opened before.
+            (LinkKind::Local, _, _) => (None, None),
+            _ => {
+                return Ok(LinkResult::not_added(
+                    link,
+                    format!("not added: {}", check_text(&check)),
+                ))
+            }
+        };
+        let video = check.kind == LinkKind::Video;
+        let added: DownloadSummary = self
+            .link
+            .call(
+                "download.add",
+                Some(json!(AddDownloadParams {
+                    url: link.to_string(),
+                    destination: Some(folder.to_path_buf()),
+                    filename: None,
+                    connections: None,
+                    max_bytes_per_sec: None,
+                    context: None,
+                    quality: if video {
+                        quality.map(str::to_string)
+                    } else {
+                        None
+                    },
+                    added_by: Some(AddedBy::Ai),
+                    choice_id: None,
+                    page: None,
+                })),
+            )
+            .await?;
+        let size = added.total_bytes.or(size);
+        let what = format!("{} · {} · {}", added.id, added.filename, size_text(size));
+        let (result, mut message) = match added.status {
+            DownloadStatus::Waiting => {
+                let why = added
+                    .wait_reason
+                    .as_ref()
+                    .map(wait_text)
+                    .unwrap_or_default();
+                (
+                    Outcome::Waiting,
+                    format!("waiting for the user's OK ({why}): {what}. {WAITING_HINT}"),
+                )
+            }
+            DownloadStatus::Queued => (Outcome::Queued, format!("queued: {what}")),
+            DownloadStatus::Failed => (
+                Outcome::Failed,
+                format!(
+                    "failed: {what}: {}",
+                    added.error_message.clone().unwrap_or_default()
+                ),
+            ),
+            _ => (Outcome::Started, format!("started: {what}")),
+        };
+        if let Some(note) = note {
+            message.push_str(&format!(" {note}"));
+        }
+        Ok(LinkResult {
+            link: link.to_string(),
+            result,
+            id: Some(added.id),
+            size_bytes: size,
+            message,
+            video: None,
+        })
+    }
+}

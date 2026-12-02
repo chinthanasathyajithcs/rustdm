@@ -1,0 +1,271 @@
+//! The actions Claude can call (spec MCP1, section 5.3). None opens, runs or
+//! reads a downloaded file.
+
+use super::answers::{check_text, failure_text, status_line, view};
+use super::fence::{ai_only, is_ai};
+use super::link::{DaemonLink, McpFailure};
+use crate::ipc::protocol::{DownloadSummary, LinkCheck};
+use rmcp::handler::server::router::tool::ToolRouter;
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::RequestMetaObject;
+use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
+use rmcp::schemars::{self, JsonSchema};
+use rmcp::{tool, tool_handler, tool_router, Peer, RoleServer, ServerHandler};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::sync::Arc;
+
+const INSTRUCTIONS: &str = "rustdm downloads files for the user with its own fast engine (many connections, resume, retries). Use check_link when you are not sure what a link is; never guess links. For a video, ask the user which quality unless they already said. Every answer gives each download's size, so tell the user when something is big. When rustdm can't reach a file, ask the user for a direct download link.";
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct LinkParam {
+    /// The link to check.
+    pub link: String,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct IdsParam {
+    /// Download ids such as "dl_3". Left out: all of your downloads.
+    #[serde(default)]
+    pub ids: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct IdList {
+    /// Download ids such as ["dl_3", "dl_4"].
+    pub ids: Vec<String>,
+}
+
+/// Opens the dashboard for the user (spec MCP1: show Claude's downloads).
+pub type Opener = Arc<dyn Fn() -> std::io::Result<()> + Send + Sync>;
+
+/// Not again within this long: a dashboard just opened takes a moment to connect.
+const REOPEN_AFTER: std::time::Duration = std::time::Duration::from_secs(15);
+
+#[derive(Clone)]
+pub struct RustdmServer {
+    pub(super) link: Arc<DaemonLink>,
+    opener: Opener,
+    last_opened: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
+    tool_router: ToolRouter<Self>,
+}
+
+/// A text line for Claude plus the same facts as fields.
+pub(super) fn answer(text: String, data: Value) -> CallToolResult {
+    let mut result = CallToolResult::structured(data);
+    result.content = vec![ContentBlock::text(text)];
+    result
+}
+
+pub(super) fn failed(failure: &McpFailure) -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(failure_text(failure))])
+}
+
+impl RustdmServer {
+    /// Open the dashboard so the user sees Claude's downloads: when the setting
+    /// is on, none is open, and none was opened a moment ago.
+    pub(super) async fn show_downloads(&self) {
+        let defaults: Result<crate::ipc::protocol::DownloadDefaults, _> =
+            self.link.call("daemon.get_defaults", None).await;
+        let ping: Result<crate::ipc::protocol::PingResult, _> =
+            self.link.call("daemon.ping", None).await;
+        let (Ok(defaults), Ok(ping)) = (defaults, ping) else {
+            return;
+        };
+        if !defaults.show_claude_downloads || ping.dashboards > 0 {
+            return;
+        }
+        {
+            let mut last = self.last_opened.lock().unwrap();
+            if last.is_some_and(|at| at.elapsed() < REOPEN_AFTER) {
+                return;
+            }
+            *last = Some(std::time::Instant::now());
+        }
+        if let Err(e) = (self.opener)() {
+            tracing::warn!("could not open the dashboard: {e}");
+        }
+    }
+
+    /// An AI download by id; any other download is "not found".
+    pub(super) async fn ai_download(&self, id: &str) -> Result<DownloadSummary, McpFailure> {
+        let found: DownloadSummary = self
+            .link
+            .call("download.status", Some(json!({ "id": id })))
+            .await?;
+        if is_ai(&found) {
+            Ok(found)
+        } else {
+            Err(McpFailure::NotFound)
+        }
+    }
+
+    pub(super) async fn ai_downloads(&self) -> Result<Vec<DownloadSummary>, McpFailure> {
+        let all: Vec<DownloadSummary> = self.link.call("download.list", None).await?;
+        Ok(ai_only(all))
+    }
+
+    /// Lines and fields for each id: the download, or why it has none.
+    pub(super) async fn each_id<F, Fut>(&self, ids: &[String], act: F) -> CallToolResult
+    where
+        F: Fn(String) -> Fut,
+        Fut: std::future::Future<Output = Result<DownloadSummary, McpFailure>>,
+    {
+        let mut lines = Vec::new();
+        let mut fields = Vec::new();
+        for id in ids {
+            match act(id.clone()).await {
+                Ok(d) => {
+                    lines.push(status_line(&d));
+                    fields.push(json!(view(&d)));
+                }
+                Err(McpFailure::Updated) => return failed(&McpFailure::Updated),
+                Err(f) => {
+                    let why = failure_text(&f);
+                    lines.push(format!("{id}: {why}"));
+                    fields.push(json!({ "id": id, "error": why }));
+                }
+            }
+        }
+        answer(lines.join("\n"), json!({ "downloads": fields }))
+    }
+}
+
+#[tool_router]
+impl RustdmServer {
+    /// A server that opens no dashboard; `with_opener` gives it one.
+    pub fn new(link: DaemonLink) -> Self {
+        Self {
+            link: Arc::new(link),
+            opener: Arc::new(|| Ok(())),
+            last_opened: Arc::default(),
+            tool_router: Self::tool_router(),
+        }
+    }
+
+    pub fn with_opener(mut self, opener: Opener) -> Self {
+        self.opener = opener;
+        self
+    }
+
+    #[tool(
+        description = "Say what a link is without downloading it: a file (name, size, whether it can resume), a video (title, length and its qualities with sizes), a web page, or out of reach.",
+        annotations(read_only_hint = true)
+    )]
+    async fn check_link(&self, Parameters(p): Parameters<LinkParam>) -> CallToolResult {
+        let found: Result<LinkCheck, McpFailure> = self
+            .link
+            .call("link.check", Some(json!({ "url": p.link, "ai": true })))
+            .await;
+        match found {
+            Ok(check) => answer(check_text(&check), json!(check)),
+            Err(f) => failed(&f),
+        }
+    }
+
+    #[tool(
+        description = "Download one or more links (up to 100) with rustdm's fast engine. One link goes to the user's download folder; several go into one new folder named by `subfolder` (use the page or shared folder's title). A video link without `quality` is not downloaded: you get its qualities with sizes to ask the user from. A `folder` outside the download folder, or a link on the user's own network, waits for the user's OK. Each line says what happened and the size."
+    )]
+    async fn download(
+        &self,
+        Parameters(p): Parameters<super::download::DownloadParams>,
+    ) -> CallToolResult {
+        self.download_links(p).await
+    }
+
+    #[tool(
+        description = "Wait until the given downloads finish, fail, or wait for the user (at most `max_seconds`: 300 by default, 600 at most), sending progress meanwhile. If time runs out it says what is still running; call it again to keep watching.",
+        annotations(read_only_hint = true)
+    )]
+    async fn wait(
+        &self,
+        Parameters(p): Parameters<super::control::WaitParams>,
+        meta: RequestMetaObject,
+        peer: Peer<RoleServer>,
+    ) -> CallToolResult {
+        self.wait_for(p, meta.get_progress_token(), peer).await
+    }
+
+    #[tool(description = "Pause your downloads; they keep what they have.")]
+    async fn pause(&self, Parameters(p): Parameters<IdList>) -> CallToolResult {
+        self.act_on(&p.ids, "download.pause").await
+    }
+
+    #[tool(description = "Resume your paused or failed downloads.")]
+    async fn resume(&self, Parameters(p): Parameters<IdList>) -> CallToolResult {
+        self.act_on(&p.ids, "download.resume").await
+    }
+
+    #[tool(
+        description = "Cancel your downloads and delete their unfinished parts. A finished file is never touched.",
+        annotations(destructive_hint = true)
+    )]
+    async fn cancel(&self, Parameters(p): Parameters<IdList>) -> CallToolResult {
+        self.act_on(&p.ids, "download.cancel").await
+    }
+
+    #[tool(
+        description = "Start a download that is waiting for the user's OK. Call it only after the user has agreed in this chat; the user's client asks them to confirm."
+    )]
+    async fn allow_download(
+        &self,
+        Parameters(p): Parameters<super::control::IdParam>,
+    ) -> CallToolResult {
+        self.allow(&p.id).await
+    }
+
+    #[tool(
+        description = "Progress of your downloads: state, percent, size, speed, time left, where the file is, and any error. Give ids, or leave them out for all of them.",
+        annotations(read_only_hint = true)
+    )]
+    async fn status(&self, Parameters(p): Parameters<IdsParam>) -> CallToolResult {
+        match p.ids {
+            Some(ids) => {
+                self.each_id(&ids, |id| async move { self.ai_download(&id).await })
+                    .await
+            }
+            None => self.list_answer().await,
+        }
+    }
+
+    #[tool(
+        description = "Your downloads (only the ones you added), newest first, at most 50.",
+        annotations(read_only_hint = true)
+    )]
+    async fn list(&self) -> CallToolResult {
+        self.list_answer().await
+    }
+}
+
+impl RustdmServer {
+    async fn list_answer(&self) -> CallToolResult {
+        match self.ai_downloads().await {
+            Ok(list) if list.is_empty() => answer(
+                "You have not added any downloads yet.".to_string(),
+                json!({ "downloads": [] }),
+            ),
+            Ok(list) => answer(
+                list.iter().map(status_line).collect::<Vec<_>>().join("\n"),
+                json!({ "downloads": list.iter().map(view).collect::<Vec<_>>() }),
+            ),
+            Err(f) => failed(&f),
+        }
+    }
+}
+
+#[tool_handler(router = self.tool_router)]
+impl ServerHandler for RustdmServer {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info({
+                let mut me = Implementation::new("rustdm", crate::VERSION);
+                me.title = Some("rustdm".to_string());
+                me.description = Some("Fast, resumable downloads with rustdm".to_string());
+                me.icons = Some(super::icon::icons());
+                me.website_url =
+                    Some("https://github.com/chinthanasathyajithcs/rustdm".to_string());
+                me
+            })
+            .with_instructions(INSTRUCTIONS)
+    }
+}

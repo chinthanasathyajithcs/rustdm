@@ -1,3 +1,4 @@
+use crate::daemon::ai_rules::{self, FolderVerdict};
 use crate::daemon::folder_check::{self, FolderProblem};
 use crate::daemon::queue_store::{QueueSnapshot, QueueStore, QUEUE_VERSION};
 use crate::daemon::saved_answers::SavedAnswers;
@@ -6,7 +7,7 @@ use crate::daemon::task::TaskRecord;
 use crate::daemon::video_run;
 use crate::daemon::video_task::{self, ExtractorUpdateGate};
 use crate::daemon::{defaults, fair_share, queue_order, sign_in};
-use crate::engine::{self, build_client, DownloadRequest, Outcome, Progress};
+use crate::engine::{self, build_client, DownloadRequest, Outcome};
 use crate::error::Error;
 use crate::ipc::protocol::*;
 use crate::video::{parse_quality, Quality};
@@ -112,6 +113,26 @@ struct NewDownload {
     wanted_choice: Option<String>,
     /// The link is a page: straight to the video lookup, no link check.
     page: bool,
+    /// An AI download that waits for the user's OK, and why.
+    wait: Option<WaitReason>,
+}
+
+/// How the AI rules apply on this machine (spec MCP1, section 4.3).
+#[derive(Debug, Clone)]
+pub(super) struct AiRuleSettings {
+    /// The system folders AI downloads may never go into.
+    blocked: Vec<std::path::PathBuf>,
+    /// The home-network rule is off (tests: their server runs on 127.0.0.1).
+    pub(super) local_network_ok: bool,
+}
+
+impl Default for AiRuleSettings {
+    fn default() -> Self {
+        Self {
+            blocked: ai_rules::blocked_folders(),
+            local_network_ok: false,
+        }
+    }
 }
 
 /// An add of `url` is turned away while the daemon shuts down, or while that
@@ -127,6 +148,7 @@ fn refuse_unless_open(state: &DaemonState, url: &str) -> Result<(), RpcError> {
             DownloadStatus::Active
                 | DownloadStatus::Queued
                 | DownloadStatus::Pausing
+                | DownloadStatus::Waiting
                 | DownloadStatus::Choosing
         );
         if task.url == url && unfinished {
@@ -171,6 +193,9 @@ pub struct DaemonCore {
     /// The browser's lookup still running: joined by a call for the same
     /// video, stopped by a call for another.
     pub(super) hover_running: Arc<Mutex<Option<crate::daemon::hover_lookup::RunningLookup>>>,
+    pub(super) ai_rules: AiRuleSettings,
+    /// Dashboards open now: connections that follow the progress.
+    pub(super) dashboards: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Default for DaemonCore {
@@ -274,6 +299,8 @@ impl DaemonCore {
             claimed_names: Arc::default(),
             saved_answers: Arc::default(),
             hover_running: Arc::default(),
+            ai_rules: AiRuleSettings::default(),
+            dashboards: Arc::default(),
         };
         if restored_changes {
             core.persist();
@@ -369,8 +396,20 @@ impl DaemonCore {
         }
 
         let asked_folder = params.destination.clone();
-        let directory = params.destination.unwrap_or(defaults.folder);
-        check_download_folder(&directory)?;
+        let mut directory = params
+            .destination
+            .clone()
+            .unwrap_or_else(|| defaults.folder.clone());
+        let wait = match params.added_by {
+            Some(AddedBy::Ai) => self.ai_wait(&params, &directory, &defaults.folder)?,
+            _ => None,
+        };
+        match &wait {
+            // Not touched until the user allows it (spec MCP1, 4.3): the folder
+            // is checked then. It is kept worked out, as the user is shown it.
+            Some(WaitReason::OutsideFolder { folder }) => directory = folder.clone(),
+            _ => check_download_folder(&directory)?,
+        }
         let validated = params.context.as_ref().map(sign_in::validate).transpose()?;
         // Turn the add away before paying for a client when it will be turned away anyway.
         self.refuse_unless_open_for(&params.url)?;
@@ -411,6 +450,7 @@ impl DaemonCore {
                             added_by: params.added_by,
                             wanted_choice: params.choice_id,
                             page: params.page == Some(true),
+                            wait,
                         },
                         context.as_ref(),
                     )
@@ -421,6 +461,68 @@ impl DaemonCore {
         self.schedule();
         // After scheduling, so the summary shows a download that started.
         let summary = task.lock().unwrap().to_summary();
+        Ok(summary)
+    }
+
+    /// The AI rules for an add (spec MCP1, section 4.3): a sign-in or a system
+    /// folder is refused; outside the download folder or on the home network,
+    /// the download waits for the user's OK.
+    fn ai_wait(
+        &self,
+        params: &AddDownloadParams,
+        directory: &std::path::Path,
+        download_folder: &std::path::Path,
+    ) -> Result<Option<WaitReason>, RpcError> {
+        if let Some(context) = &params.context {
+            ai_rules::refuse_sign_in(context).map_err(RpcError::invalid_params)?;
+        }
+        // Before anything looks at the path: Windows would connect to the server.
+        if ai_rules::is_network_path(directory) {
+            return Err(RpcError::invalid_params(ai_rules::NETWORK_PATH));
+        }
+        let rules = &self.ai_rules;
+        match ai_rules::folder_verdict(directory, download_folder, &rules.blocked) {
+            FolderVerdict::Blocked => Err(RpcError::invalid_params(ai_rules::BLOCKED_FOLDER)),
+            FolderVerdict::Outside => Ok(Some(WaitReason::OutsideFolder {
+                folder: ai_rules::normalise(directory),
+            })),
+            FolderVerdict::Inside if rules.local_network_ok => Ok(None),
+            FolderVerdict::Inside => Ok(Url::parse(&params.url)
+                .ok()
+                .and_then(|url| ai_rules::local_host(&url))
+                .map(|host| WaitReason::LocalNetwork { host })),
+        }
+    }
+
+    /// Use `blocked` as the system folders AI downloads may never go into. For tests.
+    pub fn with_ai_blocked_folders(mut self, blocked: Vec<std::path::PathBuf>) -> Self {
+        self.ai_rules.blocked = blocked;
+        self
+    }
+
+    /// Turn the home-network rule off. For tests, whose servers run on 127.0.0.1.
+    pub fn allowing_local_network(mut self) -> Self {
+        self.ai_rules.local_network_ok = true;
+        self
+    }
+
+    /// `download.allow`: start a download that waits for the user's OK.
+    pub fn allow_download(&self, id: &str) -> Result<DownloadSummary, RpcError> {
+        let task_lock = self.get_task(id)?;
+        {
+            let mut task = task_lock.lock().unwrap();
+            if task.status != DownloadStatus::Waiting {
+                return Err(RpcError::invalid_params(format!("{id} is not waiting")));
+            }
+            if matches!(task.wait_reason, Some(WaitReason::OutsideFolder { .. })) {
+                check_download_folder(&task.directory)?;
+            }
+            task.wait_reason = None;
+            task.requeue();
+        }
+        self.persist();
+        self.schedule();
+        let summary = task_lock.lock().unwrap().to_summary();
         Ok(summary)
     }
 
@@ -470,6 +572,10 @@ impl DaemonCore {
         task.added_by = new.added_by;
         task.wanted_choice = new.wanted_choice;
         task.lookup_next = new.page;
+        if let Some(reason) = new.wait {
+            task.status = DownloadStatus::Waiting;
+            task.wait_reason = Some(reason);
+        }
         (task.quality, task.quality_text) = match new.quality {
             Some((quality, text)) => (Some(quality), Some(text)),
             None => (None, None),
@@ -508,7 +614,8 @@ impl DaemonCore {
                 | DownloadStatus::Paused
                 | DownloadStatus::Failed
                 | DownloadStatus::Cancelled
-                | DownloadStatus::Choosing => {}
+                | DownloadStatus::Choosing
+                | DownloadStatus::Waiting => {}
             }
             task.to_summary()
         };
@@ -530,8 +637,12 @@ impl DaemonCore {
                 DownloadStatus::Pausing => {
                     return Err(RpcError::operation_in_progress(id, "pausing"))
                 }
-                // A download waiting for a quality stays so until one is chosen.
-                DownloadStatus::Active | DownloadStatus::Queued | DownloadStatus::Choosing => {}
+                // A download waiting for a quality stays so until one is chosen,
+                // and one waiting for the user's OK until `download.allow`.
+                DownloadStatus::Active
+                | DownloadStatus::Queued
+                | DownloadStatus::Choosing
+                | DownloadStatus::Waiting => {}
                 // A stopped cancel continues from its partial file, or starts
                 // over if `--delete` removed it.
                 DownloadStatus::Paused
@@ -539,6 +650,10 @@ impl DaemonCore {
                 | DownloadStatus::Retrying
                 | DownloadStatus::Cancelled => {
                     task.requeue();
+                    // Only `download.allow` ends a wait for the user's OK.
+                    if task.wait_reason.is_some() {
+                        task.status = DownloadStatus::Waiting;
+                    }
                     // The user's `r` lets a video's links be refreshed again.
                     if let Some(plan) = task.video.as_mut() {
                         plan.refreshes.clear();
@@ -779,21 +894,13 @@ impl DaemonCore {
         }
 
         let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
-        let progress = Arc::new(Progress::with_rate_limiters(
-            Arc::clone(&task.share_limiter),
-            Arc::clone(&task.speed_limiter),
-        ));
         let resume_from = task.state_file().filter(|p| p.exists());
-        if resume_from.is_none() {
-            task.output = None;
-            task.downloaded_bytes = 0;
-        }
+        let progress = task.start_progress(resume_from.is_some());
 
         task.status = DownloadStatus::Active;
         task.running = true;
         task.cancel_tx = Some(cancel_tx);
         task.error_message = None;
-        task.progress = Arc::clone(&progress);
         task.begin_run();
 
         // The requested name is a value for {name}, never part of the template,
@@ -870,6 +977,13 @@ impl DaemonCore {
             let mut rec = record.lock().unwrap();
             let had_cookies = rec.has_cookies;
             rec.apply_outcome(outcome);
+            if rec.status == DownloadStatus::Completed {
+                if let Some(path) = &rec.output {
+                    if let Err(e) = crate::zone_mark::mark_from_internet(path, &rec.url) {
+                        tracing::debug!(id = %rec.id, "no from-the-internet mark: {e}");
+                    }
+                }
+            }
             if rec.delete_on_stop {
                 rec.delete_partial_files();
                 rec.delete_on_stop = false;

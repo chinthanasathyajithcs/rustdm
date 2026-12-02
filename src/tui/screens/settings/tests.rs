@@ -3,8 +3,9 @@ use crate::ipc::protocol::{
     DaemonLimits, DownloadDefaults, SetDefaultsParams, SetLimitsParams, CODE_INVALID_PARAMS,
 };
 use crate::ipc::protocol::{ToolInfo, ToolPhase};
+use crate::mcp::install::{ClaudeApp, PlaceReport, PlaceState};
 use crate::tools::release::now_unix;
-use crate::tui::action::Action;
+use crate::tui::action::{Action, ClaudeOp};
 use crate::tui::daemon_link::ActionError;
 use crate::tui::screens;
 use crate::tui::state::test_support::screen_text;
@@ -61,6 +62,7 @@ fn settings_app() -> App {
             folder: PathBuf::from("/data/downloads"),
             connections: 8,
             max_bytes_per_sec: 0,
+            show_claude_downloads: true,
         }),
         ..App::default()
     }
@@ -213,6 +215,7 @@ fn enter_edits_and_saves_one_field() {
             folder: Some(folder),
             connections: None,
             max_bytes_per_sec: None,
+            show_claude_downloads: None,
         }))
     );
     app.apply_outcome(Ok(Default::default()));
@@ -368,4 +371,101 @@ fn a_bad_connection_count_is_rejected() {
         app.settings.error.as_deref(),
         Some("Enter a whole number from 1 to 16")
     );
+}
+
+fn claude_app(states: [PlaceState; 2]) -> App {
+    let [desktop, code] = states;
+    App {
+        claude: vec![
+            PlaceReport {
+                app: ClaudeApp::Desktop,
+                file: None,
+                state: desktop,
+            },
+            PlaceReport {
+                app: ClaudeApp::Code,
+                file: None,
+                state: code,
+            },
+        ],
+        settings: SettingsState {
+            selected: SettingsField::ClaudeDesktop,
+            ..SettingsState::default()
+        },
+        ..settings_app()
+    }
+}
+
+#[test]
+fn the_claude_rows_say_where_rustdm_is_set_up() {
+    let stale = PlaceState::Stale {
+        path: r"D:\old\rdm.exe".to_string(),
+    };
+    let mut app = claude_app([stale, PlaceState::SetUp]);
+    let text = draw(&mut app);
+    assert!(text.contains("Claude Desktop"), "{text}");
+    assert!(
+        text.contains(r"Out of date (points to D:\old\rdm.exe)"),
+        "{text}"
+    );
+    assert!(text.contains("u Update · x Remove"), "{text}");
+    assert!(text.contains("Set up"), "{text}");
+}
+
+#[test]
+fn the_claude_keys_set_up_update_and_remove() {
+    let mut app = claude_app([PlaceState::NotSetUp, PlaceState::SetUp]);
+    let set_up = Some(Action::Claude(ClaudeApp::Desktop, ClaudeOp::SetUp));
+    assert_eq!(send(&mut app, key(KeyCode::Char('i'))), set_up);
+    assert_eq!(
+        send(&mut app, key(KeyCode::Char('x'))),
+        None,
+        "nothing to remove"
+    );
+    assert_eq!(send(&mut app, key(KeyCode::Enter)), None);
+    assert!(!app.settings.is_editing(), "a Claude row is not typed in");
+
+    app.settings.selected = SettingsField::ClaudeCode;
+    assert_eq!(
+        send(&mut app, key(KeyCode::Char('x'))),
+        Some(Action::Claude(ClaudeApp::Code, ClaudeOp::Remove))
+    );
+    assert_eq!(
+        send(&mut app, key(KeyCode::Char('u'))),
+        None,
+        "not out of date"
+    );
+}
+
+#[test]
+fn an_out_of_date_setup_gives_a_notice_at_start() {
+    use crate::tui::state::claude_notice;
+    let app = claude_app([
+        PlaceState::Stale {
+            path: "old".to_string(),
+        },
+        PlaceState::NotSetUp,
+    ]);
+    assert!(claude_notice(&app.claude)
+        .unwrap()
+        .starts_with("Claude's rustdm setup points to an old rdm."));
+    let app = claude_app([PlaceState::SetUp, PlaceState::NotSetUp]);
+    assert_eq!(claude_notice(&app.claude), None);
+}
+
+#[test]
+fn enter_turns_showing_claudes_downloads_on_or_off() {
+    let mut app = settings_app();
+    app.settings.selected = SettingsField::ShowClaudeDownloads;
+    let text = draw(&mut app);
+    assert!(text.contains("Show Claude's downloads"), "{text}");
+    assert!(text.contains("Enter Turn on or off"), "{text}");
+    assert_eq!(
+        send(&mut app, key(KeyCode::Enter)),
+        Some(Action::SetDefaults(SetDefaultsParams {
+            show_claude_downloads: Some(false),
+            ..SetDefaultsParams::default()
+        }))
+    );
+    assert!(!app.settings.is_editing());
 }

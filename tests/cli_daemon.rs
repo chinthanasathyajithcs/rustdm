@@ -433,3 +433,24 @@ async fn rdm_add_help_explains_the_quality_flag() {
         "{help}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rdm_allow_refuses_a_download_that_is_not_waiting() {
+    let mock = TestServer::start(pattern_bytes(4096), Mode::Normal).await;
+    let dir = tempfile::tempdir().unwrap();
+    let downloads = tempfile::tempdir().unwrap();
+    let rdm = Rdm::new(dir.path());
+    let url = mock.url().to_string();
+    let dest = downloads.path().to_string_lossy().into_owned();
+
+    tokio::task::block_in_place(|| {
+        rdm.ok(&["add", &url, "--dir", &dest, "--name", "a.bin"]);
+        rdm.wait_for_list("completed");
+        let out = rdm.run(&["allow", "dl_1"]);
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("not waiting"),
+            "{out:?}"
+        );
+    });
+}

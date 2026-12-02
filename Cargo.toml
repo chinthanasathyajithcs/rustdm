@@ -36,6 +36,8 @@ clap = { version = "4.5", features = ["derive"] }
 fastrand = "2.3"
 percent-encoding = "2.3"
 ratatui = "0.30.2"
+# The MCP server Claude talks to (`rdm mcp`).
+rmcp = { version = "3.12", default-features = false, features = ["server", "macros", "transport-io"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "cookies"] }
 ring = "0.17"
 serde = { version = "1.0", features = ["derive"] }
@@ -53,6 +55,7 @@ zip = { version = "9.6.0", default-features = false, features = ["deflate-flate2
 winresource = "0.1.34"
 
 [dev-dependencies]
+rmcp = { version = "3.12", default-features = false, features = ["client", "server", "macros", "transport-io"] }
 tempfile = "3.17"
 
 [target.'cfg(unix)'.dependencies]

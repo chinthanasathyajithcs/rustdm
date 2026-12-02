@@ -1,4 +1,4 @@
-use crate::ipc::protocol::{AddedBy, DaemonLimits, DownloadStatus, SavedDefaults};
+use crate::ipc::protocol::{AddedBy, DaemonLimits, DownloadStatus, SavedDefaults, WaitReason};
 use crate::video::VideoPlan;
 use serde::{Deserialize, Serialize};
 use std::io;
@@ -63,6 +63,9 @@ pub struct SavedDownload {
     /// The title of the page the link came from. Missing from older queue files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_title: Option<String>,
+    /// Why a `waiting` download waits. Missing from older queue files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_reason: Option<WaitReason>,
 }
 
 /// Reads and writes the queue file. Saves are serialized and atomic.
@@ -184,6 +187,7 @@ mod tests {
                 quality: None,
                 added_by: None,
                 page_title: None,
+                wait_reason: None,
             }],
         }
     }
@@ -284,6 +288,7 @@ mod tests {
         .unwrap();
         let mut snapshot = store.load().unwrap().expect("loads");
         assert_eq!(snapshot.downloads[0].added_by, None);
+        assert_eq!(snapshot.downloads[0].wait_reason, None);
 
         snapshot.downloads[0].added_by = Some(AddedBy::Browser);
         store.save(&snapshot).unwrap();

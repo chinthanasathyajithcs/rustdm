@@ -8,10 +8,11 @@ use crate::error::{
     is_sign_in_status, link_status_message, sign_in_expired_message, web_page_with_cookies_message,
     Error,
 };
-use crate::ipc::protocol::{AddedBy, DownloadStatus, DownloadSummary};
+use crate::ipc::protocol::{AddedBy, DownloadStatus, DownloadSummary, WaitReason};
 use crate::limiter::RateLimiter;
 use crate::request_context::RequestContext;
 use crate::state::{part_path, state_path};
+use crate::template::native_path;
 use crate::tools::Tool;
 use crate::video::{Quality, VideoPlan};
 use std::path::PathBuf;
@@ -81,6 +82,8 @@ pub struct TaskRecord {
     pub added_by: Option<AddedBy>,
     /// The title of the page the link came from, when the browser sent one.
     pub page_title: Option<String>,
+    /// Why a `waiting` download waits for the user's OK.
+    pub wait_reason: Option<WaitReason>,
     /// Page the download came from, sent as the Referer.
     pub referer: Option<String>,
     /// The browser's User-Agent, sent with every request.
@@ -179,6 +182,7 @@ impl TaskRecord {
             progress_base: 0,
             added_by: None,
             page_title: None,
+            wait_reason: None,
         }
     }
 
@@ -191,7 +195,8 @@ impl TaskRecord {
             saved.connections,
         );
         rec.filename = saved.filename;
-        rec.output = saved.output;
+        // Older versions saved `C:\dl/a.zip`.
+        rec.output = saved.output.map(|path| native_path(&path));
         rec.total_bytes = saved.total_bytes;
         rec.downloaded_bytes = saved.downloaded_bytes;
         rec.error_message = saved.error_message;
@@ -201,6 +206,7 @@ impl TaskRecord {
         rec.user_agent = saved.user_agent;
         rec.added_by = saved.added_by;
         rec.page_title = saved.page_title;
+        rec.wait_reason = saved.wait_reason;
         rec.video = saved.video;
         (rec.quality, rec.quality_text) = read_saved_quality(&rec.id, saved.quality);
         // Nothing runs right after a restart; anything that was running waits in the queue.
@@ -234,6 +240,7 @@ impl TaskRecord {
             quality: self.quality_text.clone(),
             added_by: self.added_by,
             page_title: self.page_title.clone(),
+            wait_reason: self.wait_reason.clone(),
         }
     }
 
@@ -327,6 +334,7 @@ impl TaskRecord {
                 .map(|plan| summarize(plan, self.status == DownloadStatus::Choosing)),
             step: self.step.clone(),
             added_by: self.added_by,
+            wait_reason: self.wait_reason.clone(),
         }
     }
 
@@ -498,6 +506,25 @@ impl TaskRecord {
         ));
     }
 
+    /// Give the next engine run its own counters. A run that resumes keeps the
+    /// bytes it has: a video's are its finished streams, in `progress_base`.
+    pub fn start_progress(&mut self, resuming: bool) -> Arc<Progress> {
+        let progress = Arc::new(Progress::with_rate_limiters(
+            Arc::clone(&self.share_limiter),
+            Arc::clone(&self.speed_limiter),
+        ));
+        if !resuming {
+            self.output = None;
+            self.downloaded_bytes = 0;
+        } else if self.video.is_none() {
+            progress
+                .downloaded
+                .store(self.downloaded_bytes, Ordering::Relaxed);
+        }
+        self.progress = Arc::clone(&progress);
+        progress
+    }
+
     /// Get ready for a new engine run.
     pub fn begin_run(&mut self) {
         self.speed.reset();
@@ -605,6 +632,21 @@ mod tests {
             site: String::new(),
             origin: crate::video::PlanOrigin::Page,
         }
+    }
+
+    #[test]
+    fn a_waiting_download_comes_back_waiting_with_its_reason_after_a_restart() {
+        let mut rec = record(DownloadStatus::Waiting);
+        rec.added_by = Some(AddedBy::Ai);
+        rec.wait_reason = Some(WaitReason::OutsideFolder {
+            folder: PathBuf::from("/elsewhere"),
+        });
+
+        let back = TaskRecord::from_saved(rec.to_saved());
+
+        assert_eq!(back.status, DownloadStatus::Waiting);
+        assert_eq!(back.added_by, Some(AddedBy::Ai));
+        assert_eq!(back.to_summary().wait_reason, rec.wait_reason);
     }
 
     #[test]
@@ -866,6 +908,58 @@ mod tests {
         fail(&mut rec, Error::Protocol("status 500".into()));
         assert_eq!(rec.status, DownloadStatus::Failed);
         assert_eq!(rec.retry_at, None);
+    }
+
+    #[test]
+    fn a_resumed_run_keeps_the_saved_bytes_while_it_is_still_connecting() {
+        let mut rec = record(DownloadStatus::Active);
+        rec.total_bytes = Some(100_000);
+        rec.downloaded_bytes = 25_000;
+        rec.start_progress(true);
+        rec.begin_run();
+        rec.measure(rec.run_started + Duration::from_secs(1));
+        assert_eq!(rec.downloaded_bytes, 25_000);
+        assert_eq!(rec.speed_bps, 0);
+        fail(&mut rec, Error::Protocol("connection dropped".into()));
+        assert_eq!(rec.downloaded_bytes, 25_000);
+    }
+
+    #[test]
+    fn a_fresh_run_starts_from_nothing() {
+        let mut rec = record(DownloadStatus::Active);
+        rec.downloaded_bytes = 25_000;
+        rec.start_progress(false);
+        assert_eq!(rec.downloaded_bytes, 0);
+        rec.measure(Instant::now());
+        assert_eq!(rec.downloaded_bytes, 0);
+    }
+
+    #[test]
+    fn a_video_run_does_not_count_its_finished_streams_twice() {
+        let mut rec = record(DownloadStatus::Active);
+        rec.video = Some(choosing_plan());
+        rec.progress_base = 10_000;
+        rec.downloaded_bytes = 10_000;
+        rec.start_progress(true);
+        rec.measure(Instant::now());
+        assert_eq!(rec.downloaded_bytes, 10_000);
+    }
+
+    #[test]
+    fn reading_back_saved_bytes_is_not_progress() {
+        // Every other run connects, finds the saved bytes, and is dropped.
+        let mut rec = record(DownloadStatus::Active);
+        rec.downloaded_bytes = 25_000;
+        for run in 0..=MAX_AUTO_RETRIES {
+            assert_ne!(rec.status, DownloadStatus::Failed);
+            rec.start_progress(true);
+            rec.begin_run();
+            if run % 2 == 1 {
+                rec.progress.downloaded.store(25_000, Ordering::Relaxed);
+            }
+            fail(&mut rec, Error::Protocol("connection dropped".into()));
+        }
+        assert_eq!(rec.status, DownloadStatus::Failed);
     }
 
     #[test]

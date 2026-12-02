@@ -1,6 +1,6 @@
 //! The downloads table, and the progress bar and size text it shares.
 
-use crate::ipc::protocol::DownloadSummary;
+use crate::ipc::protocol::{AddedBy, DownloadSummary};
 use crate::tui::format::{format_bytes, format_eta, format_speed, fraction_done, status_span};
 use crate::tui::state::App;
 use crate::tui::theme;
@@ -64,7 +64,7 @@ impl Column {
     fn cell(self, d: &DownloadSummary, bar_width: usize, stalled: bool) -> Cell<'static> {
         match self {
             Column::Id => Cell::from(d.id.clone()),
-            Column::Name => Cell::from(d.filename.clone()),
+            Column::Name => Cell::from(name_line(d)),
             Column::Status => Cell::from(status_span(d.status, stalled)),
             Column::Progress => Cell::from(Line::from(progress_spans(
                 fraction_done(d),
@@ -130,6 +130,20 @@ pub fn table_layout(width: u16) -> TableLayout {
         .into_iter()
         .find(|layout| layout.needed() <= width)
         .unwrap_or(narrowest)
+}
+
+/// The file name, after an AI badge when Claude added the download.
+fn name_line(d: &DownloadSummary) -> Line<'static> {
+    let name = Span::raw(d.filename.clone());
+    if d.added_by == Some(AddedBy::Ai) {
+        Line::from(vec![
+            Span::styled(" AI ", theme::AI_BADGE),
+            Span::raw(" "),
+            name,
+        ])
+    } else {
+        Line::from(name)
+    }
 }
 
 /// "██████░░░░ 60%" for a known size, or blanks while unknown.
@@ -335,6 +349,43 @@ mod tests {
         let empty = cells.iter().find(|c| c.symbol() == "░").unwrap();
         assert_eq!(filled.fg, theme::palette::AMBER);
         assert_eq!(empty.fg, theme::palette::TRACK);
+    }
+
+    /// Where `text` starts in the drawn screen, searched row by row.
+    fn find(buffer: &ratatui::buffer::Buffer, text: &str) -> Option<(u16, u16)> {
+        let wanted: Vec<String> = text.chars().map(String::from).collect();
+        (0..buffer.area.height).find_map(|y| {
+            (0..buffer.area.width.saturating_sub(wanted.len() as u16))
+                .find(|&x| {
+                    (x..)
+                        .zip(&wanted)
+                        .all(|(x, symbol)| buffer[(x, y)].symbol() == symbol)
+                })
+                .map(|x| (x, y))
+        })
+    }
+
+    #[test]
+    fn a_download_claude_added_has_a_coloured_badge_even_when_selected() {
+        use crate::ipc::protocol::AddedBy;
+        for selected in ["dl_1", "dl_2"] {
+            let mut app = App::default();
+            let mut ai = summary("dl_1", DownloadStatus::Queued);
+            ai.added_by = Some(AddedBy::Ai);
+            app.set_downloads(vec![ai, summary("dl_2", DownloadStatus::Queued)]);
+            app.selected = Some(selected.to_string());
+            let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+            terminal
+                .draw(|f| crate::tui::screens::render(f, &mut app))
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            let (x, y) = find(buffer, " AI  dl_1.bin").expect("the badge before the name");
+            for x in x..x + 4 {
+                assert_eq!(buffer[(x, y)].bg, theme::palette::LAVENDER, "{selected}");
+            }
+            assert_ne!(buffer[(x + 4, y)].bg, theme::palette::LAVENDER);
+            assert_eq!(find(buffer, " AI  dl_2.bin"), None);
+        }
     }
 
     #[test]
