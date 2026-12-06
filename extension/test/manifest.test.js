@@ -82,7 +82,7 @@ test('the page script puts text in with textContent only and stays closed', () =
 });
 
 test('the files the page script registration names exist', () => {
-  for (const path of ['content/ember.css.js', 'content/hover-logic.js', 'content/hover.js']) {
+  for (const path of ['content/metal.css.js', 'content/hover-logic.js', 'content/hover.js']) {
     assert.doesNotThrow(() => readFileSync(root + path), path);
     assert.match(read(`../video.js`), new RegExp(path.replace('.', '\\.')));
   }
