@@ -408,3 +408,24 @@ test('the bar is off on a listed site, whatever the www', () => {
   assert.equal(h.isSiteOff(['youtube.com'], 'm.youtube.com'), false);
   assert.equal(h.isSiteOff('not a list', 'youtube.com'), false);
 });
+
+test('messageParts picks commands out of backticks', () => {
+  const plain = (parts) => JSON.parse(JSON.stringify(parts));
+  assert.deepEqual(plain(h.messageParts('Run `rdm daemon start` to see why.')), [
+    { text: 'Run ', code: false },
+    { text: 'rdm daemon start', code: true },
+    { text: ' to see why.', code: false },
+  ]);
+  assert.deepEqual(plain(h.messageParts('Run `a` then `b` now')), [
+    { text: 'Run ', code: false },
+    { text: 'a', code: true },
+    { text: ' then ', code: false },
+    { text: 'b', code: true },
+    { text: ' now', code: false },
+  ]);
+  assert.deepEqual(plain(h.messageParts('')), []);
+  assert.deepEqual(plain(h.messageParts('a `b')), [{ text: 'a `b', code: false }]);
+  assert.deepEqual(plain(h.messageParts('``')), []);
+  assert.deepEqual(plain(h.messageParts(undefined)), []);
+  assert.deepEqual(plain(h.messageParts(42)), []);
+});

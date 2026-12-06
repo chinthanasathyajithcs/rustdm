@@ -260,6 +260,20 @@
     return { label: String(choice.label ?? ''), container: String(choice.container ?? ''), size: `${size}${fourK}`.trim() };
   }
 
+  /**
+   * A message split into plain text and commands: `rdm browser install` in
+   * backticks becomes a code part. An odd number of backticks leaves the
+   * whole message as text; empty parts are dropped.
+   */
+  function messageParts(text) {
+    if (typeof text !== 'string') return [];
+    const pieces = text.split('`');
+    if (pieces.length % 2 === 0) return text ? [{ text, code: false }] : [];
+    return pieces
+      .map((piece, i) => ({ text: piece, code: i % 2 === 1 }))
+      .filter((part) => part.text !== '');
+  }
+
   globalThis.rdmHover = Object.freeze({
     MIN_HOVER,
     MIN_PLAY,
@@ -274,6 +288,7 @@
     RETRY_FAILED_MS,
     MAX_OFF_SITES,
     siteOf,
+    messageParts,
     withSiteOff,
     withSiteOn,
     isSiteOff,

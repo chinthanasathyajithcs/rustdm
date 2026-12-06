@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { HOST_NAME, describeError, openSession, request } from '../lib/native.js';
+import { HOST_NAME, describeError, hostState, openSession, request } from '../lib/native.js';
 
 test('a host reply passes through, and the host name and message are sent', async () => {
   const calls = [];
@@ -183,4 +183,11 @@ test('a connect that throws gives a failing session', async () => {
 
 test('not_found reads as already in the list', () => {
   assert.equal(describeError({ kind: 'not_found', message: 'x' }), "Already in rustdm's list.");
+});
+
+test('hostState names how the host answered', () => {
+  assert.equal(hostState({ ok: false, error: { kind: 'host_missing' } }), 'problem');
+  assert.equal(hostState({ ok: true, result: { daemon: { running: true } } }), 'running');
+  assert.equal(hostState({ ok: true, result: { daemon: { running: false } } }), 'idle');
+  assert.equal(hostState(undefined), 'problem');
 });
