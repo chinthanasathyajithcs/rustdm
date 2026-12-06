@@ -87,3 +87,11 @@ test('the files the page script registration names exist', () => {
     assert.match(read(`../video.js`), new RegExp(path.replace('.', '\\.')));
   }
 });
+
+test('each icon PNG has its size', () => {
+  for (const size of [16, 32, 48, 128]) {
+    const png = readFileSync(new URL(`../icons/icon${size}.png`, import.meta.url));
+    assert.equal(png.readUInt32BE(16), size, `icon${size}.png width`);
+    assert.equal(png.readUInt32BE(20), size, `icon${size}.png height`);
+  }
+});
