@@ -122,6 +122,12 @@ export function openSession({ connect, lastError, timeoutMs = DEFAULT_TIMEOUT_MS
   };
 }
 
+/** How the host answered a ping: 'running', 'idle' (rdmd not started yet) or 'problem'. */
+export function hostState(reply) {
+  if (!reply?.ok) return 'problem';
+  return reply.result?.daemon?.running ? 'running' : 'idle';
+}
+
 /** What to tell the user, including how to fix it. */
 export function describeError(error) {
   const detail = error?.message ? ` (${error.message})` : '';

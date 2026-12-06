@@ -7,7 +7,7 @@
 
 (() => {
   const H = globalThis.rdmHover;
-  const E = globalThis.rdmEmber;
+  const E = globalThis.rdmMetal;
   if (!H || !E || globalThis.rdmHoverStarted || !globalThis.chrome?.runtime?.connect) return;
   globalThis.rdmHoverStarted = true;
 
@@ -69,9 +69,21 @@
     return { svg, template };
   }
 
+  // The bar and the card each draw the icon in one shadow root, so each copy
+  // gets its own gradient ids: a url(#id) must never point into a hidden copy.
+  let crabCount = 0;
   function crab() {
     const { svg, template } = icon(E.crab, crabTemplate);
     crabTemplate = template;
+    crabCount += 1;
+    const suffix = `-rdm${crabCount}`;
+    for (const node of svg.querySelectorAll('[id]')) node.id += suffix;
+    for (const node of svg.querySelectorAll('*')) {
+      for (const name of ['fill', 'stroke']) {
+        const value = node.getAttribute(name);
+        if (value?.startsWith('url(#')) node.setAttribute(name, value.replace(/\)$/, `${suffix})`));
+      }
+    }
     svg.setAttribute('class', 'crab');
     return svg;
   }
@@ -237,7 +249,7 @@
     go.type = 'button';
     go.title = BAR_HINT;
     go.setAttribute('aria-label', BAR_HINT);
-    go.append(crab(), el('span', 'label', H.BAR_TEXT));
+    go.append(el('span', 'label', H.BAR_TEXT));
     onTrusted(go, 'click', () => toggleCard(bar.video, 'quick'));
     const more = el('button', 'more', '▾');
     more.type = 'button';
@@ -251,7 +263,7 @@
     close.setAttribute('aria-haspopup', 'menu');
     close.setAttribute('aria-expanded', 'false');
     onTrusted(close, 'click', () => toggleHideMenu(root, close));
-    root.append(go, more, close);
+    root.append(crab(), go, el('span', 'sep'), more, close);
     return root;
   }
 
@@ -443,8 +455,23 @@
     }
   }
 
-  function messageLine(className, text) {
-    return el('div', `message ${className}`, text);
+  // A message with a bead in front; commands in backticks become chips.
+  function messageLine(className, text, bead) {
+    const line = el('div', `message ${className}`);
+    const body = el('span', 'text');
+    for (const part of H.messageParts(text)) body.append(part.code ? el('code', '', part.text) : document.createTextNode(part.text));
+    line.append(bead, body);
+    return line;
+  }
+
+  function bead(kind) {
+    return el('span', kind === 'red' ? 'bead red' : 'bead');
+  }
+
+  function dots() {
+    const node = el('span', 'dots');
+    node.append(el('span'), el('span'), el('span'));
+    return node;
   }
 
   function rowsFor(view) {
@@ -483,23 +510,23 @@
     const body = el('div', 'body');
     switch (view.phase) {
       case 'choosing':
-        if (typeof view.durationSecs === 'number') body.append(el('div', 'duration mono', H.formatDuration(view.durationSecs)));
+        if (typeof view.durationSecs === 'number') body.append(el('div', 'duration', H.formatDuration(view.durationSecs)));
         body.append(rowsFor(view));
         break;
       case 'started': {
-        const line = messageLine('started', 'Downloading in rustdm:');
-        line.append(el('span', 'file mono', String(view.filename ?? '')));
+        const line = messageLine('started', 'Downloading in rustdm', bead('metal'));
+        line.querySelector('.text').append(el('span', 'file', String(view.filename ?? '')));
         body.append(line);
         break;
       }
       case 'failed':
-        body.append(messageLine('failed', String(view.message ?? '')));
+        body.append(messageLine('failed well', String(view.message ?? ''), bead('red')));
         break;
       case 'note':
-        body.append(messageLine('note', String(view.message ?? '')));
+        body.append(messageLine('note', String(view.message ?? ''), bead('metal')));
         break;
       default:
-        body.append(messageLine('looking', LOOKING));
+        body.append(messageLine('looking', LOOKING, dots()));
     }
     return body;
   }
@@ -547,8 +574,8 @@
     close.type = 'button';
     close.setAttribute('aria-label', 'Close');
     onTrusted(close, 'click', closeCard);
-    head.append(crab(), el('span', 'badge', 'rustdm'), el('span', 'title', String(view.title ?? '')), close);
-    root.append(head, bodyFor(view));
+    head.append(crab(), el('span', 'name', 'rustdm'), close);
+    root.append(head, el('div', 'title', String(view.title ?? '')), bodyFor(view));
     const foot = footFor(view);
     if (foot) root.append(foot);
     const hadFocus = ui.cardEl?.contains(ui.layer.getRootNode().activeElement);

@@ -349,7 +349,7 @@ test('the page script is registered with the grant and both switches', async () 
   const [script] = chrome.state.registered;
   assert.deepEqual(script, {
     id: 'rdm-hover',
-    js: ['content/ember.css.js', 'content/hover-logic.js', 'content/hover.js'],
+    js: ['content/metal.css.js', 'content/hover-logic.js', 'content/hover.js'],
     matches: ['<all_urls>'],
     allFrames: true,
     runAt: 'document_idle',

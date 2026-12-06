@@ -17,7 +17,7 @@ export const CARD_PORT = 'rdm-card';
 const STREAM_TYPES = ['media', 'xmlhttprequest', 'other'];
 const HOVER_SCRIPT = {
   id: 'rdm-hover',
-  js: ['content/ember.css.js', 'content/hover-logic.js', 'content/hover.js'],
+  js: ['content/metal.css.js', 'content/hover-logic.js', 'content/hover.js'],
   matches: ['<all_urls>'],
   allFrames: true,
   runAt: 'document_idle',

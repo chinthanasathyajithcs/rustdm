@@ -1,17 +1,31 @@
 // The panel, the options page and the welcome page. Text goes in with
 // textContent only; nothing from the host or the pages is parsed as HTML.
 
-import { describeError, request } from './lib/native.js';
+import { describeError, hostState, request } from './lib/native.js';
 
 const ALL_URLS = { origins: ['<all_urls>'] };
 const $ = (id) => document.getElementById(id);
 
-// The Ember colours (content/ember.css.js, loaded first) as CSS custom properties.
-function applyEmber() {
-  for (const [name, value] of Object.entries(globalThis.rdmEmber?.palette ?? {})) {
+// The metal colours (content/metal.css.js, loaded first) as CSS custom properties.
+function applyMetal() {
+  for (const [name, value] of Object.entries(globalThis.rdmMetal?.palette ?? {})) {
     document.documentElement.style.setProperty(`--rdm-${name.toLowerCase().replaceAll('_', '-')}`, value);
   }
 }
+
+// Put a message in `node`: plain text, with commands in backticks as code chips.
+function showMessage(node, text) {
+  node.replaceChildren(
+    ...globalThis.rdmHover.messageParts(text).map((part) => {
+      if (!part.code) return document.createTextNode(part.text);
+      const code = document.createElement('code');
+      code.textContent = part.text;
+      return code;
+    }),
+  );
+}
+
+const BEAD_CLASS = { running: 'bead', idle: 'bead idle', problem: 'bead red' };
 
 function bindSwitch(id, key) {
   return chrome.storage.local.get({ [key]: true }).then((stored) => {
@@ -62,18 +76,19 @@ async function showPermission() {
 async function showLastError() {
   const { lastError } = await chrome.storage.local.get('lastError');
   $('error-box').hidden = !lastError;
-  if (lastError) $('error').textContent = lastError.message;
+  if (lastError) showMessage($('error'), String(lastError.message ?? ''));
   // Seeing the problem is what clears the badge.
   await chrome.action.setBadgeText({ text: '' });
 }
 
 async function showHost() {
   const reply = await request({ type: 'ping', id: 1 }, { send: (host, message) => chrome.runtime.sendNativeMessage(host, message) });
-  $('host').textContent = describeHost(reply);
+  $('bead').className = BEAD_CLASS[hostState(reply)];
+  showMessage($('host'), describeHost(reply));
 }
 
 async function init() {
-  applyEmber();
+  applyMetal();
   await Promise.all([bindSwitch('enabled', 'enabled'), bindSwitch('videoBar', 'videoBar')]);
   $('grant').addEventListener('click', async () => {
     await chrome.permissions.request(ALL_URLS); // needs this click as its user gesture
