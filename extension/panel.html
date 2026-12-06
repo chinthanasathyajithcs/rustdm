@@ -5,58 +5,91 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>rustdm</title>
   <style>
-    /* rustdm's Ember look; the colours come from content/metal.css.js (theme.rs). */
-    :root { color-scheme: dark; background: var(--rdm-quit-bg); }
-    body { font: 13px/1.45 system-ui, "Segoe UI", sans-serif; color: var(--rdm-bright); background: var(--rdm-quit-bg);
-      margin: 0; padding: 14px 16px; min-width: 320px; max-width: 480px; }
-    h1 { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 400; margin: 0 0 12px; }
-    .badge { padding: 1px 6px; border-radius: 3px; background: var(--rdm-amber); color: var(--rdm-on-amber); font-weight: 700; }
-    section { margin: 0 0 12px; padding: 0 0 12px; border-bottom: 1px solid var(--rdm-rule); }
-    section:last-of-type { border-bottom: 0; }
-    label { display: flex; gap: 8px; align-items: center; }
-    input[type="checkbox"] { accent-color: var(--rdm-amber); margin: 0; }
-    p { margin: 0 0 8px; }
-    button { font: inherit; color: var(--rdm-bright); background: var(--rdm-button-bg); border: 1px solid var(--rdm-frame);
-      border-radius: 4px; padding: 5px 10px; cursor: pointer; }
-    button:hover { border-color: var(--rdm-amber); }
-    :focus-visible { outline: 2px solid var(--rdm-amber); outline-offset: 1px; }
-    .muted { color: var(--rdm-muted); }
-    .error { color: var(--rdm-red); font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; }
-    [hidden] { display: none; }
-    .off-title { margin: 10px 0 6px; }
-    .sites { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-    .sites li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-    .sites span { overflow-wrap: anywhere; }
-    .sites button { padding: 2px 8px; flex: none; }
+    /* rustdm's metal look; the colours come from content/metal.css.js (applyMetal in panel.js). */
+    :root { color-scheme: dark; background: var(--rdm-surface); }
+    body { font: 13px/1.45 system-ui, "Segoe UI", sans-serif; color: var(--rdm-text);
+      background: linear-gradient(180deg, var(--rdm-surface-top) 0%, var(--rdm-surface) 100%) fixed;
+      margin: 0; padding: 14px 16px 16px; min-width: 320px; max-width: 480px; display: grid; gap: 14px; }
+    h1 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; font-weight: 700; letter-spacing: 0.01em; }
+    h1 img { width: 20px; height: 20px; }
+    p { margin: 0; }
+    [hidden] { display: none !important; }
+    :focus-visible { outline: 2px solid var(--rdm-focus); outline-offset: 1px; }
+    code { padding: 1px 5px; border-radius: 4px; background: rgb(255 255 255 / 8%); color: var(--rdm-text);
+      font: 12px ui-monospace, "Cascadia Mono", Consolas, monospace; white-space: nowrap; }
+
+    .status { display: flex; align-items: flex-start; gap: 8px; margin-top: -4px; color: var(--rdm-muted); }
+    .bead { width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; flex: none;
+      background: radial-gradient(circle at 35% 30%, var(--rdm-bead-hi) 0%, var(--rdm-bead-mid) 45%, var(--rdm-bead-low) 100%);
+      box-shadow: 0 0 6px rgb(255 255 255 / 35%); }
+    .bead.idle { opacity: 0.5; box-shadow: none; }
+    .bead.red { width: 9px; height: 9px; margin-top: 5px;
+      background: radial-gradient(circle at 35% 30%, var(--rdm-red-hi) 0%, var(--rdm-red) 45%, var(--rdm-red-low) 100%);
+      box-shadow: 0 0 6px rgb(236 106 94 / 45%), inset 0 -1px 1px rgb(0 0 0 / 35%); }
+
+    .group { display: flex; flex-direction: column; padding: 4px 12px; border-radius: 8px;
+      background: rgb(255 255 255 / 4%); border: 1px solid rgb(255 255 255 / 7%); }
+    .group .rule { height: 1px; background: rgb(255 255 255 / 7%); }
+    .switch { display: flex; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; }
+    .switch span { flex: 1; }
+    .sw { appearance: none; position: relative; width: 30px; height: 18px; margin: 0; flex: none; cursor: pointer;
+      border-radius: 9px; background: var(--rdm-track); }
+    .sw::after { content: ""; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%;
+      background: var(--rdm-chrome-mid); transition: left 0.15s; }
+    .sw:checked { background: linear-gradient(180deg, var(--rdm-chrome-hi) 0%, var(--rdm-chrome-mid) 46%, var(--rdm-chrome-low) 54%, var(--rdm-chrome-end) 100%); }
+    .sw:checked::after { left: 14px; background: var(--rdm-knob); }
+
+    .label { font-size: 12px; color: var(--rdm-muted); margin-bottom: 6px; }
+    .sites { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+    .sites li { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+    .sites span { flex: 1; overflow-wrap: anywhere; }
+    button { font: inherit; cursor: pointer; border-radius: 6px; }
+    .ghost, .sites button { height: 26px; padding: 0 10px; flex: none; color: var(--rdm-text);
+      border: 1px solid rgb(255 255 255 / 18%); background: linear-gradient(180deg, var(--rdm-surface-top), var(--rdm-raised)); }
+    .ghost:hover, .sites button:hover { background: var(--rdm-hover); }
+    .chrome { height: 28px; padding: 0 14px; border: 0; color: var(--rdm-ink); font-weight: 600;
+      background: linear-gradient(180deg, var(--rdm-chrome-hi) 0%, var(--rdm-chrome-mid) 46%, var(--rdm-chrome-low) 54%, var(--rdm-chrome-end) 100%);
+      box-shadow: inset 0 1px 0 var(--rdm-bead-hi), 0 1px 2px rgb(0 0 0 / 60%); }
+    .chrome:hover { filter: brightness(1.06); }
+    #permission { display: grid; gap: 10px; justify-items: start; }
+
+    .well { display: grid; gap: 5px; padding: 11px 12px; border-radius: 8px;
+      background: linear-gradient(180deg, var(--rdm-well-top) 0%, var(--rdm-well-bottom) 100%);
+      border: 1px solid rgb(0 0 0 / 60%); box-shadow: inset 0 2px 4px rgb(0 0 0 / 70%), 0 1px 0 rgb(255 255 255 / 8%); }
+    .well .title { display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--rdm-red); }
+    .well .title .bead { margin-top: 0; }
+    #error { overflow-wrap: anywhere; }
+
+    @media (forced-colors: active) {
+      .sw, .chrome, .ghost, .sites button, .well, .group { border: 1px solid ButtonText; }
+      .bead { forced-color-adjust: none; background: CanvasText; }
+    }
   </style>
 </head>
 <body>
-  <h1><span class="badge">rustdm</span> download manager</h1>
+  <h1><img src="icons/icon32.png" alt="">rustdm</h1>
 
-  <section>
-    <label><input type="checkbox" id="enabled"> Catch downloads from this browser</label>
-  </section>
+  <div class="status"><span id="bead" class="bead idle"></span><span id="host">Checking rustdm…</span></div>
 
-  <section>
-    <label><input type="checkbox" id="videoBar"> Show the Download this video bar</label>
-    <div id="off-sites-box" hidden>
-      <p class="muted off-title">Bar is off on:</p>
-      <ul id="off-sites" class="sites"></ul>
-    </div>
-  </section>
+  <div class="group">
+    <label class="switch"><span>Catch downloads from this browser</span><input type="checkbox" class="sw" id="enabled"></label>
+    <div class="rule"></div>
+    <label class="switch"><span>Show the “Download this video” bar</span><input type="checkbox" class="sw" id="videoBar"></label>
+  </div>
+
+  <div id="off-sites-box" hidden>
+    <p class="label">The bar is off on</p>
+    <ul id="off-sites" class="sites"></ul>
+  </div>
 
   <section id="permission" hidden>
     <p>To catch downloads, rustdm needs to see them on all sites. This is asked once.</p>
-    <button type="button" id="grant">Allow on all sites</button>
+    <button type="button" class="chrome" id="grant">Allow on all sites</button>
   </section>
 
-  <section>
-    <div id="host" class="muted">Checking rustdm...</div>
-  </section>
-
-  <section id="error-box" hidden>
-    <strong>Last problem</strong>
-    <div id="error" class="error"></div>
+  <section id="error-box" class="well" hidden>
+    <div class="title"><span class="bead red"></span>Last problem</div>
+    <div id="error"></div>
   </section>
 
   <script src="content/metal.css.js"></script>

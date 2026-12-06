@@ -85,3 +85,24 @@ test('problems sit in a recessed well with a red bead, never on a red background
 test('high contrast keeps borders', () => {
   assert.match(metal.css, /@media \(forced-colors: active\)/);
 });
+
+test('the panel loads the metal sheet and the new icon', () => {
+  const panel = read('../panel.html');
+  assert.match(panel, /<script src="content\/metal\.css\.js"><\/script>/);
+  assert.match(panel, /src="icons\/icon32\.png"/);
+  assert.doesNotMatch(panel, /ember|class="badge"/i);
+});
+
+test('the panel uses only metal colours, with chrome switches', () => {
+  const panel = read('../panel.html');
+  const allowed = new Set(Object.values(PALETTE));
+  for (const hex of hexes(panel)) assert.ok(allowed.has(hex), `${hex} in panel.html`);
+  assert.match(rule(panel, '.sw:checked'), /linear-gradient/);
+  assert.match(panel, /@media \(forced-colors: active\)/);
+});
+
+test('the toolbar badge is grey when all is well, red for a problem', () => {
+  const background = read('../background.js');
+  assert.match(background, /const OK = '#4d4d4d';/);
+  assert.doesNotMatch(background, /#1a7f37|GREEN/);
+});

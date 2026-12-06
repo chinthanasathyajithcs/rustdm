@@ -9,7 +9,7 @@ const ALL_URLS = { origins: ['<all_urls>'] };
 const MENU_ID = 'rustdm-download-link';
 const BADGE_MS = 4000;
 const OK_SHOWN_AT = 'okBadgeShownAt';
-const GREEN = '#1a7f37';
+const OK = '#4d4d4d';
 const RED = '#cf222e';
 
 const recentPosts = new Map();
@@ -46,7 +46,7 @@ async function clearStaleOkBadge() {
 
 async function flashOk() {
   await chrome.storage.local.remove('lastError').catch(() => {});
-  await chrome.action.setBadgeBackgroundColor({ color: GREEN });
+  await chrome.action.setBadgeBackgroundColor({ color: OK });
   await chrome.action.setBadgeText({ text: 'OK' });
   await chrome.storage.session.set({ [OK_SHOWN_AT]: Date.now() }).catch(() => {});
   setTimeout(() => void clearOkBadge(), BADGE_MS);
