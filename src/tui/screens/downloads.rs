@@ -7,8 +7,9 @@ use crate::tui::dialogs::confirm::ConfirmDialog;
 use crate::tui::dialogs::quality::QualityDialog;
 use crate::tui::dialogs::speed::SpeedDialog;
 use crate::tui::dialogs::Dialog;
+use crate::tui::prefs::{self, DashboardPrefs};
 use crate::tui::screens::hit;
-use crate::tui::state::{App, Button, Tab};
+use crate::tui::state::{App, Button, DetailsLayout, Tab};
 use crate::tui::theme;
 use crate::tui::widgets::inspector::render_inspector;
 use crate::tui::widgets::table::render_table;
@@ -87,6 +88,13 @@ fn handle_key(app: &mut App, key: &KeyEvent) -> Option<Action> {
         KeyCode::Char('x') | KeyCode::Delete => press(app, Button::Remove),
         KeyCode::Char('v') => press(app, Button::Speed),
         KeyCode::Char('o') => open_selected_folder(app),
+        KeyCode::Char(c @ ('[' | ']')) => {
+            if let Some(details) = app.hits.details {
+                let step = if c == ']' { 1 } else { -1 };
+                resize_details(app, i32::from(details.shown) + step, true);
+            }
+            None
+        }
         KeyCode::Enter => {
             match app
                 .selected_summary()
@@ -108,6 +116,10 @@ fn handle_mouse(app: &mut App, mouse: &MouseEvent) -> Option<Action> {
     let at = Position::new(mouse.column, mouse.row);
     match mouse.kind {
         MouseEventKind::Down(MouseButton::Left) => {
+            if app.hits.details.is_some_and(|d| d.line.contains(at)) {
+                app.dragging_split = true;
+                return None;
+            }
             if let Some(button) = hit(&app.hits.buttons, at) {
                 return press(app, button);
             }
@@ -116,6 +128,17 @@ fn handle_mouse(app: &mut App, mouse: &MouseEvent) -> Option<Action> {
             } else if let Some(id) = hit(&app.hits.rows, at) {
                 app.selected = Some(id);
             }
+            None
+        }
+        MouseEventKind::Drag(MouseButton::Left) if app.dragging_split => {
+            if let Some(details) = app.hits.details {
+                resize_details(app, i32::from(details.bottom) - i32::from(mouse.row), false);
+            }
+            None
+        }
+        MouseEventKind::Up(MouseButton::Left) if app.dragging_split => {
+            app.dragging_split = false;
+            save_prefs(app);
             None
         }
         MouseEventKind::ScrollDown => {
@@ -214,8 +237,12 @@ fn press(app: &mut App, button: Button) -> Option<Action> {
 /// Terminal rows needed before the details pane shows; below this the table gets them all.
 pub const INSPECTOR_MIN_ROWS: u16 = 24;
 
-/// Height of the details pane when the window is tall enough.
-const INSPECTOR_HEIGHT: u16 = 16;
+/// Height of the details pane when the window is tall enough and the user
+/// has not resized it.
+pub const DETAILS_HEIGHT: u16 = 16;
+
+/// The details pane never gets smaller than this: borders and two lines.
+const MIN_DETAILS_HEIGHT: u16 = 4;
 
 /// Smallest table height (borders, header and two rows) kept before the details pane shrinks.
 const MIN_TABLE_HEIGHT: u16 = 5;
@@ -256,10 +283,11 @@ pub fn tabs_layout(app: &App, area: Rect) -> Vec<(Rect, Tab)> {
 
 /// Draw the Downloads screen into `area` and record its click targets.
 pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
+    let room = area.height.saturating_sub(2 + MIN_TABLE_HEIGHT);
     let inspector_height = if frame.area().height < INSPECTOR_MIN_ROWS {
         0
     } else {
-        INSPECTOR_HEIGHT.min(area.height.saturating_sub(2 + MIN_TABLE_HEIGHT))
+        app.details_rows.clamp(MIN_DETAILS_HEIGHT.min(room), room)
     };
     let [toolbar, tabs, table, inspector] = Layout::vertical([
         Constraint::Length(1),
@@ -273,6 +301,39 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
     app.hits.tabs = render_tabs(frame, app, tabs);
     app.hits.rows = render_table(frame, app, table);
     render_inspector(frame, app, inspector);
+    app.hits.details = (inspector.height > 0).then(|| DetailsLayout {
+        line: Rect::new(inspector.x, inspector.y, inspector.width, 1),
+        shown: inspector.height,
+        max: room,
+        bottom: inspector.bottom(),
+    });
+}
+
+/// Give the details panel `rows` rows, kept within its limits. `save` writes
+/// the new size for next time (a drag saves once, when the button is let go).
+fn resize_details(app: &mut App, rows: i32, save: bool) {
+    let Some(details) = app.hits.details.as_mut() else {
+        return;
+    };
+    let low = i32::from(MIN_DETAILS_HEIGHT.min(details.max));
+    let rows = u16::try_from(rows.clamp(low, i32::from(details.max))).unwrap_or(details.shown);
+    details.shown = rows;
+    app.details_rows = rows;
+    if save {
+        save_prefs(app);
+    }
+}
+
+fn save_prefs(app: &mut App) {
+    let Some(path) = app.prefs_path.clone() else {
+        return;
+    };
+    let prefs = DashboardPrefs {
+        details_rows: Some(app.details_rows),
+    };
+    if let Err(e) = prefs::save(&path, &prefs) {
+        app.notify(format!("Couldn't save the panel size: {e}"), true);
+    }
 }
 
 fn render_toolbar(frame: &mut Frame, area: Rect) -> Vec<(Rect, Button)> {
@@ -606,6 +667,121 @@ mod tests {
         assert!(text.contains("Add a download"), "{text}");
         assert!(text.contains("http://example.com/a"), "{text}");
         assert!(!app.hits.dialog.is_empty());
+    }
+
+    fn mouse(kind: MouseEventKind, column: u16, row: u16) -> Event {
+        Event::Mouse(MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+    }
+
+    #[test]
+    fn the_details_panel_takes_the_chosen_height() {
+        let mut app = sample_app();
+        app.details_rows = 10;
+        draw(&mut app, 120, 40);
+        let details = app.hits.details.expect("the details panel is shown");
+        assert_eq!(details.shown, 10);
+        // The footer is the last row; the panel sits right above it.
+        assert_eq!(details.line.y, 40 - 1 - 10);
+        assert_eq!(details.max, 38 - 2 - MIN_TABLE_HEIGHT);
+    }
+
+    #[test]
+    fn brackets_resize_the_details_panel_one_row_at_a_time_within_limits() {
+        let mut app = sample_app();
+        draw(&mut app, 120, 40);
+        assert_eq!(app.hits.details.unwrap().shown, DETAILS_HEIGHT);
+        handle_event(&mut app, &key(KeyCode::Char(']')));
+        assert_eq!(app.details_rows, DETAILS_HEIGHT + 1);
+        handle_event(&mut app, &key(KeyCode::Char('[')));
+        handle_event(&mut app, &key(KeyCode::Char('[')));
+        assert_eq!(app.details_rows, DETAILS_HEIGHT - 1);
+        for _ in 0..50 {
+            handle_event(&mut app, &key(KeyCode::Char('[')));
+        }
+        assert_eq!(app.details_rows, MIN_DETAILS_HEIGHT);
+        for _ in 0..80 {
+            handle_event(&mut app, &key(KeyCode::Char(']')));
+        }
+        let max = app.hits.details.unwrap().max;
+        assert_eq!(app.details_rows, max);
+        let text = draw(&mut app, 120, 40);
+        assert!(
+            text.contains("ubuntu.iso"),
+            "the list keeps its rows: {text}"
+        );
+        assert_eq!(app.hits.details.unwrap().shown, max);
+    }
+
+    #[test]
+    fn dragging_the_top_line_resizes_the_details_panel() {
+        let mut app = sample_app();
+        draw(&mut app, 120, 40);
+        let details = app.hits.details.unwrap();
+        let selected = app.selected.clone();
+        let left = MouseEventKind::Down(MouseButton::Left);
+        let drag = MouseEventKind::Drag(MouseButton::Left);
+        handle_event(&mut app, &mouse(left, details.line.x + 5, details.line.y));
+        assert!(app.dragging_split);
+        assert_eq!(
+            app.selected, selected,
+            "a press on the line selects nothing"
+        );
+        handle_event(&mut app, &mouse(drag, 7, details.line.y - 6));
+        assert_eq!(app.details_rows, DETAILS_HEIGHT + 6);
+        handle_event(&mut app, &mouse(drag, 7, 0));
+        assert_eq!(app.details_rows, details.max, "the list keeps its rows");
+        handle_event(&mut app, &mouse(drag, 7, 39));
+        assert_eq!(app.details_rows, MIN_DETAILS_HEIGHT);
+        handle_event(
+            &mut app,
+            &mouse(MouseEventKind::Up(MouseButton::Left), 7, 39),
+        );
+        assert!(!app.dragging_split);
+        handle_event(&mut app, &mouse(drag, 7, 10));
+        assert_eq!(
+            app.details_rows, MIN_DETAILS_HEIGHT,
+            "a drag that did not start on the line changes nothing"
+        );
+    }
+
+    #[test]
+    fn a_new_size_is_saved_for_next_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(crate::tui::prefs::FILE_NAME);
+        let mut app = sample_app();
+        app.prefs_path = Some(path.clone());
+        draw(&mut app, 120, 40);
+        handle_event(&mut app, &key(KeyCode::Char('[')));
+        assert_eq!(
+            crate::tui::prefs::load(&path).details_rows,
+            Some(DETAILS_HEIGHT - 1)
+        );
+    }
+
+    #[test]
+    fn brackets_do_nothing_while_the_details_panel_is_hidden() {
+        let mut app = sample_app();
+        draw(&mut app, 120, INSPECTOR_MIN_ROWS - 1);
+        assert!(app.hits.details.is_none());
+        handle_event(&mut app, &key(KeyCode::Char(']')));
+        assert_eq!(app.details_rows, DETAILS_HEIGHT);
+    }
+
+    #[test]
+    fn help_lists_the_resize_keys() {
+        let keys = crate::tui::screens::help::keys(crate::tui::state::Screen::Downloads);
+        let (_, does) = keys
+            .iter()
+            .find(|(k, _)| *k == "[ / ]")
+            .expect("[ / ] listed");
+        assert!(does.contains("drag"), "{does}");
+        // Help still fits an 80x24 terminal: keys, borders and the closing hint.
+        assert!(keys.len() + 3 <= 24, "{} keys", keys.len());
     }
 
     fn draw(app: &mut App, width: u16, height: u16) -> String {

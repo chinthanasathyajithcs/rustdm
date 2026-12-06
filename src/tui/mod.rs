@@ -62,7 +62,8 @@ pub async fn run_interactive(endpoint: &IpcEndpoint) -> TuiResult<()> {
         }
     });
 
-    let result = run_app(&mut terminal, rx, endpoint).await;
+    let prefs = crate::daemon::queue_store::default_data_dir().join(prefs::FILE_NAME);
+    let result = run_app(&mut terminal, rx, endpoint, Some(&prefs)).await;
     restore_terminal();
     let _ = terminal.show_cursor();
     result

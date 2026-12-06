@@ -32,6 +32,7 @@ const DOWNLOADS_KEYS: &[(&str, &str)] = &[
     ("1–5", "Tab by number"),
     ("PgUp/PgDn", "Page up or down"),
     ("Home/End", "First or last"),
+    ("[ / ]", "Resize details (or drag its line)"),
     ("Ctrl+C", "Quit"),
 ];
 
