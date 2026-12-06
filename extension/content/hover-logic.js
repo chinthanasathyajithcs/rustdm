@@ -1,4 +1,4 @@
-// Where and when the "Download this video" bar and its card show (spec 8.2,
+// Where and when the video button (the steel tile) and its card show (spec 8.2,
 // 9.1). Pure functions on globalThis.rdmHover: content scripts are classic
 // scripts, and the tests run this file in a fresh `vm` context.
 'use strict';
@@ -15,7 +15,6 @@
   // click (spec 1f): on the video, or on the bar itself.
   const LOOKUP_REST_MS = 600;
   const BAR_LOOKUP_REST_MS = 200;
-  const BAR_TEXT = 'Download this video';
   const RETRY_FAILED_MS = 60_000;
   // Sites where the bar is off; the oldest goes once there are more.
   const MAX_OFF_SITES = 200;
@@ -40,22 +39,44 @@
     return candidates.find((c) => atLeast(c.rect, MIN_HOVER) && containsPoint(c.rect, x, y) && shown(c)) ?? null;
   }
 
-  /** Inside the video's top-right corner, INSET_PX in; kept on the screen. */
-  function barPlacement(videoRect, viewport, barSize) {
+  /** Inside the video's top-right (or top-left) corner, INSET_PX in; kept on the screen. */
+  function barPlacement(videoRect, viewport, barSize, corner = 'right') {
+    const left = corner === 'left' ? videoRect.left + INSET_PX : videoRect.right - barSize.width - INSET_PX;
     return {
-      left: clamp(videoRect.right - barSize.width - INSET_PX, 0, viewport.width - barSize.width),
+      left: clamp(left, 0, viewport.width - barSize.width),
       top: clamp(videoRect.top + INSET_PX, 0, viewport.height - barSize.height),
     };
   }
 
-  /** Below the bar, or above it when it does not fit; right edges lined up. */
-  function cardPlacement(barRect, viewport, cardSize) {
+  /** Below the bar, or above it when it does not fit; lined up on the bar's corner side. */
+  function cardPlacement(barRect, viewport, cardSize, corner = 'right') {
     const below = barRect.bottom + GAP_PX;
     const top = below + cardSize.height <= viewport.height ? below : barRect.top - cardSize.height - GAP_PX;
+    const left = corner === 'left' ? barRect.left : barRect.right - cardSize.width;
     return {
-      left: clamp(barRect.right - cardSize.width, 0, viewport.width - cardSize.width),
+      left: clamp(left, 0, viewport.width - cardSize.width),
       top: clamp(top, 0, viewport.height - cardSize.height),
     };
+  }
+
+  /** The top-left only when the page has its own control top-right and the left is free. */
+  function barCorner({ rightBusy, leftBusy }) {
+    return rightBusy && !leftBusy ? 'left' : 'right';
+  }
+
+  /**
+   * Whether one of the page's own small controls sits over a corner of the
+   * video. `stack` is what lies under the corner, topmost first: the video
+   * itself, or `{interactive, rect}` for anything else. A control covering
+   * half the video or more (a preview's whole-card link) does not count.
+   */
+  function cornerBusy(stack, video, videoRect) {
+    for (const entry of stack) {
+      if (entry === video) return false;
+      const small = entry.rect.width <= videoRect.width / 2 && entry.rect.height <= videoRect.height / 2;
+      if (entry.interactive && small) return true;
+    }
+    return false;
   }
 
   function shouldShowOnPlay({ muted, volume, rect, visible }) {
@@ -71,6 +92,19 @@
     return { left, top, right, bottom, width: right - left, height: bottom - top };
   }
 
+  /**
+   * What the bar remembers for the page's life: per <video>, the page
+   * addresses it was hidden on (✕) and shown on at its first play. A site
+   * that keeps one <video> for every video (YouTube) gets a fresh start on
+   * each video's page.
+   */
+  function createMemory() {
+    return { dismissed: new WeakMap(), played: new WeakMap() };
+  }
+
+  const remembered = (map, video, page) => map.get(video)?.has(page) ?? false;
+  const remember = (map, video, page) => map.set(video, new Set([...(map.get(video) ?? []), page]));
+
   function createBar() {
     return { video: null, mode: null, hideAt: null, cardOpen: false, pending: null };
   }
@@ -78,13 +112,13 @@
   const hidden = (bar) => ({ ...bar, video: null, mode: null, hideAt: null, pending: null });
 
   /**
-   * One event in, the next bar out. `memory` holds two WeakSets kept for the
-   * page's life: `dismissed` (✕ pressed) and `played` (shown on first play).
+   * One event in, the next bar out. `memory` comes from createMemory();
+   * `hover`, `played` and `dismiss` carry the page address as `page`.
    */
   function barStep(bar, event, memory) {
     switch (event.type) {
       case 'hover': {
-        if (memory.dismissed.has(event.video)) return bar.video === event.video ? hidden(bar) : bar;
+        if (remembered(memory.dismissed, event.video, event.page)) return bar.video === event.video ? hidden(bar) : bar;
         // An open card keeps the bar on its own video.
         if (bar.cardOpen && bar.video !== event.video) return bar.pending ? { ...bar, pending: null } : bar;
         if (bar.video === event.video) return { ...bar, mode: 'hover', hideAt: null, pending: null };
@@ -98,14 +132,14 @@
         return { ...calm, hideAt: event.now + HIDE_AFTER_MS };
       }
       case 'played':
-        if (memory.dismissed.has(event.video) || memory.played.has(event.video)) return bar;
-        memory.played.add(event.video);
+        if (remembered(memory.dismissed, event.video, event.page) || remembered(memory.played, event.video, event.page)) return bar;
+        remember(memory.played, event.video, event.page);
         return { ...bar, video: event.video, mode: 'play', hideAt: event.now + PLAY_SHOW_MS };
       case 'tick':
         if (!bar.video || bar.cardOpen || bar.hideAt === null || event.now < bar.hideAt) return bar;
         return hidden(bar);
       case 'dismiss':
-        memory.dismissed.add(event.video);
+        remember(memory.dismissed, event.video, event.page);
         return bar.video === event.video ? hidden(bar) : bar;
       case 'gone':
         return bar.video === event.video ? hidden(bar) : bar;
@@ -208,15 +242,6 @@
     return entry && entry.page === page ? entry : null;
   }
 
-  /** The bar's text: the quality a click downloads, once it is known. */
-  function barLabel(answer) {
-    const choice = answer?.choices?.[answer.default];
-    if (!choice?.label) return BAR_TEXT;
-    const bytes = typeof choice.size_bytes === 'number' ? choice.size_bytes : null;
-    const size = bytes === null ? '' : ` · ${choice.size_is_estimate ? '~' : ''}${formatBytes(bytes)}`;
-    return `Download ${choice.label}${size}`;
-  }
-
   /** A site as the bar's "Hide on" names it: the host name without `www.`. */
   function siteOf(hostname) {
     return String(hostname ?? '').toLowerCase().replace(/^www\./, '');
@@ -236,11 +261,6 @@
   /** Whether the bar is off on the page at `hostname`. */
   function isSiteOff(sites, hostname) {
     return Array.isArray(sites) && sites.includes(siteOf(hostname));
-  }
-
-  /** What a screen reader says for the bar: its text, and who downloads. */
-  function barSpoken(answer) {
-    return `${barLabel(answer)} with rustdm`;
   }
 
   /** The dashboard's format_duration: "m:ss", or "h:mm:ss" from an hour. */
@@ -284,7 +304,6 @@
     HOVER_DELAY_MS,
     LOOKUP_REST_MS,
     BAR_LOOKUP_REST_MS,
-    BAR_TEXT,
     RETRY_FAILED_MS,
     MAX_OFF_SITES,
     siteOf,
@@ -295,14 +314,15 @@
     lookupDue,
     entryAfterPeek,
     answerOn,
-    barLabel,
-    barSpoken,
     containsPoint,
     pickHovered,
     barPlacement,
+    barCorner,
+    cornerBusy,
     inflate,
     cardPlacement,
     shouldShowOnPlay,
+    createMemory,
     createBar,
     barStep,
     fullscreenParent,
