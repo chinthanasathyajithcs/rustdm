@@ -151,6 +151,21 @@ pub struct HitMap {
     pub dialog: Vec<(Rect, DialogTarget)>,
     /// One row per field on the Settings screen.
     pub settings: Vec<(Rect, SettingsField)>,
+    /// The Downloads screen's details panel, when it is shown.
+    pub details: Option<DetailsLayout>,
+}
+
+/// Where the details panel was drawn, so it can be resized.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DetailsLayout {
+    /// The panel's top border: drag it to resize the panel.
+    pub line: Rect,
+    /// The panel's height, borders included.
+    pub shown: u16,
+    /// The most rows it may take, leaving the list its smallest height.
+    pub max: u16,
+    /// The row just below the panel.
+    pub bottom: u16,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -193,6 +208,12 @@ pub struct App {
     /// Every notice shown, oldest first, up to `NOTICE_HISTORY`.
     pub history: VecDeque<Notice>,
     pub hits: HitMap,
+    /// The height the user chose for the details panel, borders included.
+    pub details_rows: u16,
+    /// The details panel's top line is being dragged.
+    pub dragging_split: bool,
+    /// Where the dashboard's prefs are saved; `None` saves nothing (tests).
+    pub prefs_path: Option<PathBuf>,
 }
 
 impl Default for App {
@@ -219,11 +240,27 @@ impl Default for App {
             claude: Vec::new(),
             history: VecDeque::new(),
             hits: HitMap::default(),
+            details_rows: crate::tui::screens::downloads::DETAILS_HEIGHT,
+            dragging_split: false,
+            prefs_path: None,
         }
     }
 }
 
 impl App {
+    /// A fresh dashboard that keeps its prefs in `path`, starting from what
+    /// was saved there.
+    pub fn with_prefs(path: &std::path::Path) -> Self {
+        let saved = crate::tui::prefs::load(path);
+        Self {
+            details_rows: saved
+                .details_rows
+                .unwrap_or(crate::tui::screens::downloads::DETAILS_HEIGHT),
+            prefs_path: Some(path.to_path_buf()),
+            ..Self::default()
+        }
+    }
+
     /// Downloads in the current tab, in queue order.
     pub fn visible(&self) -> Vec<&DownloadSummary> {
         self.downloads
@@ -898,5 +935,26 @@ mod tests {
                 is_error: true
             })
         );
+    }
+
+    #[test]
+    fn the_saved_panel_size_comes_back_and_a_missing_file_means_the_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(crate::tui::prefs::FILE_NAME);
+        let app = App::with_prefs(&path);
+        assert_eq!(
+            app.details_rows,
+            crate::tui::screens::downloads::DETAILS_HEIGHT
+        );
+        assert_eq!(app.prefs_path.as_deref(), Some(path.as_path()));
+
+        crate::tui::prefs::save(
+            &path,
+            &crate::tui::prefs::DashboardPrefs {
+                details_rows: Some(9),
+            },
+        )
+        .unwrap();
+        assert_eq!(App::with_prefs(&path).details_rows, 9);
     }
 }

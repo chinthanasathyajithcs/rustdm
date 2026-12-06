@@ -4,7 +4,7 @@
 //! COM needs an initialised thread, so every public call runs its work on a
 //! short-lived thread of its own and leaves the caller's thread untouched.
 
-use super::{link_in, Found, Place, Target, DESCRIPTION};
+use super::{link_in, opened_exe, Found, Place, Target, DESCRIPTION};
 use std::ffi::c_void;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -95,8 +95,8 @@ struct ShellLinkVtbl {
     set_description: unsafe extern "system" fn(*mut c_void, *const u16) -> HResult,
     get_working_directory: usize,
     set_working_directory: unsafe extern "system" fn(*mut c_void, *const u16) -> HResult,
-    get_arguments: usize,
-    set_arguments: usize,
+    get_arguments: unsafe extern "system" fn(*mut c_void, *mut u16, i32) -> HResult,
+    set_arguments: unsafe extern "system" fn(*mut c_void, *const u16) -> HResult,
     get_hotkey: usize,
     set_hotkey: usize,
     get_show_cmd: usize,
@@ -191,13 +191,19 @@ impl Link {
 
     fn write(&self, target: &Target, at: &Path) -> io::Result<()> {
         let exe = wide(&target.exe);
+        let host = wide(&target.host);
+        let arguments: Vec<u16> = target.arguments().encode_utf16().chain([0]).collect();
         let dir = wide(&target.working_dir);
         let description: Vec<u16> = DESCRIPTION.encode_utf16().chain([0]).collect();
         let at = wide(at);
         let l = self.links();
         // SAFETY: every string is NUL-terminated and outlives its call.
         unsafe {
-            check((l.set_path)(self.link, exe.as_ptr()), "setting the target")?;
+            check((l.set_path)(self.link, host.as_ptr()), "setting the target")?;
+            check(
+                (l.set_arguments)(self.link, arguments.as_ptr()),
+                "setting the arguments",
+            )?;
             check(
                 (l.set_working_directory)(self.link, dir.as_ptr()),
                 "setting the start folder",
@@ -217,10 +223,12 @@ impl Link {
         }
     }
 
-    /// What an existing shortcut file points at.
-    fn read_target(&self, at: &Path) -> io::Result<PathBuf> {
+    /// What an existing shortcut file opens, and whether it opens it in a
+    /// window of its own.
+    fn read_target(&self, at: &Path) -> io::Result<(PathBuf, bool)> {
         let at = wide(at);
         let mut buf = vec![0u16; PATH_CHARS];
+        let mut args = vec![0u16; PATH_CHARS];
         // SAFETY: `at` is NUL-terminated; `buf` holds PATH_CHARS characters and
         // GetPath writes at most that many, NUL included; the find data is optional.
         unsafe {
@@ -238,9 +246,16 @@ impl Link {
                 ),
                 "reading the shortcut's target",
             )?;
+            check(
+                (self.links().get_arguments)(self.link, args.as_mut_ptr(), PATH_CHARS as i32),
+                "reading the shortcut's arguments",
+            )?;
         }
-        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-        Ok(PathBuf::from(String::from_utf16_lossy(&buf[..len])))
+        let text = |b: &[u16]| {
+            let len = b.iter().position(|&c| c == 0).unwrap_or(b.len());
+            String::from_utf16_lossy(&b[..len])
+        };
+        Ok(opened_exe(Path::new(&text(&buf)), &text(&args)))
     }
 }
 
@@ -337,15 +352,17 @@ pub(super) fn status_in(folders: Vec<(Place, PathBuf)>) -> io::Result<Vec<Found>
         let mut found = Vec::new();
         for (place, dir) in folders {
             let link = link_in(&dir);
-            let points_to = if link.is_file() {
-                Some(Link::new()?.read_target(&link).unwrap_or_default())
+            let (points_to, own_window) = if link.is_file() {
+                let (exe, own_window) = Link::new()?.read_target(&link).unwrap_or_default();
+                (Some(exe), own_window)
             } else {
-                None
+                (None, false)
             };
             found.push(Found {
                 place,
                 link,
                 points_to,
+                own_window,
             });
         }
         Ok(found)
@@ -413,6 +430,7 @@ mod tests {
 
         let found = status_in(folders.clone()).unwrap();
         assert!(same_file(found[0].points_to.as_deref().unwrap(), &exe));
+        assert!(found[0].own_window, "it opens through the console host");
 
         let removed = remove_in(folders.clone()).unwrap();
         assert_eq!(removed.len(), 1);

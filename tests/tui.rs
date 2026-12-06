@@ -106,7 +106,7 @@ fn start_dashboard(
     let endpoint = endpoint.clone();
     let dashboard = tokio::spawn(async move {
         let mut terminal = Terminal::new(TestBackend::new(140, 36)).unwrap();
-        run_app(&mut terminal, events_rx, &endpoint)
+        run_app(&mut terminal, events_rx, &endpoint, None)
             .await
             .expect("dashboard");
         terminal

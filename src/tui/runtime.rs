@@ -11,17 +11,20 @@ use ratatui::backend::Backend;
 use ratatui::crossterm::event::Event;
 use ratatui::Terminal;
 use std::io;
+use std::path::Path;
 use tokio::sync::mpsc;
 
 /// Run the dashboard on any ratatui backend, reading terminal events from `events`.
+/// `prefs` is where the dashboard keeps what it remembers (`None`: nothing).
 /// Returns when the user quits or `events` closes.
 pub async fn run_app<B: Backend>(
     terminal: &mut Terminal<B>,
     mut events: mpsc::Receiver<Event>,
     endpoint: &IpcEndpoint,
+    prefs: Option<&Path>,
 ) -> TuiResult<()> {
     let mut client = Some(DaemonClient::connect(endpoint).await?);
-    let mut app = App::default();
+    let mut app = prefs.map_or_else(App::default, App::with_prefs);
     let (tick_tx, mut tick_rx) = mpsc::channel(256);
     let telemetry = tokio::spawn(listen_for_telemetry(endpoint.clone(), tick_tx));
     let mut refresh_timer = tokio::time::interval(REFRESH_INTERVAL);

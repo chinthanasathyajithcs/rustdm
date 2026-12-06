@@ -33,24 +33,74 @@ pub async fn serve_stdio(endpoint: IpcEndpoint) -> Result<(), Box<dyn std::error
 
 /// Opens `rdm`'s dashboard in a window of its own. On Windows `start` gives
 /// it a new console, so it never shares this process's stdin and stdout,
-/// which belong to Claude. Elsewhere there is no window to open.
+/// which belong to Claude; the console host makes that window rdm's own, with
+/// rustdm's icon on the taskbar. Elsewhere there is no window to open.
 fn dashboard_opener(endpoint: IpcEndpoint) -> tools::Opener {
     Arc::new(move || {
         if !cfg!(windows) {
             return Ok(());
         }
         let rdm = install::this_rdm()?;
+        let host = crate::console::this_host_exe();
         std::process::Command::new("cmd")
-            // `start` takes its first quoted argument as the window title.
-            .args(["/C", "start", "", "/D"])
-            .arg(rdm.parent().unwrap_or(&rdm))
-            .arg(&rdm)
-            .arg("--endpoint")
-            .arg(endpoint.to_string())
+            .args(dashboard_args(&host, &rdm, &endpoint.to_string()))
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()
             .map(|_| ())
     })
+}
+
+/// `cmd`'s arguments that start the dashboard: `rdm` inside the console
+/// `host`, started in `rdm`'s folder.
+fn dashboard_args(
+    host: &std::path::Path,
+    rdm: &std::path::Path,
+    endpoint: &str,
+) -> Vec<std::ffi::OsString> {
+    let folder = rdm.parent().unwrap_or(rdm);
+    // `start` takes its first quoted argument as the window title.
+    ["/C", "start", "", "/D"]
+        .iter()
+        .map(std::ffi::OsString::from)
+        .chain([
+            folder.as_os_str().to_owned(),
+            host.as_os_str().to_owned(),
+            rdm.as_os_str().to_owned(),
+            "--endpoint".into(),
+            endpoint.into(),
+        ])
+        .collect()
+}
+
+#[cfg(test)]
+mod opener_tests {
+    use super::*;
+    use std::ffi::OsString;
+    use std::path::Path;
+
+    #[test]
+    fn the_dashboard_opens_through_the_console_host_in_rdms_folder() {
+        let args = dashboard_args(
+            Path::new(r"C:\Windows\System32\conhost.exe"),
+            Path::new("/opt/rustdm/rdm.exe"),
+            "pipe-name",
+        );
+        let want: Vec<OsString> = [
+            "/C",
+            "start",
+            "",
+            "/D",
+            "/opt/rustdm",
+            r"C:\Windows\System32\conhost.exe",
+            "/opt/rustdm/rdm.exe",
+            "--endpoint",
+            "pipe-name",
+        ]
+        .iter()
+        .map(OsString::from)
+        .collect();
+        assert_eq!(args, want);
+    }
 }

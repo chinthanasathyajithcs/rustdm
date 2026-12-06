@@ -347,7 +347,7 @@ mod tests {
         let cells: Vec<_> = (0..buffer.area.width).map(|x| &buffer[(x, y)]).collect();
         let filled = cells.iter().find(|c| c.symbol() == "█").unwrap();
         let empty = cells.iter().find(|c| c.symbol() == "░").unwrap();
-        assert_eq!(filled.fg, theme::palette::AMBER);
+        assert_eq!(filled.fg, theme::palette::SILVER);
         assert_eq!(empty.fg, theme::palette::TRACK);
     }
 
@@ -381,9 +381,9 @@ mod tests {
             let buffer = terminal.backend().buffer();
             let (x, y) = find(buffer, " AI  dl_1.bin").expect("the badge before the name");
             for x in x..x + 4 {
-                assert_eq!(buffer[(x, y)].bg, theme::palette::LAVENDER, "{selected}");
+                assert_eq!(buffer[(x, y)].bg, theme::palette::PEWTER, "{selected}");
             }
-            assert_ne!(buffer[(x + 4, y)].bg, theme::palette::LAVENDER);
+            assert_ne!(buffer[(x + 4, y)].bg, theme::palette::PEWTER);
             assert_eq!(find(buffer, " AI  dl_2.bin"), None);
         }
     }
