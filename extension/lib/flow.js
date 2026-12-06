@@ -35,8 +35,8 @@ function choosingView(video) {
 /**
  * @param kind 'file' | 'stream' | 'page' (see lib/source.js)
  * @param now ms
- * @param opts `{choiceId}` adds with that quality (the bar's click);
- *   `{answer}` shows a lookup's list at once, adding only on a pick (▾).
+ * @param opts `{answer}` shows a lookup's list at once, adding only on a pick;
+ *   `{file}` shows a plain file's info, adding only on Download.
  */
 export function startFlow(kind, now, opts = {}) {
   const state = {
@@ -53,8 +53,10 @@ export function startFlow(kind, now, opts = {}) {
     const listed = { ...state, phase: 'choosing', choosingSince: now };
     return { state: listed, effects: [{ type: 'view', view: choosingView(opts.answer) }] };
   }
-  const add = opts.choiceId ? { type: 'add', choiceId: opts.choiceId } : { type: 'add' };
-  return { state, effects: [add, { type: 'view', view: { phase: 'looking' } }] };
+  if (opts.file) {
+    return { state: { ...state, phase: 'confirm' }, effects: [{ type: 'view', view: { phase: 'confirm', file: opts.file } }] };
+  }
+  return { state, effects: [{ type: 'add' }, { type: 'view', view: { phase: 'looking' } }] };
 }
 
 // A move to `phase`, with its view only when the card shows something new.
@@ -128,6 +130,15 @@ function onChoose(state, { choiceId }) {
   };
 }
 
+// Download on a plain file's card: now it goes to rustdm.
+function onConfirm(state, { now }) {
+  if (state.phase !== 'confirm') return { state, effects: [] };
+  return {
+    state: { ...state, phase: 'sending', lookingSince: now },
+    effects: [{ type: 'add' }, { type: 'view', view: { phase: 'looking' } }],
+  };
+}
+
 function onChooseReply(state, { reply }) {
   if (!state.choosing) return { state, effects: [] };
   return reply.ok ? started(state, reply.result) : failed(state, describeError(reply.error));
@@ -138,6 +149,7 @@ const HANDLERS = {
   status_reply: onStatusReply,
   tick: onTick,
   choose: onChoose,
+  confirm: onConfirm,
   choose_reply: onChooseReply,
   hidden: (state, { hidden }) => ({ state: { ...state, hidden: Boolean(hidden) }, effects: [] }),
   native_lost: (state) => (state.downloadId ? failed(state, LOST) : { state, effects: [] }),

@@ -2,7 +2,7 @@
 // lib/catch.js, lib/source.js and lib/flow.js; this file only connects them to
 // Chrome. `chrome` and the timers are passed in so tests can use fakes.
 
-import { addCaught, classify, documentKey, tabRecordAfterNavigation } from './lib/catch.js';
+import { addCaught, classify, documentKey, fileInfo, tabRecordAfterNavigation } from './lib/catch.js';
 import { buildChooseMessage, buildLookUpMessage, buildStatusMessage, buildVideoMessage } from './lib/contract.js';
 import { POLL_MS, flowStep, startFlow } from './lib/flow.js';
 import { openSession, request } from './lib/native.js';
@@ -305,19 +305,15 @@ export function installVideo(deps) {
     answers.set(tabId, forTab);
   }
 
-  // The lookup of `resolved` (a page or a stream): saved, in flight, or asked
-  // now. Resolves to `{title, duration_secs?, choices, default}` or null.
-  function lookUp(sender, resolved) {
-    return ask(sender, resolved).then((outcome) => outcome.found);
-  }
-
   // The lookup of `resolved` in flight for this tab, or null.
   function inFlight(tabId, url) {
     return pending && pending.tabId === tabId && pending.url === url ? pending.promise : null;
   }
 
-  // `lookUp`, also telling whether rustdm stopped it for a newer one:
-  // resolves to `{found, stopped}`.
+  // The lookup of `resolved` (a page or a stream): saved, in flight, or asked
+  // now. Resolves to `{found, stopped}`: `found` is
+  // `{title, duration_secs?, choices, default}` or null; `stopped` when rustdm
+  // stopped it for a newer one.
   function ask(sender, resolved) {
     const tabId = sender.tab.id;
     const saved = savedAnswer(tabId, resolved.url);
@@ -369,22 +365,16 @@ export function installVideo(deps) {
     return true;
   });
 
-  // How a card starts: the click downloads the default quality of the lookup;
-  // ▾ shows the saved list at once. Anything else starts as before.
-  async function startOptions(sender, resolved, mode) {
-    if (resolved.kind === 'file') return {};
-    if (mode === 'quick') {
-      const found = await lookUp(sender, resolved);
-      const choiceId = found?.choices?.[found.default]?.id;
-      return choiceId ? { choiceId } : {};
-    }
-    if (mode === 'list') {
-      // A lookup already running is waited for: no second yt-dlp.
-      const running = inFlight(sender.tab.id, resolved.url);
-      const found = running ? (await running).found : savedAnswer(sender.tab.id, resolved.url);
-      return found ? { answer: found } : {};
-    }
-    return {};
+  // How a card starts: nothing is added before the person picks. A plain file
+  // shows what it is and waits for Download; the bar's click (`mode`) shows
+  // the lookup's list, waiting for a lookup already running (no second
+  // yt-dlp); with none, the add lets rustdm look it up and show the list.
+  async function startOptions(sender, resolved, mode, caught) {
+    if (resolved.kind === 'file') return { file: fileInfo(resolved.url, caught) };
+    if (!mode) return {};
+    const running = inFlight(sender.tab.id, resolved.url);
+    const found = running ? (await running).found : savedAnswer(sender.tab.id, resolved.url);
+    return found ? { answer: found } : {};
   }
 
   // The card: one port from the page, one native session per chosen source.
@@ -471,12 +461,16 @@ export function installVideo(deps) {
         post({ phase: 'failed', message }, hostOf(frameAddress(sender)), otherSources(picked ?? { type: 'page' }, caught));
         return;
       }
-      const opts = await startOptions(sender, resolved, mode);
+      const opts = await startOptions(sender, resolved, mode, caught);
       if (mine !== generation || closed) return;
-      const session = openSession({
-        connect: (host) => chrome.runtime.connectNative(host),
-        lastError: () => chrome.runtime.lastError,
-      });
+      // Connected on the first message: a card waiting for a pick or for
+      // Download keeps no rustdm process open.
+      const session = lazySession(() =>
+        openSession({
+          connect: (host) => chrome.runtime.connectNative(host),
+          lastError: () => chrome.runtime.lastError,
+        }),
+      );
       const { state, effects } = startFlow(resolved.kind, now(), opts);
       const run = { session, state, resolved, others: otherSources(picked, caught), timer: null };
       current = run;
@@ -508,6 +502,8 @@ export function installVideo(deps) {
         begin(() => message.source).catch(broke);
       } else if (message?.type === 'visible' && current) {
         dispatch(current, { type: 'hidden', hidden: message.visible === false });
+      } else if (message?.type === 'confirm' && current) {
+        dispatch(current, { type: 'confirm', now: now() });
       } else if (message?.type === 'choose' && current && typeof message.choiceId === 'string') {
         dispatch(current, { type: 'choose', choiceId: message.choiceId, now: now() });
       }
@@ -524,6 +520,33 @@ export function installVideo(deps) {
 
   const syncPageMenu = () => enabled.then(showPageMenu);
   return { caughtFor, menuPage, menuBlob, syncPageMenu };
+}
+
+// A native session opened by the first request; `close` and `onLost` before
+// that do nothing to the native side.
+function lazySession(open) {
+  let session = null;
+  const lost = [];
+  let closed = false;
+  const opened = () => {
+    if (!session) {
+      session = open();
+      for (const listener of lost) session.onLost(listener);
+      if (closed) session.close();
+    }
+    return session;
+  };
+  return {
+    request: (message) => opened().request(message),
+    close: () => {
+      closed = true;
+      session?.close();
+    },
+    onLost: (listener) => {
+      lost.push(listener);
+      session?.onLost(listener);
+    },
+  };
 }
 
 function hostOf(url) {

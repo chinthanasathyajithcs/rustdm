@@ -66,6 +66,29 @@ export function classify(details) {
   return bytes === undefined ? { ...base, kind: 'file' } : { ...base, kind: 'file', bytes };
 }
 
+/**
+ * What a plain file's card shows before Download: `{name, container?,
+ * size_bytes?}`. The size comes from the file's own caught response, when the
+ * browser was told it.
+ */
+export function fileInfo(address, caught = []) {
+  let url;
+  try {
+    url = new URL(address);
+  } catch {
+    return { name: String(address ?? '') };
+  }
+  const name = nameOf(url);
+  const ending = /\.([a-z0-9]{1,5})$/i.exec(url.pathname)?.[1];
+  const key = documentKey(url.href);
+  const bytes = caught.find((e) => documentKey(e.url) === key && typeof e.bytes === 'number')?.bytes;
+  return {
+    name,
+    ...(ending ? { container: ending.toUpperCase() } : {}),
+    ...(bytes === undefined ? {} : { size_bytes: bytes }),
+  };
+}
+
 /** The URL without its fragment. */
 export function documentKey(url) {
   const hash = url.indexOf('#');

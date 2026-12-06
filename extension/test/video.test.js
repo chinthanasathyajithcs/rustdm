@@ -196,6 +196,7 @@ const cardSender = (over = {}) => ({
 
 async function openCard(chrome, { sender = cardSender(), message = { type: 'open', currentSrc: '' } } = {}) {
   const card = fakePort({ name: 'rdm-card', sender });
+  chrome.state.lastCard = card;
   chrome.runtime.onConnect.fire(card);
   card.deliver(message);
   await settle();
@@ -242,6 +243,9 @@ test('the add carries the title, referer and cookies', async () => {
     sender: cardSender({ url: 'https://player.e.com/embed/1', frameId: 3 }),
     message: { type: 'open', currentSrc: 'https://cdn.e.com/v.mp4' },
   });
+  // a plain file waits for Download
+  chrome.state.lastCard.deliver({ type: 'confirm' });
+  await settle();
   const add = lastNative(chrome).posted[0];
   assert.equal(add.url, 'https://cdn.e.com/v.mp4');
   assert.equal(add.context.referer, 'https://player.e.com/embed/1');
@@ -322,7 +326,7 @@ test('views carry the card title and other sources', async () => {
   await video.caughtFor(7);
   const card = await openCard(chrome, { message: { type: 'open', currentSrc: 'https://cdn.e.com/own.mp4' } });
   const [first] = views(card);
-  assert.equal(first.phase, 'looking');
+  assert.equal(first.phase, 'confirm');
   assert.equal(first.title, 'Angel One');
   assert.deepEqual(first.others.map((o) => o.label), ['movie.mp4 · cdn.example.com', 'This page']);
 });
@@ -632,37 +636,44 @@ test('a peek is refused while the bar is switched off', async () => {
   assert.equal(chrome.state.nativePorts.length, 0);
 });
 
-test('a quick open after the answer adds with the default choice and no lookup', async () => {
+test('an old quick open still shows the list: nothing is added before a pick', async () => {
   const { chrome } = install();
   await peek(chrome);
   await answer(lookUps(chrome)[0], 0, { ok: true, result: looked });
-  await openCard(chrome, { message: { type: 'open', currentSrc: '', mode: 'quick' } });
-  const add = lastNative(chrome).posted[0];
-  assert.equal(add.type, 'add');
-  assert.equal(add.choice_id, '1080-mp4');
-  assert.equal(add.page, true);
-  assert.equal(lookUps(chrome).length, 1);
+  const card = await openCard(chrome, { message: { type: 'open', currentSrc: '', mode: 'quick' } });
+  assert.equal(views(card)[0].phase, 'choosing');
+  assert.equal(chrome.state.nativePorts.length, 1, 'nothing added yet: only the lookup');
 });
 
-test('a quick open before the answer waits for it', async () => {
+test('an open with no lookup yet adds and lets rustdm show the list', async () => {
   const { chrome } = install();
-  await peek(chrome);
-  await openCard(chrome, { message: { type: 'open', currentSrc: '', mode: 'quick' } });
-  assert.equal(chrome.state.nativePorts.length, 1, 'only the lookup so far');
-  await answer(lookUps(chrome)[0], 0, { ok: true, result: looked });
-  const add = lastNative(chrome).posted[0];
-  assert.equal(add.type, 'add');
-  assert.equal(add.choice_id, '1080-mp4');
-});
-
-test('a quick open whose lookup failed starts as before', async () => {
-  const { chrome } = install();
-  await openCard(chrome, { message: { type: 'open', currentSrc: '', mode: 'quick' } });
-  const [native] = lookUps(chrome);
-  await answer(native, 0, { ok: false, error: { kind: 'lookup_failed', message: 'cancelled' } });
+  await openCard(chrome, { message: { type: 'open', currentSrc: '', mode: 'list' } });
   const add = lastNative(chrome).posted[0];
   assert.equal(add.type, 'add');
   assert.equal('choice_id' in add, false);
+});
+
+test('a plain file shows its name, type and size before anything is added', async () => {
+  const { chrome, video } = install();
+  await settle();
+  headers(chrome, streamResponse());
+  await video.caughtFor(7);
+  const card = await openCard(chrome, { message: { type: 'open', currentSrc: 'https://cdn.example.com/movie.mp4', mode: 'list' } });
+  const [first] = views(card);
+  assert.equal(first.phase, 'confirm');
+  assert.deepEqual(first.file, { name: 'movie.mp4', container: 'MP4', size_bytes: 5 * MiB });
+  assert.equal(chrome.state.nativePorts.length, 0, 'nothing sent to rustdm');
+  card.deliver({ type: 'confirm' });
+  await settle();
+  const add = lastNative(chrome).posted[0];
+  assert.equal(add.type, 'add');
+  assert.equal(add.url, 'https://cdn.example.com/movie.mp4');
+});
+
+test('a plain file the browser gave no size for shows none', async () => {
+  const { chrome } = install();
+  const card = await openCard(chrome, { message: { type: 'open', currentSrc: 'https://cdn.e.com/clips/My%20clip.webm', mode: 'list' } });
+  assert.deepEqual(views(card)[0].file, { name: 'My clip.webm', container: 'WEBM' });
 });
 
 test('a list open with an answer shows the list at once', async () => {
@@ -672,7 +683,7 @@ test('a list open with an answer shows the list at once', async () => {
   const card = await openCard(chrome, { message: { type: 'open', currentSrc: '', mode: 'list' } });
   assert.equal(views(card)[0].phase, 'choosing');
   assert.equal(views(card)[0].choices.length, 2);
-  assert.deepEqual(lastNative(chrome).posted, [], 'nothing added yet');
+  assert.equal(chrome.state.nativePorts.length, 1, 'nothing added yet: only the lookup');
   card.deliver({ type: 'choose', choiceId: '720-mp4' });
   await settle();
   assert.equal(lastNative(chrome).posted[0].choice_id, '720-mp4');

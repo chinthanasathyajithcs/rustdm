@@ -300,10 +300,35 @@ test('a list left open gives up after ten minutes', () => {
 
 const answer = { title: 'Angel One', duration_secs: 60, choices, default: 1 };
 
-test('a quick start adds with the choice', () => {
-  const { state, effects } = startFlow('page', T0, { choiceId: '720-mp4' });
-  assert.equal(state.phase, 'sending');
-  assert.deepEqual(effects, [{ type: 'add', choiceId: '720-mp4' }, { type: 'view', view: { phase: 'looking' } }]);
+// A plain file has one quality: the card shows what it is, and nothing is
+// added until Download is pressed.
+const file = { name: 'movie.mp4', container: 'MP4', size_bytes: 5 * 1024 * 1024 };
+
+test('a plain file shows its info and waits for Download', () => {
+  const { state, effects } = startFlow('file', T0, { file });
+  assert.equal(state.phase, 'confirm');
+  assert.deepEqual(effects, [{ type: 'view', view: { phase: 'confirm', file } }]);
+});
+
+test('Download on a plain file adds it, once', () => {
+  const { state } = startFlow('file', T0, { file });
+  const pressed = flowStep(state, { type: 'confirm', now: T0 + 5000 });
+  assert.equal(pressed.state.phase, 'sending');
+  assert.equal(pressed.state.lookingSince, T0 + 5000);
+  assert.deepEqual(pressed.effects, [{ type: 'add' }, { type: 'view', view: { phase: 'looking' } }]);
+  assert.deepEqual(flowStep(pressed.state, { type: 'confirm', now: T0 + 6000 }).effects, [], 'a second press does nothing');
+});
+
+test('a waiting file card asks rustdm nothing and never gives up', () => {
+  const { state } = startFlow('file', T0, { file });
+  const later = flowStep(state, { type: 'tick', now: T0 + CHOOSING_LIMIT_MS * 2 });
+  assert.deepEqual(later.effects, []);
+  assert.equal(later.state.phase, 'confirm');
+});
+
+test('confirm means nothing outside a file card', () => {
+  const { state } = startFlow('page', T0, { answer });
+  assert.deepEqual(flowStep(state, { type: 'confirm', now: T0 }).effects, []);
 });
 
 test('a start from an answer lists at once and asks nothing', () => {
