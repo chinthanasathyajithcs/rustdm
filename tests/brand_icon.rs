@@ -17,13 +17,25 @@ fn ico_has_the_ten_png_sizes() {
     let mut sizes = Vec::new();
     for i in 0..count {
         let entry = &ico[6 + i * 16..6 + (i + 1) * 16];
-        let width = if entry[0] == 0 { 256 } else { u32::from(entry[0]) };
-        let height = if entry[1] == 0 { 256 } else { u32::from(entry[1]) };
+        let width = if entry[0] == 0 {
+            256
+        } else {
+            u32::from(entry[0])
+        };
+        let height = if entry[1] == 0 {
+            256
+        } else {
+            u32::from(entry[1])
+        };
         assert_eq!(width, height, "entry {i} is square");
         let len = u32::from_le_bytes(entry[8..12].try_into().unwrap()) as usize;
         let offset = u32::from_le_bytes(entry[12..16].try_into().unwrap()) as usize;
         assert!(offset + len <= ico.len(), "entry {i} fits in the file");
-        assert_eq!(&ico[offset..offset + 8], &PNG_SIGNATURE, "entry {i} is a PNG");
+        assert_eq!(
+            &ico[offset..offset + 8],
+            &PNG_SIGNATURE,
+            "entry {i} is a PNG"
+        );
         sizes.push(width);
     }
     assert_eq!(sizes, [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]);
@@ -36,7 +48,10 @@ fn svgs_are_the_metal_tile() {
         assert!(svg.contains("id=\"gun\""), "{path} has the gunmetal tile");
         assert!(svg.contains("id=\"chrome\""), "{path} has the chrome rim");
         for old in OLD_CRAB_COLOURS {
-            assert!(!svg.contains(old), "{path} still has the old crab colour {old}");
+            assert!(
+                !svg.contains(old),
+                "{path} still has the old crab colour {old}"
+            );
         }
     }
 }
