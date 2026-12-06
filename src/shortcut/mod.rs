@@ -41,6 +41,9 @@ pub struct Target {
     pub exe: PathBuf,
     /// The folder the dashboard starts in: the one holding `rdm.exe`.
     pub working_dir: PathBuf,
+    /// The console host the shortcut runs `exe` in, so the dashboard gets a
+    /// window and a taskbar button of its own.
+    pub host: PathBuf,
 }
 
 impl Target {
@@ -52,7 +55,28 @@ impl Target {
         Target {
             exe: exe.to_path_buf(),
             working_dir,
+            host: crate::console::this_host_exe(),
         }
+    }
+
+    /// The shortcut's arguments: the console host runs this command line.
+    pub fn arguments(&self) -> String {
+        format!("\"{}\"", self.exe.display())
+    }
+}
+
+/// What a shortcut with this path and these arguments opens, and whether it
+/// opens it in a window of its own (through the console host).
+pub fn opened_exe(path: &Path, arguments: &str) -> (PathBuf, bool) {
+    // Split on both slashes: the path is a Windows one, read on any system in tests.
+    let text = path.to_string_lossy();
+    let name = text.rsplit(['\\', '/']).next().unwrap_or_default();
+    let through_host = name.eq_ignore_ascii_case("conhost.exe");
+    if through_host {
+        let exe = arguments.trim().trim_matches('"');
+        (PathBuf::from(exe), true)
+    } else {
+        (path.to_path_buf(), false)
     }
 }
 
@@ -64,6 +88,8 @@ pub struct Found {
     /// `None` when there is no shortcut there; otherwise what it points at,
     /// which is empty if Windows could not read the shortcut.
     pub points_to: Option<PathBuf>,
+    /// It opens rdm through the console host, in a window of its own.
+    pub own_window: bool,
 }
 
 /// The shortcut file inside a place's folder.
@@ -79,6 +105,11 @@ pub fn describe(found: &Found, this_exe: &Path) -> String {
         Some(target) if target.as_os_str().is_empty() => {
             format!("{place}: {} (cannot be read)", found.link.display())
         }
+        Some(target) if target == this_exe && !found.own_window => format!(
+            "{place}: {} -> {} (opens in a terminal tab; run `rdm shortcut install` to give it its own window)",
+            found.link.display(),
+            target.display()
+        ),
         Some(target) if target == this_exe => {
             format!("{place}: {} -> {}", found.link.display(), target.display())
         }
@@ -188,7 +219,49 @@ mod tests {
             place: Place::Desktop,
             link: PathBuf::from("D/rustdm.lnk"),
             points_to: points_to.map(PathBuf::from),
+            own_window: true,
         }
+    }
+
+    #[test]
+    fn the_shortcut_opens_rdm_in_the_console_host_with_rdms_icon() {
+        let target = Target::for_exe(Path::new(r"C:\rustdm\rdm.exe"));
+        assert_eq!(
+            target.host.file_name().unwrap().to_ascii_lowercase(),
+            "conhost.exe"
+        );
+        assert_eq!(target.arguments(), r#""C:\rustdm\rdm.exe""#);
+    }
+
+    #[test]
+    fn a_shortcut_through_the_console_host_names_the_rdm_it_runs() {
+        assert_eq!(
+            opened_exe(
+                Path::new(r"C:\Windows\System32\CONHOST.EXE"),
+                r#""C:\rustdm\rdm.exe""#
+            ),
+            (PathBuf::from(r"C:\rustdm\rdm.exe"), true)
+        );
+        assert_eq!(
+            opened_exe(Path::new(r"C:\rustdm\rdm.exe"), ""),
+            (PathBuf::from(r"C:\rustdm\rdm.exe"), false),
+            "an older shortcut opens rdm straight"
+        );
+    }
+
+    #[test]
+    fn status_points_out_an_older_shortcut_without_its_own_window() {
+        let old = Found {
+            own_window: false,
+            ..found(Some("C/rdm.exe"))
+        };
+        let line = describe(&old, Path::new("C/rdm.exe"));
+        assert!(
+            line.ends_with(
+                "(opens in a terminal tab; run `rdm shortcut install` to give it its own window)"
+            ),
+            "{line}"
+        );
     }
 
     #[test]

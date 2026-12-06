@@ -33,6 +33,20 @@ fn processes_on_console() -> u32 {
     0
 }
 
+/// Windows' classic console host. The dashboard opens through it so its window
+/// is rdm's own, with rustdm's icon on the taskbar; inside Windows Terminal the
+/// taskbar shows the terminal's icon instead. `system_root` is `%SystemRoot%`.
+pub fn host_exe(system_root: Option<&std::ffi::OsStr>) -> std::path::PathBuf {
+    std::path::Path::new(system_root.unwrap_or(std::ffi::OsStr::new(r"C:\Windows")))
+        .join("System32")
+        .join("conhost.exe")
+}
+
+/// `host_exe` for this machine.
+pub fn this_host_exe() -> std::path::PathBuf {
+    host_exe(std::env::var_os("SystemRoot").as_deref())
+}
+
 /// Ask for Enter and wait for it (or for the input to end).
 pub fn wait_for_enter(input: &mut impl BufRead, output: &mut impl Write) {
     let _ = write!(output, "Press Enter to close this window.");
@@ -48,6 +62,23 @@ pub fn pause_before_closing() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_console_host_lives_in_system32() {
+        let root = std::ffi::OsStr::new(r"D:\Win");
+        assert_eq!(
+            host_exe(Some(root)),
+            std::path::Path::new(r"D:\Win")
+                .join("System32")
+                .join("conhost.exe")
+        );
+        assert_eq!(
+            host_exe(None),
+            std::path::Path::new(r"C:\Windows")
+                .join("System32")
+                .join("conhost.exe")
+        );
+    }
 
     #[test]
     fn only_a_console_rdm_has_to_itself_is_its_own_window() {
