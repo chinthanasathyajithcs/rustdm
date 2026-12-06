@@ -9,6 +9,7 @@ pub mod dialogs;
 pub mod format;
 pub mod open_folder;
 pub mod paste;
+pub mod prefs;
 pub mod runtime;
 pub mod screens;
 pub mod state;
