@@ -253,6 +253,32 @@ async fn the_add_dialog_adds_with_the_daemon_defaults() {
 }
 
 #[tokio::test]
+async fn a_folder_link_in_the_add_dialog_says_why_and_the_dialog_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let (endpoint, mut client) = serve_into(dir.path()).await;
+    let (events, dashboard) = start_dashboard(&endpoint);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let link = "https://drive.google.com/drive/folders/1folderOrFile_00000";
+    events.send(key(KeyCode::Char('a'))).await.unwrap();
+    events.send(Event::Paste(link.to_string())).await.unwrap();
+    events.send(key(KeyCode::Enter)).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    // Closing the events ends the dashboard with its last screen.
+    drop(events);
+    let terminal = tokio::time::timeout(WAIT_TIMEOUT, dashboard)
+        .await
+        .expect("dashboard did not quit")
+        .unwrap();
+    let text = screen_text(&terminal);
+    assert!(
+        text.contains("Folders can be downloaded through Claude"),
+        "{text}"
+    );
+    assert!(text.contains(link), "{text}");
+    assert!(client.list().await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn stopping_the_daemon_from_the_tui_pauses_downloads() {
     let mock = TestServer::start(
         pattern_bytes(4 * 1024 * 1024),

@@ -212,9 +212,12 @@ fn utc_date_str() -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-fn resolve_output(req: &DownloadRequest, probe: &Probe) -> PathBuf {
+/// The most numbers tried for a name that is taken.
+const MAX_NAME_TRIES: u32 = 10_000;
+
+fn resolve_output(req: &DownloadRequest, probe: &Probe) -> Result<PathBuf, Error> {
     let base_name = match &req.file_name {
-        Some(name) => name.clone(),
+        Some(name) => template::with_zip_ending(name, &probe.final_url),
         None => template::pick_name(probe.content_disposition.as_deref(), &probe.final_url),
     };
     let host = probe.final_url.host_str().unwrap_or("").to_string();
@@ -236,7 +239,13 @@ fn resolve_output(req: &DownloadRequest, probe: &Probe) -> PathBuf {
         let part = part_path(&candidate);
 
         if !candidate.exists() && !part.exists() {
-            return candidate;
+            return Ok(candidate);
+        }
+        if collision_counter >= MAX_NAME_TRIES {
+            return Err(Error::Io(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!("no free name for {}", candidate.display()),
+            )));
         }
 
         collision_counter += 1;
@@ -253,7 +262,7 @@ pub async fn download(client: &reqwest::Client, req: DownloadRequest) -> Result<
     if probe_result.is_hls_playlist() {
         return Err(Error::Playlist);
     }
-    let final_path = resolve_output(&req, &probe_result);
+    let final_path = resolve_output(&req, &probe_result)?;
     *req.progress.output.lock().unwrap() = Some(final_path.clone());
     let part_p = part_path(&final_path);
     let state_p = state::state_path(&final_path);

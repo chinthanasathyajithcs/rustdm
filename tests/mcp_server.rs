@@ -4,6 +4,7 @@
 use rmcp::model::CallToolRequestParams;
 use rmcp::service::RunningService;
 use rmcp::{RoleClient, ServiceExt};
+use rustdm::cloud::CloudHosts;
 use rustdm::daemon::queue_store::QueueStore;
 use rustdm::daemon::{DaemonCore, DaemonServer};
 use rustdm::ipc::protocol::{AddDownloadParams, AddedBy, SetDefaultsParams};
@@ -45,6 +46,22 @@ async fn world() -> World {
 
 /// `world()`, with the home-network rule on when `local_rule` is set.
 async fn world_with(local_rule: bool) -> World {
+    world_of(local_rule, None).await
+}
+
+/// `world()`, with Google Drive and Dropbox at `sites`.
+async fn cloud_world(sites: &TestServer) -> World {
+    let hosts = CloudHosts {
+        drive_files: sites.url(),
+        drive_folders: sites.url(),
+        dropbox: sites.url(),
+        sign_in: "localhost".to_string(),
+        ..CloudHosts::default()
+    };
+    world_of(false, Some(hosts)).await
+}
+
+async fn world_of(local_rule: bool, hosts: Option<CloudHosts>) -> World {
     let data = tempfile::tempdir().unwrap();
     let folder = tempfile::tempdir().unwrap();
     let core = DaemonCore::with_store(QueueStore::in_dir(data.path())).unwrap();
@@ -52,6 +69,10 @@ async fn world_with(local_rule: bool) -> World {
         core
     } else {
         core.allowing_local_network()
+    };
+    let core = match hosts {
+        Some(hosts) => core.with_cloud_hosts(hosts),
+        None => core,
     };
     core.set_defaults(SetDefaultsParams {
         folder: Some(folder.path().to_path_buf()),
@@ -472,7 +493,7 @@ async fn links_rustdm_will_not_add_get_a_hint_and_the_others_go_on() {
         json!({ "links": [
             at(&s, "/page"),
             at(&s, "/private.zip"),
-            "https://drive.google.com/drive/folders/1AbC",
+            "https://1drv.ms/f/s!Abc",
             "ftp://example.com/x.zip",
             at(&s, "/a.bin"),
         ] }),
@@ -493,7 +514,7 @@ async fn links_rustdm_will_not_add_get_a_hint_and_the_others_go_on() {
     assert!(lines[1].contains("Ask the user"), "{}", lines[1]);
     assert!(!lines[1].contains("AI side"), "{}", lines[1]);
     assert!(
-        lines[2].contains("Cloud folders aren't supported yet."),
+        lines[2].contains("OneDrive links aren't supported yet."),
         "{}",
         lines[2]
     );
@@ -872,4 +893,419 @@ async fn claude_gets_rustdms_name_and_crab_icon() {
     let icons = me.icons.unwrap_or_default();
     assert_eq!(icons.len(), 2);
     assert!(icons[0].src.starts_with("data:image/png;base64,"));
+}
+
+// ---- Google Drive and Dropbox (spec MCP1b) ----
+
+fn drive_id(n: usize) -> String {
+    format!("1folderOrFile_{n:05}")
+}
+
+fn drive_file(n: usize) -> String {
+    format!("https://drive.google.com/file/d/{}/view", drive_id(n))
+}
+
+fn drive_folder(n: usize) -> String {
+    format!("https://drive.google.com/drive/folders/{}", drive_id(n))
+}
+
+fn html(title: &str) -> Route {
+    Route::ok(format!("<title>{title}</title>")).with_header("Content-Type", "text/html")
+}
+
+fn named(len: u64, name: &str) -> Route {
+    Route::ok(pattern_bytes(len)).with_header(
+        "Content-Disposition",
+        &format!("attachment; filename=\"{name}\""),
+    )
+}
+
+/// Serve Drive file `n` as `route`, however it is asked for.
+fn serve_file(s: &TestServer, n: usize, route: Route) {
+    let asked = format!("/download?id={}&export=download", drive_id(n));
+    s.set_route(&asked, route.clone());
+    s.set_route(&format!("{asked}&confirm=t"), route);
+}
+
+/// Serve Drive file `n` behind Google's virus-scan warning.
+fn serve_unscanned(s: &TestServer, n: usize, route: Route) {
+    serve_file(s, n, route);
+    let asked = format!("/download?id={}&export=download", drive_id(n));
+    s.set_route(&asked, html("Google Drive - Virus scan warning"));
+}
+
+/// Serve Drive folder `n` with these (link, name) entries.
+fn serve_folder(s: &TestServer, n: usize, name: &str, entries: &[(String, String)]) {
+    let rows: String = entries
+        .iter()
+        .map(|(href, name)| {
+            format!("<div class=\"flip-entry\"><a href=\"{href}\"><div class=\"flip-entry-title\">{name}</div></a></div>")
+        })
+        .collect();
+    s.set_route(
+        &format!("/embeddedfolderview?id={}", drive_id(n)),
+        Route::ok(format!(
+            "<title>{name}</title><div class=\"flip-entries\">{rows}</div>"
+        ))
+        .with_header("Content-Type", "text/html"),
+    );
+}
+
+/// Drive files 100, 101, … named f0.bin, f1.bin, … of 1 KiB each, in folder 0.
+fn serve_flat_folder(s: &TestServer, name: &str, files: usize) {
+    let entries: Vec<(String, String)> = (0..files)
+        .map(|n| (drive_file(100 + n), format!("f{n}.bin")))
+        .collect();
+    for n in 0..files {
+        serve_file(s, 100 + n, named(1024, &format!("f{n}.bin")));
+    }
+    serve_folder(s, 0, name, &entries);
+}
+
+#[tokio::test]
+async fn a_drive_file_downloads_and_says_it_was_not_scanned() {
+    let s = sites().await;
+    let w = cloud_world(&s).await;
+    serve_unscanned(&s, 1, named(4096, "big.iso"));
+    let reply = download(&w, json!({ "links": [drive_file(1)] })).await;
+    assert!(reply.text.contains("big.iso · 4.0 KiB"), "{}", reply.text);
+    assert!(
+        reply.text.contains("Google hasn't scanned it for viruses."),
+        "{}",
+        reply.text
+    );
+    wait_done(&w.core, "dl_1").await;
+    assert!(w.folder.path().join("big.iso").exists());
+
+    serve_file(&s, 2, named(512, "small.txt"));
+    let reply = download(&w, json!({ "links": [drive_file(2)] })).await;
+    assert!(!reply.text.contains("viruses"), "{}", reply.text);
+}
+
+#[tokio::test]
+async fn a_dropbox_folder_is_one_zip_that_cannot_resume() {
+    let s = sites().await;
+    let w = cloud_world(&s).await;
+    s.set_route("/scl/fo/k1/h1", named(4096, "Photos.zip").ignoring_range());
+    let reply = download(
+        &w,
+        json!({ "links": ["https://www.dropbox.com/scl/fo/k1/h1?rlkey=r&dl=0"] }),
+    )
+    .await;
+    assert!(reply.text.contains("can't resume"), "{}", reply.text);
+    wait_done(&w.core, "dl_1").await;
+    assert!(w.folder.path().join("Photos.zip").exists());
+}
+
+#[tokio::test]
+async fn cloud_links_that_cannot_be_downloaded_say_what_to_do() {
+    let s = sites().await;
+    let w = cloud_world(&s).await;
+    let port = s.url().port().unwrap();
+    s.set_route("/signin", html("Sign in"));
+    let private =
+        Route::status(302).with_header("Location", &format!("http://localhost:{port}/signin"));
+    serve_file(&s, 1, private);
+    serve_file(&s, 2, html("Google Drive - Quota exceeded"));
+    let doc = "https://docs.google.com/document/d/1googleDocument/edit";
+    for (link, wanted) in [
+        (drive_file(1), "This link needs a sign-in, and"),
+        (drive_file(2), "Google is limiting downloads of this file."),
+        (drive_file(3), "This link doesn't open any more."),
+        (doc.to_string(), "This is a Google Doc, not a file."),
+        (
+            "https://1drv.ms/f/s!Abc".to_string(),
+            "OneDrive links aren't supported yet.",
+        ),
+    ] {
+        let reply = download(&w, json!({ "links": [link] })).await;
+        let expected = format!("{link} → not added: {wanted}");
+        assert!(reply.text.starts_with(&expected), "{}", reply.text);
+        let reply = call(&w.claude, "check_link", json!({ "link": link })).await;
+        assert!(reply.text.starts_with(wanted), "{}", reply.text);
+    }
+    assert!(w.core.list_downloads().is_empty());
+}
+
+#[tokio::test]
+async fn check_link_lists_a_folder_and_adds_nothing() {
+    let s = sites().await;
+    let w = cloud_world(&s).await;
+    serve_flat_folder(&s, "Lectures", 120);
+    let reply = call(&w.claude, "check_link", json!({ "link": drive_folder(0) })).await;
+    assert!(
+        reply.text.starts_with("A folder: Lectures, 120 files."),
+        "{}",
+        reply.text
+    );
+    let files = reply.text.lines().filter(|l| l.ends_with(".bin")).count();
+    assert_eq!(files, 100);
+    assert!(reply.text.contains("… and 20 more"), "{}", reply.text);
+    assert_eq!(reply.data["folder"]["files"].as_array().unwrap().len(), 120);
+    assert!(w.core.list_downloads().is_empty());
+}
+
+#[tokio::test]
+async fn a_folders_subfolders_and_skipped_files_are_named() {
+    let s = sites().await;
+    let w = cloud_world(&s).await;
+    let doc = "https://docs.google.com/document/d/1googleDocument/edit".to_string();
+    serve_folder(
+        &s,
+        0,
+        "Lec\ntures",
+        &[
+            (drive_folder(1), "Week 1".to_string()),
+            (doc, "Syllabus".to_string()),
+        ],
+    );
+    serve_folder(&s, 1, "Week 1", &[(drive_file(5), "notes.pdf".to_string())]);
+    let reply = call(&w.claude, "check_link", json!({ "link": drive_folder(0) })).await;
+    assert_eq!(
+        reply.text,
+        "A folder: Lectures, 1 file in 1 subfolder.\nWeek 1/notes.pdf\nSkipped (not files rustdm can download): Syllabus"
+    );
+}
+
+#[tokio::test]
+async fn a_small_folder_downloads_with_its_subfolders() {
+    let s = sites().await;
+    let w = cloud_world(&s).await;
+    serve_folder(
+        &s,
+        0,
+        "Lectures",
+        &[
+            (drive_folder(1), "Week 1".to_string()),
+            (drive_file(10), "intro.pdf".to_string()),
+        ],
+    );
+    serve_folder(
+        &s,
+        1,
+        "Week 1",
+        &[(drive_file(11), "notes.pdf".to_string())],
+    );
+    serve_file(&s, 10, named(1024, "intro.pdf"));
+    serve_unscanned(&s, 11, named(2048, "notes.pdf"));
+    let reply = download(&w, json!({ "links": [drive_folder(0)] })).await;
+    assert!(!reply.is_error, "{}", reply.text);
+    let first = reply.text.lines().next().unwrap();
+    assert!(
+        first.starts_with("Lectures: 2 files added") && first.contains("3.0 KiB in all"),
+        "{first}"
+    );
+    assert!(
+        reply
+            .text
+            .contains("Google hasn't scanned these for viruses: Week 1/notes.pdf"),
+        "{}",
+        reply.text
+    );
+    for id in ["dl_1", "dl_2"] {
+        wait_done(&w.core, id).await;
+        let added = w.core.get_status(id).unwrap();
+        assert_eq!(added.added_by, Some(rustdm::ipc::protocol::AddedBy::Ai));
+    }
+    let folder = w.folder.path().join("Lectures");
+    assert!(folder.join("intro.pdf").exists());
+    assert!(folder.join("Week 1").join("notes.pdf").exists());
+}
+
+#[tokio::test]
+async fn a_taken_folder_name_gets_a_number_and_subfolder_renames_it() {
+    let s = sites().await;
+    let w = cloud_world(&s).await;
+    serve_flat_folder(&s, "Lectures", 1);
+    std::fs::create_dir(w.folder.path().join("Lectures")).unwrap();
+    download(&w, json!({ "links": [drive_folder(0)] })).await;
+    wait_done(&w.core, "dl_1").await;
+    assert!(w.folder.path().join("Lectures (2)").join("f0.bin").exists());
+
+    download(
+        &w,
+        json!({ "links": [drive_folder(0)], "subfolder": "Mine" }),
+    )
+    .await;
+    wait_done(&w.core, "dl_2").await;
+    assert!(w.folder.path().join("Mine").join("f0.bin").exists());
+}
+
+#[tokio::test]
+async fn a_big_folder_adds_nothing_and_asks_then_all_or_some() {
+    let s = sites().await;
+    let w = cloud_world(&s).await;
+    serve_flat_folder(&s, "Lectures", 21);
+    let reply = download(&w, json!({ "links": [drive_folder(0)] })).await;
+    assert!(
+        reply
+            .text
+            .starts_with("Lectures has 21 files, so nothing was added yet."),
+        "{}",
+        reply.text
+    );
+    assert!(
+        reply
+            .text
+            .contains("Ask the user: all of them, or only some?"),
+        "{}",
+        reply.text
+    );
+    assert!(reply.text.contains("f20.bin"), "{}", reply.text);
+    assert!(w.core.list_downloads().is_empty());
+
+    let some = json!({ "links": [drive_folder(0)], "files": ["f3.bin", "f4.bin"] });
+    download(&w, some).await;
+    assert_eq!(w.core.list_downloads().len(), 2);
+
+    let reply = download(
+        &w,
+        json!({ "links": [drive_folder(0)], "files": ["f3.bin", "nope.bin"] }),
+    )
+    .await;
+    assert!(
+        reply.text.contains("Not in this folder: nope.bin."),
+        "{}",
+        reply.text
+    );
+    assert_eq!(w.core.list_downloads().len(), 2);
+
+    for id in ["dl_1", "dl_2"] {
+        wait_done(&w.core, id).await;
+    }
+    let reply = download(&w, json!({ "links": [drive_folder(0)], "all": true })).await;
+    assert!(
+        reply.text.starts_with("Lectures: 21 files added"),
+        "{}",
+        reply.text
+    );
+}
+
+#[tokio::test]
+async fn a_folder_goes_alone_and_all_and_files_need_one() {
+    let s = sites().await;
+    let w = cloud_world(&s).await;
+    serve_flat_folder(&s, "Lectures", 1);
+    for args in [
+        json!({ "links": [drive_folder(0), at(&s, "/a.bin")] }),
+        json!({ "links": [drive_folder(0), drive_folder(1)] }),
+        json!({ "links": [at(&s, "/a.bin")], "all": true }),
+        json!({ "links": [at(&s, "/a.bin")], "files": ["a.bin"] }),
+    ] {
+        let reply = download(&w, args.clone()).await;
+        assert!(reply.is_error, "{args}: {}", reply.text);
+        assert!(
+            reply.text.contains("Give a folder link on its own."),
+            "{}",
+            reply.text
+        );
+    }
+    assert!(w.core.list_downloads().is_empty());
+}
+
+#[tokio::test]
+async fn one_file_that_fails_does_not_stop_the_rest() {
+    let s = sites().await;
+    let w = cloud_world(&s).await;
+    serve_flat_folder(&s, "Lectures", 3);
+    serve_file(&s, 101, html("Google Drive - Quota exceeded"));
+    let reply = download(&w, json!({ "links": [drive_folder(0)] })).await;
+    assert!(
+        reply.text.starts_with("Lectures: 2 files added"),
+        "{}",
+        reply.text
+    );
+    assert!(reply.text.contains("1 not added"), "{}", reply.text);
+    assert!(
+        reply
+            .text
+            .contains("f1.bin → not added: Google is limiting downloads"),
+        "{}",
+        reply.text
+    );
+}
+
+#[tokio::test]
+async fn checks_that_turn_to_429_are_named_and_the_call_ends() {
+    let s = sites().await;
+    let w = cloud_world(&s).await;
+    serve_flat_folder(&s, "Lectures", 3);
+    serve_file(&s, 102, Route::status(429));
+    let reply = tokio::time::timeout(
+        Duration::from_secs(60),
+        download(&w, json!({ "links": [drive_folder(0)] })),
+    )
+    .await
+    .expect("the call ends");
+    assert!(
+        reply.text.starts_with("Lectures: 2 files added"),
+        "{}",
+        reply.text
+    );
+    assert!(reply.text.contains("f2.bin → not added:"), "{}", reply.text);
+}
+
+#[tokio::test]
+async fn the_same_folder_again_while_running_adds_nothing() {
+    let s = sites().await;
+    let w = cloud_world(&s).await;
+    serve_folder(&s, 0, "Lectures", &[(drive_file(10), "a.bin".to_string())]);
+    serve_file(&s, 10, named(1 << 20, "a.bin").throttled(2000));
+    download(&w, json!({ "links": [drive_folder(0)] })).await;
+    let start = std::time::Instant::now();
+    while !w.folder.path().join("Lectures").exists() {
+        assert!(start.elapsed() < Duration::from_secs(10));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let reply = download(&w, json!({ "links": [drive_folder(0)] })).await;
+    assert!(
+        reply.text.contains("already being downloaded"),
+        "{}",
+        reply.text
+    );
+    assert_eq!(w.core.list_downloads().len(), 1);
+    assert!(!w.folder.path().join("Lectures (2)").exists());
+}
+
+#[tokio::test]
+async fn a_shared_folder_outside_the_download_folder_waits_for_each_file() {
+    let s = sites().await;
+    let w = cloud_world(&s).await;
+    serve_flat_folder(&s, "Lectures", 2);
+    let outside = tempfile::tempdir().unwrap();
+    let reply = download(
+        &w,
+        json!({ "links": [drive_folder(0)], "folder": outside.path() }),
+    )
+    .await;
+    let waits: Vec<&str> = reply
+        .text
+        .lines()
+        .filter(|l| l.contains("the user's OK"))
+        .collect();
+    assert_eq!(waits.len(), 1, "{}", reply.text);
+    assert!(
+        waits[0].contains("dl_1, dl_2") && waits[0].contains("call allow_download"),
+        "{}",
+        waits[0]
+    );
+    for d in w.core.list_downloads() {
+        assert_eq!(d.status, rustdm::ipc::protocol::DownloadStatus::Waiting);
+    }
+    assert!(!outside.path().join("Lectures").exists());
+}
+
+#[tokio::test]
+async fn a_folder_that_cannot_be_listed_adds_nothing_and_says_why() {
+    let s = sites().await;
+    let w = cloud_world(&s).await;
+    let reply = download(&w, json!({ "links": [drive_folder(0)] })).await;
+    assert!(
+        reply
+            .text
+            .contains("not added: This link doesn't open any more."),
+        "{}",
+        reply.text
+    );
+    assert!(w.core.list_downloads().is_empty());
 }

@@ -1,9 +1,7 @@
-//! Where a `download` call's files go (spec MCP1, 5.4 step 3), and which links
-//! are cloud folders rustdm cannot open yet.
+//! Where a `download` call's files go (spec MCP1, 5.4 step 3).
 
 use crate::template::sanitize_component;
 use std::path::{Path, PathBuf};
-use url::Url;
 
 /// The name of a batch folder when Claude gives none.
 pub const DEFAULT_BATCH_NAME: &str = "rustdm downloads";
@@ -34,23 +32,6 @@ pub fn folder_name(subfolder: Option<&str>) -> String {
         DEFAULT_BATCH_NAME.to_string()
     } else {
         safe
-    }
-}
-
-/// A shared Google Drive, Dropbox or OneDrive folder (MCP1b opens these).
-pub fn is_cloud_folder(url: &Url) -> bool {
-    let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
-    let path = url.path();
-    match host.as_str() {
-        "drive.google.com" => path.contains("/folders/"),
-        "www.dropbox.com" | "dropbox.com" => {
-            path.starts_with("/scl/fo/") || path.starts_with("/sh/")
-        }
-        "1drv.ms" => path.starts_with("/f/"),
-        "onedrive.live.com" => {
-            path.contains("/folders") || url.query_pairs().any(|(k, _)| k == "id")
-        }
-        _ => false,
     }
 }
 
@@ -92,28 +73,6 @@ mod tests {
             let name = found.file_name().unwrap().to_string_lossy().to_string();
             assert!(!name.contains(['/', '\\', ':']), "{raw} -> {name}");
             assert_ne!(name.to_ascii_uppercase(), "CON", "{raw}");
-        }
-    }
-
-    #[test]
-    fn cloud_folders_are_told_apart_from_files() {
-        let yes = [
-            "https://drive.google.com/drive/folders/1AbC?usp=sharing",
-            "https://www.dropbox.com/scl/fo/abc/xyz?dl=0",
-            "https://www.dropbox.com/sh/abc/xyz",
-            "https://1drv.ms/f/s!Abc",
-            "https://onedrive.live.com/?id=ABC%21123",
-        ];
-        let no = [
-            "https://drive.google.com/file/d/1AbC/view",
-            "https://www.dropbox.com/scl/fi/abc/report.pdf?dl=0",
-            "https://example.com/folders/a.zip",
-        ];
-        for link in yes {
-            assert!(is_cloud_folder(&Url::parse(link).unwrap()), "{link}");
-        }
-        for link in no {
-            assert!(!is_cloud_folder(&Url::parse(link).unwrap()), "{link}");
         }
     }
 }
