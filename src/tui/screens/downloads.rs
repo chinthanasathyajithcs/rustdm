@@ -7,7 +7,6 @@ use crate::tui::dialogs::confirm::ConfirmDialog;
 use crate::tui::dialogs::quality::QualityDialog;
 use crate::tui::dialogs::speed::SpeedDialog;
 use crate::tui::dialogs::Dialog;
-use crate::tui::prefs::{self, DashboardPrefs};
 use crate::tui::screens::hit;
 use crate::tui::state::{App, Button, DetailsLayout, Tab};
 use crate::tui::theme;
@@ -138,7 +137,7 @@ fn handle_mouse(app: &mut App, mouse: &MouseEvent) -> Option<Action> {
         }
         MouseEventKind::Up(MouseButton::Left) if app.dragging_split => {
             app.dragging_split = false;
-            save_prefs(app);
+            app.save_prefs("panel size");
             None
         }
         MouseEventKind::ScrollDown => {
@@ -320,19 +319,7 @@ fn resize_details(app: &mut App, rows: i32, save: bool) {
     details.shown = rows;
     app.details_rows = rows;
     if save {
-        save_prefs(app);
-    }
-}
-
-fn save_prefs(app: &mut App) {
-    let Some(path) = app.prefs_path.clone() else {
-        return;
-    };
-    let prefs = DashboardPrefs {
-        details_rows: Some(app.details_rows),
-    };
-    if let Err(e) = prefs::save(&path, &prefs) {
-        app.notify(format!("Couldn't save the panel size: {e}"), true);
+        app.save_prefs("panel size");
     }
 }
 
@@ -761,6 +748,25 @@ mod tests {
             crate::tui::prefs::load(&path).details_rows,
             Some(DETAILS_HEIGHT - 1)
         );
+    }
+
+    #[test]
+    fn a_new_panel_size_keeps_the_saved_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(crate::tui::prefs::FILE_NAME);
+        let mut app = sample_app();
+        app.prefs_path = Some(path.clone());
+        let window = crate::tui::window::WindowPlace {
+            left: 10,
+            top: 10,
+            width: 1000,
+            height: 700,
+            maximized: false,
+        };
+        app.window = Some(window);
+        draw(&mut app, 120, 40);
+        handle_event(&mut app, &key(KeyCode::Char(']')));
+        assert_eq!(crate::tui::prefs::load(&path).window, Some(window));
     }
 
     #[test]
