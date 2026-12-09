@@ -20,6 +20,8 @@ pub const CODE_OPERATION_IN_PROGRESS: i32 = -32004;
 pub const CODE_DUPLICATE_DOWNLOAD: i32 = -32005;
 /// An AI asked for a link the user already has; the data says where.
 pub const CODE_ALREADY_DOWNLOADED: i32 = -32006;
+/// `download.refresh_link` turned the new link down; the message says why.
+pub const CODE_REFRESH_REFUSED: i32 = -32007;
 
 // --- Storage & Filesystem Error Codes (-32020..-32039) ---
 pub const CODE_INSUFFICIENT_DISK_SPACE: i32 = -32020;
@@ -209,6 +211,11 @@ impl RpcError {
             "already downloaded".to_string(),
             serde_json::to_value(found).ok(),
         )
+    }
+
+    /// A plain sentence why a download can't take the new link.
+    pub fn refresh_refused(why: impl Into<String>) -> Self {
+        Self::new(CODE_REFRESH_REFUSED, why, None)
     }
 
     pub fn duplicate_download(url: &str, existing_id: &str) -> Self {
@@ -659,6 +666,16 @@ pub struct RefreshLinkParams {
     /// The AI app asking, as it named itself over MCP.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai_app: Option<String>,
+}
+
+/// What `download.refresh_link` did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefreshAnswer {
+    pub download: DownloadSummary,
+    /// The new link is on another site than the old one.
+    pub mirror: bool,
+    /// The download has a SHA-256 that is checked at the end.
+    pub checked: bool,
 }
 
 /// How the check of a finished file against the SHA-256 it came with went.

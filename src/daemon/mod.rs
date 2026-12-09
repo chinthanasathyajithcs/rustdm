@@ -12,6 +12,7 @@ mod link_check;
 pub mod log;
 pub mod queue_order;
 pub mod queue_store;
+pub mod refresh_link;
 mod saved_answers;
 pub mod seal;
 pub mod secrets;

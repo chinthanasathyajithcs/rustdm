@@ -107,6 +107,23 @@ pub fn load(path: &Path) -> Result<State, Error> {
     Ok(state)
 }
 
+/// Point a saved state at a new link for the same file: `url` and
+/// `final_url`, and, for another server, the version tag (`validator`) the
+/// resume checks against.
+pub fn rewrite_source(
+    path: &Path,
+    url: &str,
+    validator: Option<crate::probe::Validator>,
+) -> Result<(), Error> {
+    let mut state = load(path)?;
+    state.url = url.to_string();
+    state.final_url = url.to_string();
+    if let Some(validator) = validator {
+        state.validator = validator;
+    }
+    save_atomic(path, &state)
+}
+
 pub fn should_checkpoint(bytes_since_last: u64, since_last: Duration) -> bool {
     bytes_since_last >= CHECKPOINT_BYTES || since_last >= CHECKPOINT_INTERVAL
 }

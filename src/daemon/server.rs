@@ -39,6 +39,7 @@ async fn answer_look_up(core: &DaemonCore, req: RpcRequest) -> RpcResponse {
 }
 
 const LINK_CHECK_METHOD: &str = "link.check";
+const REFRESH_LINK_METHOD: &str = "download.refresh_link";
 
 /// One dashboard in `DaemonCore::dashboards`, for as long as it is alive.
 struct Watching(Arc<AtomicUsize>);
@@ -66,6 +67,20 @@ async fn answer_link_check(core: &DaemonCore, req: RpcRequest) -> RpcResponse {
             let answer_id = id.clone();
             let check = async move { respond(answer_id, core.check_link(params).await) };
             answer_guarded(id, check).await
+        }
+        Err(e) => RpcResponse::error(id, e),
+    }
+}
+
+/// `download.refresh_link` probes the new link: its own task, like `link.check`.
+async fn answer_refresh_link(core: &DaemonCore, req: RpcRequest) -> RpcResponse {
+    let id = req.id.clone();
+    match parse_params::<RefreshLinkParams>(req.params) {
+        Ok(params) => {
+            let core = core.clone();
+            let answer_id = id.clone();
+            let refresh = async move { respond(answer_id, core.refresh_link(params).await) };
+            answer_guarded(id, refresh).await
         }
         Err(e) => RpcResponse::error(id, e),
     }
@@ -284,6 +299,8 @@ impl DaemonServer {
                                                 answer_look_up(&client_core, req).await
                                             } else if req.method == LINK_CHECK_METHOD {
                                                 answer_link_check(&client_core, req).await
+                                            } else if req.method == REFRESH_LINK_METHOD {
+                                                answer_refresh_link(&client_core, req).await
                                             } else {
                                                 handle_off_thread(&client_core, req).await
                                             };

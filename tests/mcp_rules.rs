@@ -5,8 +5,8 @@ use rustdm::daemon::queue_store::QueueStore;
 use rustdm::daemon::DaemonCore;
 use rustdm::ipc::protocol::{
     AddDownloadParams, AddedBy, CancelDownloadParams, ChecksumState, DownloadStatus,
-    DownloadSummary, LinkCheckParams, LinkKind, SetDefaultsParams, WaitReason,
-    CODE_ALREADY_DOWNLOADED, CODE_INVALID_PARAMS,
+    DownloadSummary, LinkCheckParams, LinkKind, RefreshLinkParams, SetDefaultsParams, WaitReason,
+    CODE_ALREADY_DOWNLOADED, CODE_INVALID_PARAMS, CODE_REFRESH_REFUSED,
 };
 use rustdm::request_context::{ContextCookie, RequestContext};
 use rustdm::testing::{pattern_bytes, Mode, TestServer};
@@ -787,4 +787,218 @@ async fn a_browser_add_of_a_finished_link_downloads_as_today() {
         .add_download(add_params(&url, Some(s.folder.path().to_path_buf())))
         .unwrap();
     wait_for(&s.core, &again.id, DownloadStatus::Completed).await;
+}
+
+const BIG: u64 = 1024 * 1024;
+
+/// A big file served slowly (with ranges), so a test can pause it part way.
+async fn slow_big() -> TestServer {
+    TestServer::start(
+        pattern_bytes(BIG),
+        Mode::Throttle {
+            bytes_per_sec: 64 * 1024,
+        },
+    )
+    .await
+}
+
+/// A file of `len` bytes served fast, with ranges, at any path.
+async fn fast_big(len: u64) -> TestServer {
+    TestServer::start(pattern_bytes(len), Mode::Normal).await
+}
+
+/// Wait until part of the download is saved and its size is known. Progress
+/// only moves when the daemon's telemetry ticks, so tick it here.
+async fn some_saved(core: &DaemonCore, id: &str) {
+    let start = Instant::now();
+    loop {
+        core.tick_telemetry();
+        let d = core.get_status(id).unwrap();
+        if d.downloaded_bytes > 0 && d.total_bytes.is_some() {
+            return;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "{id} never started: {d:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// An AI download of `url`, paused once some of it is saved.
+async fn paused_part_way(s: &Setup, url: &str) -> DownloadSummary {
+    let added = s
+        .core
+        .add_download(ai_add(url, s.folder.path(), None))
+        .unwrap();
+    some_saved(&s.core, &added.id).await;
+    s.core.pause_download(&added.id).unwrap();
+    wait_for(&s.core, &added.id, DownloadStatus::Paused).await
+}
+
+fn refresh(id: &str, url: &str) -> RefreshLinkParams {
+    RefreshLinkParams {
+        id: id.to_string(),
+        new_url: url.to_string(),
+        ai_app: Some("test-app".to_string()),
+    }
+}
+
+/// `url` with its host written as `localhost`: another site to rustdm.
+fn on_localhost(url: &url::Url) -> String {
+    let mut other = url.clone();
+    other.set_host(Some("localhost")).unwrap();
+    other.to_string()
+}
+
+#[tokio::test]
+async fn a_paused_download_continues_from_a_new_link_on_the_same_site() {
+    let s = setup_allowing_local();
+    let old = slow_big().await;
+    let paused = paused_part_way(&s, old.url().join("/big.iso").unwrap().as_str()).await;
+    let new = fast_big(BIG).await;
+    let new_link = format!("{}?v=2", new.url().join("/big.iso").unwrap());
+    // Same host (127.0.0.1), another port: still the same site.
+    let answer = s
+        .core
+        .refresh_link(refresh(&paused.id, &new_link))
+        .await
+        .unwrap();
+    assert!(!answer.mirror);
+    let done = wait_for(&s.core, &paused.id, DownloadStatus::Completed).await;
+    let file = s.folder.path().join(&done.filename);
+    assert_eq!(std::fs::read(&file).unwrap(), pattern_bytes(BIG));
+    let ranged = new
+        .requests()
+        .iter()
+        .filter(|r| r.method == "GET")
+        .all(|r| r.range.is_some());
+    assert!(ranged, "{:?}", new.requests());
+}
+
+#[tokio::test]
+async fn a_mirror_with_another_etag_continues() {
+    let s = setup_allowing_local();
+    let old = slow_big().await;
+    let paused = paused_part_way(&s, old.url().join("/big.iso").unwrap().as_str()).await;
+    let mirror = fast_big(BIG).await;
+    mirror.set_etag("\"mirror\"");
+    let link = on_localhost(&mirror.url().join("/big.iso").unwrap());
+    let answer = s
+        .core
+        .refresh_link(refresh(&paused.id, &link))
+        .await
+        .unwrap();
+    assert!(answer.mirror);
+    let done = wait_for(&s.core, &paused.id, DownloadStatus::Completed).await;
+    let file = s.folder.path().join(&done.filename);
+    assert_eq!(std::fs::read(&file).unwrap(), pattern_bytes(BIG));
+}
+
+#[tokio::test]
+async fn the_same_site_with_another_etag_still_fails_as_changed() {
+    let s = setup_allowing_local();
+    let old = slow_big().await;
+    let paused = paused_part_way(&s, old.url().join("/big.iso").unwrap().as_str()).await;
+    let new = fast_big(BIG).await;
+    new.set_etag("\"v2\"");
+    let link = new.url().join("/big.iso").unwrap().to_string();
+    s.core
+        .refresh_link(refresh(&paused.id, &link))
+        .await
+        .unwrap();
+    let failed = wait_for(&s.core, &paused.id, DownloadStatus::Failed).await;
+    assert_eq!(
+        failed.error_message.as_deref(),
+        Some("server file changed between sessions")
+    );
+}
+
+#[tokio::test]
+async fn a_different_size_is_refused() {
+    let s = setup_allowing_local();
+    let old = slow_big().await;
+    let old_link = old.url().join("/big.iso").unwrap().to_string();
+    let paused = paused_part_way(&s, &old_link).await;
+    let other = fast_big(2 * BIG).await;
+    let link = other.url().join("/other.iso").unwrap().to_string();
+    let err = s
+        .core
+        .refresh_link(refresh(&paused.id, &link))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, CODE_REFRESH_REFUSED);
+    assert_eq!(
+        err.message,
+        "that link is a different file (2.0 MiB; the download is 1.0 MiB)."
+    );
+    assert_eq!(s.core.get_status(&paused.id).unwrap().url, old_link);
+}
+
+#[tokio::test]
+async fn refresh_refuses_a_running_download() {
+    let s = setup_allowing_local();
+    let old = slow_big().await;
+    let link = old.url().join("/big.iso").unwrap().to_string();
+    let added = s
+        .core
+        .add_download(ai_add(&link, s.folder.path(), None))
+        .unwrap();
+    some_saved(&s.core, &added.id).await;
+    let err = s
+        .core
+        .refresh_link(refresh(&added.id, &link))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, CODE_REFRESH_REFUSED);
+    assert!(
+        err.message.contains("only a paused or failed download"),
+        "{}",
+        err.message
+    );
+}
+
+#[tokio::test]
+async fn a_local_network_link_waits_for_the_ok() {
+    let s = setup_allowing_local();
+    let old = slow_big().await;
+    let paused = paused_part_way(&s, old.url().join("/big.iso").unwrap().as_str()).await;
+    // The same queue file, read by a core that keeps the home-network rule.
+    drop(old);
+    let core = DaemonCore::with_store(QueueStore::in_dir(s._data.path())).unwrap();
+    let new = fast_big(BIG).await;
+    let link = new.url().join("/big.iso").unwrap().to_string();
+    let answer = core.refresh_link(refresh(&paused.id, &link)).await.unwrap();
+    assert_eq!(answer.download.status, DownloadStatus::Waiting);
+    assert_eq!(
+        answer.download.wait_reason,
+        Some(WaitReason::LocalNetwork {
+            host: "127.0.0.1".to_string()
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_new_link_after_a_mismatch_downloads_a_new_copy() {
+    let s = setup_allowing_local();
+    let right = vec![7u8; BODY_LEN as usize];
+    let wrong = TestServer::start(pattern_bytes(BODY_LEN), Mode::Normal).await;
+    let added = checked_add(&s, wrong.url().as_str(), &sha_of(&right)).await;
+    let first = wait_for(&s.core, &added.id, DownloadStatus::Failed).await;
+    assert_eq!(first.checksum, Some(ChecksumState::Mismatch));
+    let mirror = TestServer::start(right.clone(), Mode::Normal).await;
+    let link = on_localhost(&mirror.url());
+    s.core
+        .refresh_link(refresh(&added.id, &link))
+        .await
+        .unwrap();
+    let done = wait_for(&s.core, &added.id, DownloadStatus::Completed).await;
+    assert_eq!(done.checksum, Some(ChecksumState::Verified));
+    assert_ne!(done.filename, first.filename);
+    let kept = s.folder.path().join(&first.filename);
+    assert_eq!(std::fs::read(kept).unwrap(), pattern_bytes(BODY_LEN));
+    assert_eq!(
+        std::fs::read(s.folder.path().join(&done.filename)).unwrap(),
+        right
+    );
 }
