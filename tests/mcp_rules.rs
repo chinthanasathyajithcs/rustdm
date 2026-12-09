@@ -976,6 +976,8 @@ async fn a_local_network_link_waits_for_the_ok() {
             host: "127.0.0.1".to_string()
         })
     );
+    // A home-network link is never opened before the user's OK.
+    assert!(new.requests().is_empty(), "{:?}", new.requests());
 }
 
 #[tokio::test]
@@ -988,10 +990,14 @@ async fn a_new_link_after_a_mismatch_downloads_a_new_copy() {
     assert_eq!(first.checksum, Some(ChecksumState::Mismatch));
     let mirror = TestServer::start(right.clone(), Mode::Normal).await;
     let link = on_localhost(&mirror.url());
-    s.core
+    let answer = s
+        .core
         .refresh_link(refresh(&added.id, &link))
         .await
         .unwrap();
+    // A new copy: nothing of the mismatched one carries over.
+    assert_eq!(answer.download.checksum, None);
+    assert_eq!(answer.download.downloaded_bytes, 0);
     let done = wait_for(&s.core, &added.id, DownloadStatus::Completed).await;
     assert_eq!(done.checksum, Some(ChecksumState::Verified));
     assert_ne!(done.filename, first.filename);
@@ -1001,4 +1007,64 @@ async fn a_new_link_after_a_mismatch_downloads_a_new_copy() {
         std::fs::read(s.folder.path().join(&done.filename)).unwrap(),
         right
     );
+}
+
+// Made unreadable with Unix permissions.
+#[cfg(unix)]
+#[tokio::test]
+async fn resume_after_a_failed_check_only_checks_again() {
+    let hold = std::sync::Arc::new(tokio::sync::Notify::new());
+    let s = setup_with(|core| {
+        core.allowing_local_network()
+            .with_check_hold(hold.clone())
+            .with_recheck_after(Duration::from_millis(10))
+    });
+    let body = pattern_bytes(BODY_LEN);
+    let server = TestServer::start(body.clone(), Mode::Normal).await;
+    let added = checked_add(&s, server.url().as_str(), &sha_of(&body)).await;
+    let checking = wait_until(&s.core, &added.id, |d| {
+        d.checksum == Some(ChecksumState::Checking)
+    })
+    .await;
+    let file = s.folder.path().join(&checking.filename);
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    hold.notify_one();
+    let failed = wait_for(&s.core, &added.id, DownloadStatus::Failed).await;
+    assert!(
+        failed
+            .error_message
+            .as_deref()
+            .is_some_and(|m| m.starts_with("Couldn't check the file")),
+        "{failed:?}"
+    );
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let asked = server.requests().len();
+    s.core.resume_download(&added.id).unwrap();
+    hold.notify_one();
+    let done = wait_for(&s.core, &added.id, DownloadStatus::Completed).await;
+    assert_eq!(done.checksum, Some(ChecksumState::Verified));
+    assert_eq!(done.filename, checking.filename);
+    assert_eq!(server.requests().len(), asked, "it downloaded again");
+}
+
+#[tokio::test]
+async fn a_check_whose_file_is_gone_downloads_without_the_old_state() {
+    let hold = std::sync::Arc::new(tokio::sync::Notify::new());
+    let s = setup_with(|core| core.allowing_local_network().with_check_hold(hold.clone()));
+    let body = pattern_bytes(BODY_LEN);
+    let server = TestServer::start(body.clone(), Mode::Normal).await;
+    let added = checked_add(&s, server.url().as_str(), &sha_of(&body)).await;
+    let checking = wait_until(&s.core, &added.id, |d| {
+        d.checksum == Some(ChecksumState::Checking)
+    })
+    .await;
+    s.core.pause_download(&added.id).unwrap();
+    wait_for(&s.core, &added.id, DownloadStatus::Paused).await;
+    std::fs::remove_file(s.folder.path().join(&checking.filename)).unwrap();
+    s.core.resume_download(&added.id).unwrap();
+    assert_eq!(s.core.get_status(&added.id).unwrap().checksum, None);
+    hold.notify_one();
+    let done = wait_for(&s.core, &added.id, DownloadStatus::Completed).await;
+    assert_eq!(done.checksum, Some(ChecksumState::Verified));
 }

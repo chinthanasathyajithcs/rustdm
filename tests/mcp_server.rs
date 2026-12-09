@@ -1628,3 +1628,17 @@ async fn a_refresh_of_the_users_download_to_the_home_network_waits_for_them() {
     );
     assert!(!reply.text.contains("allow_download"), "{}", reply.text);
 }
+
+#[tokio::test]
+async fn a_sha256_with_one_page_link_gets_the_pages_own_reason() {
+    let w = world().await;
+    let s = sites().await;
+    let page = download(&w, json!({ "links": [at(&s, "/page")] })).await;
+    let checked = download(
+        &w,
+        json!({ "links": [at(&s, "/page")], "sha256": sha_of_a_bin() }),
+    )
+    .await;
+    assert_eq!(checked.text, page.text);
+    assert!(!checked.text.contains("on its own"), "{}", checked.text);
+}

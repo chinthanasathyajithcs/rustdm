@@ -697,13 +697,7 @@ impl DaemonCore {
                 | DownloadStatus::Failed
                 | DownloadStatus::Retrying
                 | DownloadStatus::Cancelled => {
-                    // The file it made doesn't match its SHA-256: that file stays
-                    // as it is and a new copy is downloaded next to it.
-                    if task.checksum == Some(ChecksumState::Mismatch) {
-                        task.output = None;
-                        task.downloaded_bytes = 0;
-                        task.checksum = None;
-                    }
+                    task.forget_mismatched_copy();
                     task.requeue();
                     // Only `download.allow` ends a wait for the user's OK.
                     if task.wait_reason.is_some() {
@@ -956,6 +950,10 @@ impl DaemonCore {
             (Some(ChecksumState::Checking), Some(path)) if path.is_file() => Some(path.clone()),
             _ => None,
         };
+        if check_only.is_none() && task.checksum == Some(ChecksumState::Checking) {
+            // Its file is gone: it downloads again and is checked at the end.
+            task.checksum = None;
+        }
         let progress = task.start_progress(resume_from.is_some() || check_only.is_some());
 
         task.status = DownloadStatus::Active;

@@ -278,6 +278,17 @@ impl TaskRecord {
     }
 
     /// Put a stopped download back in the queue as if the user had resumed it.
+    /// The file it made doesn't match its SHA-256: that file stays as it is
+    /// and the next run downloads a new copy next to it.
+    pub fn forget_mismatched_copy(&mut self) {
+        if self.checksum == Some(ChecksumState::Mismatch) {
+            self.output = None;
+            self.downloaded_bytes = 0;
+            self.total_bytes = None;
+            self.checksum = None;
+        }
+    }
+
     pub fn requeue(&mut self) {
         self.status = DownloadStatus::Queued;
         self.error_message = None;

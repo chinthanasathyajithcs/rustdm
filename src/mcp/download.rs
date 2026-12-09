@@ -333,7 +333,8 @@ impl RustdmServer {
             .link
             .call("link.check", Some(json!({ "url": link, "ai": true })))
             .await?;
-        if sha256.is_some() && check.kind != LinkKind::File {
+        // Other kinds keep their own reason; a local file still waits for the OK.
+        if sha256.is_some() && matches!(check.kind, LinkKind::Video | LinkKind::Folder) {
             return Ok(LinkResult::not_added(link, SHA256_ALONE.to_string()));
         }
         let (size, note) = match (check.kind, &check.video, quality) {

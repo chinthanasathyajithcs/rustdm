@@ -782,15 +782,18 @@ pub(super) fn refresh_step(task: &mut TaskRecord) {
     task.step = Some(text);
 }
 
-/// Whether the download is waiting for yt-dlp (or for a tool it needs), or
-/// joining its streams, so that silence from the engine is not a stall.
+/// Whether the download is waiting for yt-dlp (or for a tool it needs),
+/// joining its streams, or checking its file, so that silence from the engine
+/// is not a stall.
 pub(super) fn is_waiting_on_video_work(task: &TaskRecord) -> bool {
     let joining = task
         .video
         .as_ref()
         .is_some_and(|plan| plan.step == VideoStep::Join);
     let looking = matches!(task.step.as_deref(), Some(LOOKING_STEP | REFRESH_STEP));
-    joining || task.lookup_progress.is_some() || looking
+    // Hashing a finished file moves no bytes either.
+    let checking = task.checksum == Some(crate::ipc::protocol::ChecksumState::Checking);
+    joining || task.lookup_progress.is_some() || looking || checking
 }
 
 /// Remove cookies files that an earlier run left in `dir`. Best effort.
@@ -988,6 +991,17 @@ mod tests {
         assert!(!is_waiting_on_video_work(&rec));
 
         rec.video.as_mut().unwrap().step = VideoStep::Join;
+
+        assert!(is_waiting_on_video_work(&rec));
+    }
+
+    #[test]
+    fn a_file_being_checked_is_waiting_not_stalled() {
+        let mut rec = record_with_plan();
+        rec.video = None;
+        assert!(!is_waiting_on_video_work(&rec));
+
+        rec.checksum = Some(crate::ipc::protocol::ChecksumState::Checking);
 
         assert!(is_waiting_on_video_work(&rec));
     }

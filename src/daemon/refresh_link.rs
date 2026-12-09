@@ -6,7 +6,7 @@ use super::{ai_rules, DaemonCore};
 use crate::ipc::protocol::{
     DownloadStatus, RefreshAnswer, RefreshLinkParams, RpcError, WaitReason,
 };
-use crate::probe::probe;
+use crate::probe::{probe, Probe};
 use crate::tui::format::format_bytes;
 use url::Url;
 
@@ -62,22 +62,10 @@ pub fn usable_link(link: &str) -> Result<Url, String> {
 }
 
 impl DaemonCore {
-    /// Give a stopped download a new link for the same file and carry on
-    /// from its partial file. Every refusal is one plain sentence.
-    pub async fn refresh_link(&self, p: RefreshLinkParams) -> Result<RefreshAnswer, RpcError> {
-        let task_lock = self
-            .get_task(&p.id)
-            .map_err(|_| RpcError::refresh_refused(format!("no download {}.", p.id)))?;
-        let (old_url, size) = {
-            let task = task_lock.lock().unwrap();
-            if let Some(why) = refusal(&task) {
-                return Err(RpcError::refresh_refused(why));
-            }
-            (task.url.clone(), task.total_bytes)
-        };
-        let new = usable_link(&p.new_url).map_err(RpcError::refresh_refused)?;
-        // Never with the download's cookies: the shared client has none.
-        let found = probe(&self.client, &new)
+    /// The new link must be a file of the download's size (rule 7). Never
+    /// with the download's cookies: the shared client has none.
+    async fn look_at(&self, new: &Url, size: Option<u64>) -> Result<Probe, RpcError> {
+        let found = probe(&self.client, new)
             .await
             .map_err(|e| RpcError::refresh_refused(format!("that link is not a file: {e}.")))?;
         if found.is_unwanted_web_page() {
@@ -97,12 +85,35 @@ impl DaemonCore {
                 )));
             }
         }
-        let mirror = Url::parse(&old_url).map_or(true, |old| !same_site(&old, &new));
+        Ok(found)
+    }
+
+    /// Give a stopped download a new link for the same file and carry on
+    /// from its partial file. Every refusal is one plain sentence.
+    pub async fn refresh_link(&self, p: RefreshLinkParams) -> Result<RefreshAnswer, RpcError> {
+        let task_lock = self
+            .get_task(&p.id)
+            .map_err(|_| RpcError::refresh_refused(format!("no download {}.", p.id)))?;
+        let (old_url, size) = {
+            let task = task_lock.lock().unwrap();
+            if let Some(why) = refusal(&task) {
+                return Err(RpcError::refresh_refused(why));
+            }
+            (task.url.clone(), task.total_bytes)
+        };
+        let new = usable_link(&p.new_url).map_err(RpcError::refresh_refused)?;
         let local = if self.ai_rules.local_network_ok {
             None
         } else {
             ai_rules::local_host(&new)
         };
+        // A home-network link is never opened before the user's OK: the engine
+        // checks its size and version tag once the user allows it.
+        let found = match local {
+            Some(_) => None,
+            None => Some(self.look_at(&new, size).await?),
+        };
+        let mirror = Url::parse(&old_url).map_or(true, |old| !same_site(&old, &new));
         let answer = {
             let mut task = task_lock.lock().unwrap();
             // It may have been resumed while the link was looked at.
@@ -110,12 +121,13 @@ impl DaemonCore {
                 return Err(RpcError::refresh_refused(why));
             }
             if let Some(state_file) = task.state_file().filter(|f| f.exists()) {
-                let validator = mirror.then(|| found.validator.clone());
+                let validator = found.filter(|_| mirror).map(|f| f.validator);
                 crate::state::rewrite_source(&state_file, new.as_str(), validator).map_err(
                     |e| RpcError::refresh_refused(format!("couldn't keep the new link: {e}.")),
                 )?;
             }
             task.url = new.to_string();
+            task.forget_mismatched_copy();
             task.requeue();
             if let Some(host) = local {
                 task.status = DownloadStatus::Waiting;

@@ -24,10 +24,18 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 
 /// Hash a file without reading it all into memory.
 pub fn sha256_file(path: &Path) -> io::Result<String> {
+    sha256_file_until(path, &std::sync::atomic::AtomicBool::new(false))
+}
+
+/// `sha256_file`, ending with an `Interrupted` error as soon as `stop` is set.
+pub fn sha256_file_until(path: &Path, stop: &std::sync::atomic::AtomicBool) -> io::Result<String> {
     let mut file = std::fs::File::open(path)?;
     let mut context = Context::new(&SHA256);
     let mut buf = vec![0u8; 64 * 1024];
     loop {
+        if stop.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "stopped"));
+        }
         let n = file.read(&mut buf)?;
         if n == 0 {
             break;

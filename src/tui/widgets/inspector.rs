@@ -1,6 +1,8 @@
 //! The inspector pane under the table: details of the selected download.
 
-use crate::ipc::protocol::{AddedBy, ChecksumState, DownloadSummary, TelemetryTick};
+use crate::ipc::protocol::{
+    AddedBy, ChecksumState, DownloadStatus, DownloadSummary, TelemetryTick,
+};
 use crate::tui::format::{format_eta, format_speed, format_speed_cap, status_span, step_text};
 use crate::tui::state::App;
 use crate::tui::theme;
@@ -98,8 +100,10 @@ fn render_info(
 
 /// How the check against the download's SHA-256 went, in the problem red
 /// when the file doesn't match.
-fn checksum_span(checksum: ChecksumState) -> Span<'static> {
+fn checksum_span(checksum: ChecksumState, status: DownloadStatus) -> Span<'static> {
     match checksum {
+        // A check stopped part way runs again when the download resumes.
+        ChecksumState::Checking if status != DownloadStatus::Active => Span::raw("not checked yet"),
         ChecksumState::Checking => Span::styled("checking…", theme::WORKING),
         ChecksumState::Verified => Span::raw("verified"),
         ChecksumState::Mismatch => Span::styled("doesn't match", theme::ERROR),
@@ -116,7 +120,7 @@ fn status_line(
 ) -> Line<'static> {
     let mut items: Vec<(&str, Span<'static>)> = vec![("Status", status_span(d.status, stalled))];
     if let Some(checksum) = d.checksum {
-        items.push(("Checksum", checksum_span(checksum)));
+        items.push(("Checksum", checksum_span(checksum, d.status)));
     }
     items.extend([
         ("Size", Span::raw(size_text(d))),
@@ -171,8 +175,16 @@ mod tests {
     }
 
     fn details_with(checksum: Option<rustdm_checksum::ChecksumState>) -> String {
+        details_of(rustdm_checksum::DownloadStatus::Active, checksum)
+    }
+
+    fn details_of(
+        status: rustdm_checksum::DownloadStatus,
+        checksum: Option<rustdm_checksum::ChecksumState>,
+    ) -> String {
         let mut app = sample_app();
         let mut one = app.downloads[0].clone();
+        one.status = status;
         one.checksum = checksum;
         app.set_downloads(vec![one]);
         let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
@@ -192,6 +204,15 @@ mod tests {
     fn a_file_that_does_not_match_says_so_in_the_details() {
         let text = details_with(Some(rustdm_checksum::ChecksumState::Mismatch));
         assert!(text.contains("Checksum doesn't match"), "{text}");
+    }
+
+    #[test]
+    fn a_stopped_check_says_not_checked_yet() {
+        let text = details_of(
+            rustdm_checksum::DownloadStatus::Failed,
+            Some(rustdm_checksum::ChecksumState::Checking),
+        );
+        assert!(text.contains("Checksum not checked yet"), "{text}");
     }
 
     #[test]
