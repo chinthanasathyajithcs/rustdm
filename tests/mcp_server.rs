@@ -1272,7 +1272,9 @@ async fn the_same_folder_again_while_running_adds_nothing() {
     }
     let reply = download(&w, json!({ "links": [drive_folder(0)] })).await;
     assert!(
-        reply.text.contains("already being downloaded"),
+        reply
+            .text
+            .contains("a.bin → not added: already downloading as dl_1"),
         "{}",
         reply.text
     );
