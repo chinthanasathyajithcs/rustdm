@@ -492,3 +492,64 @@ async fn an_old_queue_file_loads_without_the_new_fields() {
     assert_eq!(loaded.checksum, None);
     assert_eq!(loaded.ai_app, None);
 }
+
+const HASH: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+fn ai_add(url: &str, folder: &std::path::Path, sha256: Option<&str>) -> AddDownloadParams {
+    AddDownloadParams {
+        added_by: Some(AddedBy::Ai),
+        sha256: sha256.map(str::to_string),
+        ..add_params(url, Some(folder.to_path_buf()))
+    }
+}
+
+#[tokio::test]
+async fn sha256_is_trimmed_and_lowered() {
+    let s = setup();
+    let pasted = format!("  {}  ", HASH.to_uppercase());
+    let added = s
+        .core
+        .add_download(ai_add(
+            "https://example.com/a.bin",
+            s.folder.path(),
+            Some(&pasted),
+        ))
+        .unwrap();
+    let queue = QueueStore::in_dir(s._data.path()).load().unwrap().unwrap();
+    let saved = queue.downloads.iter().find(|d| d.id == added.id).unwrap();
+    assert_eq!(saved.sha256.as_deref(), Some(HASH));
+}
+
+#[tokio::test]
+async fn a_sha256_that_is_not_64_hex_digits_is_refused() {
+    let s = setup();
+    let err = s
+        .core
+        .add_download(ai_add(
+            "https://example.com/a.bin",
+            s.folder.path(),
+            Some("abc"),
+        ))
+        .unwrap_err();
+    assert_eq!(err.code, CODE_INVALID_PARAMS);
+    assert!(
+        err.message.ends_with("sha256 must be 64 hex digits."),
+        "{}",
+        err.message
+    );
+    assert!(s.core.list_downloads().is_empty());
+}
+
+#[tokio::test]
+async fn only_an_ai_download_takes_a_sha256() {
+    let s = setup();
+    let params = AddDownloadParams {
+        sha256: Some(HASH.to_string()),
+        ..add_params(
+            "https://example.com/a.bin",
+            Some(s.folder.path().to_path_buf()),
+        )
+    };
+    let err = s.core.add_download(params).unwrap_err();
+    assert_eq!(err.code, CODE_INVALID_PARAMS);
+}

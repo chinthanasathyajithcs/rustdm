@@ -117,6 +117,26 @@ struct NewDownload {
     wait: Option<WaitReason>,
     /// The AI app that added it, cleaned (AI downloads only).
     ai_app: Option<String>,
+    /// The file's SHA-256, lower case (AI downloads only).
+    sha256: Option<String>,
+}
+
+const SHA256_FORMAT: &str = "sha256 must be 64 hex digits.";
+
+/// The SHA-256 an add carries, lower case: only an AI download may carry
+/// one, and only as 64 hex digits (spaces around and either case allowed).
+fn checked_sha256(params: &AddDownloadParams) -> Result<Option<String>, RpcError> {
+    let Some(raw) = &params.sha256 else {
+        return Ok(None);
+    };
+    if params.added_by != Some(AddedBy::Ai) {
+        return Err(RpcError::invalid_params(
+            "only a download an AI adds can carry a sha256",
+        ));
+    }
+    crate::tools::checksum::normalize_hash(raw)
+        .map(Some)
+        .ok_or_else(|| RpcError::invalid_params(SHA256_FORMAT))
 }
 
 /// How the AI rules apply on this machine (spec MCP1, section 4.3).
@@ -400,6 +420,7 @@ impl DaemonCore {
         if let Some(name) = &params.filename {
             check_file_name(name)?;
         }
+        let sha256 = checked_sha256(&params)?;
 
         let asked_folder = params.destination.clone();
         let mut directory = params
@@ -457,6 +478,7 @@ impl DaemonCore {
                             wanted_choice: params.choice_id,
                             page: params.page == Some(true),
                             wait,
+                            sha256,
                             ai_app: match params.added_by {
                                 Some(AddedBy::Ai) => {
                                     params.ai_app.as_deref().and_then(ai_rules::clean_app_name)
@@ -588,6 +610,7 @@ impl DaemonCore {
             tracing::info!("{id} added by {}", ai_rules::who(new.ai_app.as_deref()));
         }
         task.ai_app = new.ai_app;
+        task.sha256 = new.sha256;
         if let Some(reason) = new.wait {
             task.status = DownloadStatus::Waiting;
             task.wait_reason = Some(reason);
