@@ -1,6 +1,6 @@
 //! The inspector pane under the table: details of the selected download.
 
-use crate::ipc::protocol::{AddedBy, DownloadSummary, TelemetryTick};
+use crate::ipc::protocol::{AddedBy, ChecksumState, DownloadSummary, TelemetryTick};
 use crate::tui::format::{format_eta, format_speed, format_speed_cap, status_span, step_text};
 use crate::tui::state::App;
 use crate::tui::theme;
@@ -96,6 +96,16 @@ fn render_info(
     frame.render_widget(Paragraph::new(lines), area);
 }
 
+/// How the check against the download's SHA-256 went, in the problem red
+/// when the file doesn't match.
+fn checksum_span(checksum: ChecksumState) -> Span<'static> {
+    match checksum {
+        ChecksumState::Checking => Span::styled("checking…", theme::WORKING),
+        ChecksumState::Verified => Span::raw("verified"),
+        ChecksumState::Mismatch => Span::styled("doesn't match", theme::ERROR),
+    }
+}
+
 /// "Status active   Size …   Speed …   ETA …   Cap …   Connections …", most
 /// useful first, leaving out whole items that don't fit in `width` columns.
 fn status_line(
@@ -104,12 +114,15 @@ fn status_line(
     stalled: bool,
     width: usize,
 ) -> Line<'static> {
-    let mut items: Vec<(&str, Span<'static>)> = vec![
-        ("Status", status_span(d.status, stalled)),
+    let mut items: Vec<(&str, Span<'static>)> = vec![("Status", status_span(d.status, stalled))];
+    if let Some(checksum) = d.checksum {
+        items.push(("Checksum", checksum_span(checksum)));
+    }
+    items.extend([
         ("Size", Span::raw(size_text(d))),
         ("Speed", Span::raw(format_speed(d.speed_bps))),
         ("ETA", Span::raw(format_eta(d.eta_secs))),
-    ];
+    ]);
     if d.max_bytes_per_sec > 0 {
         items.push(("Cap", Span::raw(format_speed_cap(d.max_bytes_per_sec))));
     }
@@ -135,6 +148,7 @@ fn status_line(
 
 #[cfg(test)]
 mod tests {
+    use crate::ipc::protocol as rustdm_checksum;
     use crate::tui::state::test_support::{sample_app, screen_text};
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
@@ -154,6 +168,35 @@ mod tests {
             .find(|l| l.contains("Status "))
             .unwrap()
             .to_string()
+    }
+
+    fn details_with(checksum: Option<rustdm_checksum::ChecksumState>) -> String {
+        let mut app = sample_app();
+        let mut one = app.downloads[0].clone();
+        one.checksum = checksum;
+        app.set_downloads(vec![one]);
+        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        terminal
+            .draw(|f| crate::tui::screens::render(f, &mut app))
+            .unwrap();
+        screen_text(&terminal)
+    }
+
+    #[test]
+    fn a_verified_download_says_so_in_the_details() {
+        let text = details_with(Some(rustdm_checksum::ChecksumState::Verified));
+        assert!(text.contains("Checksum verified"), "{text}");
+    }
+
+    #[test]
+    fn a_file_that_does_not_match_says_so_in_the_details() {
+        let text = details_with(Some(rustdm_checksum::ChecksumState::Mismatch));
+        assert!(text.contains("Checksum doesn't match"), "{text}");
+    }
+
+    #[test]
+    fn a_download_without_a_checksum_shows_none() {
+        assert!(!details_with(None).contains("Checksum"));
     }
 
     #[test]

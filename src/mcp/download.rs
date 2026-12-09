@@ -14,6 +14,7 @@ use crate::ipc::protocol::{
     AddDownloadParams, AddedBy, DownloadDefaults, DownloadStatus, DownloadSummary, LinkCheck,
     LinkKind, LookUpResult,
 };
+use crate::tools::checksum::normalize_hash;
 use crate::video::choices::pick;
 use crate::video::{parse_quality, Quality, VideoChoices};
 use rmcp::model::CallToolResult;
@@ -26,6 +27,9 @@ use url::Url;
 /// The most links one `download` call takes.
 pub const MAX_LINKS: usize = 100;
 const FOLDER_ALONE: &str = "Give a folder link on its own.";
+const SHA256_FORMAT: &str = "sha256 must be 64 hex digits.";
+const SHA256_ALONE: &str =
+    "not added: a checksum can only be checked for one file link; send it on its own.";
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct DownloadParams {
@@ -51,6 +55,10 @@ pub struct DownloadParams {
     /// download listed them ("Week 1/notes.pdf").
     #[serde(default)]
     pub files: Option<Vec<String>>,
+    /// The file's SHA-256 as the site publishes it (64 hex digits). Only with
+    /// a single file link.
+    #[serde(default)]
+    pub sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -132,6 +140,20 @@ fn picked(video: &LookUpResult, quality: &str) -> (Option<u64>, Option<String>) 
     (row.size_bytes, note)
 }
 
+/// Every link `not_added`, for the same reason.
+fn not_added_all(links: &[String], why: &str) -> CallToolResult {
+    let results: Vec<LinkResult> = links
+        .iter()
+        .map(|link| LinkResult::not_added(link, why.to_string()))
+        .collect();
+    let text = results
+        .iter()
+        .map(|r| format!("{} → {}", r.link, r.message))
+        .collect::<Vec<_>>()
+        .join("\n");
+    answer(text, json!({ "results": results }))
+}
+
 impl RustdmServer {
     pub(super) async fn download_links(&self, p: DownloadParams) -> CallToolResult {
         if p.links.is_empty() || p.links.len() > MAX_LINKS {
@@ -142,6 +164,11 @@ impl RustdmServer {
         if let Some(Err(why)) = p.quality.as_deref().map(parse_quality) {
             return failed(&McpFailure::Refused(why));
         }
+        let sha256 = match p.sha256.as_deref().map(normalize_hash) {
+            None => None,
+            Some(Some(hash)) => Some(hash),
+            Some(None) => return failed(&McpFailure::Refused(SHA256_FORMAT.to_string())),
+        };
         let defaults: DownloadDefaults = match self.link.call("daemon.get_defaults", None).await {
             Ok(d) => d,
             Err(f) => return failed(&f),
@@ -156,6 +183,9 @@ impl RustdmServer {
         let for_a_folder = p.all || p.files.is_some();
         if (folders > 0 && links.len() > 1) || (folders == 0 && for_a_folder) {
             return failed(&McpFailure::Refused(FOLDER_ALONE.to_string()));
+        }
+        if sha256.is_some() && (links.len() > 1 || folders > 0) {
+            return not_added_all(&links, SHA256_ALONE);
         }
         if folders == 1 {
             return self
@@ -175,7 +205,9 @@ impl RustdmServer {
 
         let mut results = Vec::new();
         for link in &links {
-            let result = self.download_one(link, p.quality.as_deref(), &folder).await;
+            let result = self
+                .download_one(link, p.quality.as_deref(), sha256.as_deref(), &folder)
+                .await;
             match result {
                 Err(McpFailure::Updated) => return failed(&McpFailure::Updated),
                 Err(f @ McpFailure::NotStarted(_)) => return failed(&f),
@@ -238,6 +270,7 @@ impl RustdmServer {
         &self,
         link: &str,
         quality: Option<&str>,
+        sha256: Option<&str>,
         folder: &std::path::Path,
     ) -> Result<LinkResult, McpFailure> {
         let url = match Url::parse(link) {
@@ -253,6 +286,9 @@ impl RustdmServer {
             .link
             .call("link.check", Some(json!({ "url": link, "ai": true })))
             .await?;
+        if sha256.is_some() && check.kind != LinkKind::File {
+            return Ok(LinkResult::not_added(link, SHA256_ALONE.to_string()));
+        }
         let (size, note) = match (check.kind, &check.video, quality) {
             (LinkKind::Video, Some(video), None) => {
                 return Ok(LinkResult {
@@ -294,6 +330,7 @@ impl RustdmServer {
                     added_by: Some(AddedBy::Ai),
                     choice_id: None,
                     page: None,
+                    sha256: sha256.map(str::to_string),
                     ai_app: self.app_name(),
                     ..Default::default()
                 })),

@@ -3,7 +3,8 @@
 
 use super::link::McpFailure;
 use crate::ipc::protocol::{
-    DownloadStatus, DownloadSummary, FolderListing, LinkCheck, LinkKind, LookUpResult, WaitReason,
+    ChecksumState, DownloadStatus, DownloadSummary, FolderListing, LinkCheck, LinkKind,
+    LookUpResult, WaitReason,
 };
 use crate::tui::format::{format_bytes, format_eta, format_speed};
 use serde::Serialize;
@@ -65,6 +66,9 @@ pub struct DownloadView {
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waiting_for: Option<String>,
+    /// The check against the SHA-256 the download came with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checksum: Option<ChecksumState>,
 }
 
 pub fn view(d: &DownloadSummary) -> DownloadView {
@@ -80,6 +84,7 @@ pub fn view(d: &DownloadSummary) -> DownloadView {
         path: d.destination.clone(),
         error: d.error_message.clone(),
         waiting_for: d.wait_reason.as_ref().map(wait_text),
+        checksum: d.checksum,
     }
 }
 
@@ -92,6 +97,10 @@ fn percent(d: &DownloadSummary) -> Option<u8> {
 pub fn status_line(d: &DownloadSummary) -> String {
     let mut parts = vec![d.id.clone(), d.filename.clone()];
     match d.status {
+        DownloadStatus::Active if d.checksum == Some(ChecksumState::Checking) => {
+            parts.push("checking the file…".to_string());
+            parts.push(size_text(d.total_bytes));
+        }
         DownloadStatus::Active => {
             parts.push("active".to_string());
             parts.push(match (percent(d), d.downloaded_bytes) {
@@ -115,6 +124,9 @@ pub fn status_line(d: &DownloadSummary) -> String {
             parts.push("completed".to_string());
             parts.push(size_text(d.total_bytes));
             parts.push(format!("saved as {}", d.destination.display()));
+            if d.checksum == Some(ChecksumState::Verified) {
+                parts.push("verified (SHA-256 matches)".to_string());
+            }
         }
         DownloadStatus::Failed => {
             let why = d.error_message.clone().unwrap_or_default();

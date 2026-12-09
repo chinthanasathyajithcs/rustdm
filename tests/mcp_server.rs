@@ -1336,3 +1336,74 @@ async fn the_app_name_reaches_rdmd() {
     assert_eq!(added.len(), 1);
     assert_eq!(added[0].ai_app.as_deref(), Some("test-app"));
 }
+
+fn sha_of_a_bin() -> String {
+    rustdm::tools::checksum::sha256_hex(&pattern_bytes(4096))
+}
+
+#[tokio::test]
+async fn a_bad_sha256_fails_the_call() {
+    let w = world().await;
+    let s = sites().await;
+    let reply = download(&w, json!({ "links": [at(&s, "/a.bin")], "sha256": "xyz" })).await;
+    assert!(reply.is_error, "{}", reply.text);
+    assert_eq!(reply.text, "sha256 must be 64 hex digits.");
+    assert!(w.core.list_downloads().is_empty());
+}
+
+#[tokio::test]
+async fn a_sha256_needs_one_file_link() {
+    let w = world().await;
+    let s = sites().await;
+    let reply = download(
+        &w,
+        json!({ "links": [at(&s, "/a.bin"), at(&s, "/b.bin")], "sha256": sha_of_a_bin() }),
+    )
+    .await;
+    assert!(!reply.is_error, "{}", reply.text);
+    for i in 0..2 {
+        assert_eq!(reply.data["results"][i]["result"], "not_added");
+    }
+    assert!(
+        reply
+            .text
+            .contains("a checksum can only be checked for one file link; send it on its own."),
+        "{}",
+        reply.text
+    );
+    assert!(w.core.list_downloads().is_empty());
+}
+
+#[tokio::test]
+async fn a_sha256_is_not_taken_for_a_video() {
+    let w = world().await;
+    let s = sites().await;
+    let reply = download(
+        &w,
+        json!({ "links": [at(&s, "/m/master.m3u8")], "quality": "720p", "sha256": sha_of_a_bin() }),
+    )
+    .await;
+    assert_eq!(reply.data["results"][0]["result"], "not_added");
+    assert!(reply.text.contains("one file link"), "{}", reply.text);
+    assert!(w.core.list_downloads().is_empty());
+}
+
+#[tokio::test]
+async fn a_verified_download_says_so() {
+    let w = world().await;
+    let s = sites().await;
+    let reply = download(
+        &w,
+        json!({ "links": [at(&s, "/a.bin")], "sha256": sha_of_a_bin().to_uppercase() }),
+    )
+    .await;
+    assert!(!reply.is_error, "{}", reply.text);
+    wait_done(&w.core, "dl_1").await;
+    let status = call(&w.claude, "status", json!({ "ids": ["dl_1"] })).await;
+    assert!(
+        status.text.contains("verified (SHA-256 matches)"),
+        "{}",
+        status.text
+    );
+    assert_eq!(status.data["downloads"][0]["checksum"], "verified");
+}
