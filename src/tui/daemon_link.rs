@@ -211,7 +211,9 @@ fn claude_setup(which: ClaudeApp, op: ClaudeOp) -> String {
     let places = Places::from_env();
     let lines = match (which, op, install::this_rdm()) {
         (_, ClaudeOp::SetUp, Err(e)) => vec![format!("Couldn't find this rdm: {e}")],
-        (ClaudeApp::Desktop, ClaudeOp::SetUp, Ok(exe)) => install::install_desktop(&places, &exe),
+        (ClaudeApp::Desktop, ClaudeOp::SetUp, Ok(exe)) => {
+            install::install_desktop(&places, &exe, &install::open_with_its_app)
+        }
         (ClaudeApp::Code, ClaudeOp::SetUp, Ok(exe)) => {
             install::install_code(&places, &RealClaudeCli, &exe)
         }

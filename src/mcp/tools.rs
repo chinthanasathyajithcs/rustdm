@@ -64,6 +64,11 @@ pub(super) fn failed(failure: &McpFailure) -> CallToolResult {
 }
 
 impl RustdmServer {
+    /// Every action rustdm offers, as an MCP client lists them.
+    pub fn tool_list() -> Vec<rmcp::model::Tool> {
+        Self::tool_router().list_all()
+    }
+
     /// Note the connected app's name from the handshake (the same for the whole connection).
     pub(super) fn learn_app(&self, peer: &Peer<RoleServer>) {
         self.app
