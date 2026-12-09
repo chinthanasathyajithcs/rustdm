@@ -1121,7 +1121,10 @@ async fn a_taken_folder_name_gets_a_number_and_subfolder_renames_it() {
     std::fs::create_dir(w.folder.path().join("Lectures")).unwrap();
     download(&w, json!({ "links": [drive_folder(0)] })).await;
     wait_done(&w.core, "dl_1").await;
-    assert!(w.folder.path().join("Lectures (2)").join("f0.bin").exists());
+    let first = w.folder.path().join("Lectures (2)").join("f0.bin");
+    assert!(first.exists());
+    // Gone, so asking again is not a duplicate.
+    std::fs::remove_file(first).unwrap();
 
     download(
         &w,
@@ -1175,8 +1178,9 @@ async fn a_big_folder_adds_nothing_and_asks_then_all_or_some() {
         wait_done(&w.core, id).await;
     }
     let reply = download(&w, json!({ "links": [drive_folder(0)], "all": true })).await;
+    // f3 and f4 are already there (spec MCP2a, 6.2).
     assert!(
-        reply.text.starts_with("Lectures: 21 files added"),
+        reply.text.starts_with("Lectures: 19 files added"),
         "{}",
         reply.text
     );
