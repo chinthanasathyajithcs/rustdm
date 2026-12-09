@@ -448,6 +448,12 @@ impl DaemonCore {
         let task = {
             let mut state = self.state.lock().unwrap();
             refuse_unless_open(&state, &params.url)?;
+            // An AI asking for a file the user already has gets its path instead.
+            if params.added_by == Some(AddedBy::Ai) && !params.again {
+                if let Some(found) = super::duplicates::already_have(&state, &params.url) {
+                    return Err(RpcError::already_downloaded(&found));
+                }
+            }
 
             // Started again from the browser, with a fresh sign-in: carry on
             // with the stopped download, from its partial file. Anything less

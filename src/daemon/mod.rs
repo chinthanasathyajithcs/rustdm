@@ -2,6 +2,7 @@ pub mod ai_rules;
 mod cloud_links;
 pub mod core;
 pub mod defaults;
+pub mod duplicates;
 pub mod fair_share;
 mod file_check;
 pub mod folder_check;

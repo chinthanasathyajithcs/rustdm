@@ -18,6 +18,8 @@ pub const CODE_CANNOT_PAUSE_COMPLETED: i32 = -32002;
 pub const CODE_ALREADY_COMPLETED: i32 = -32003;
 pub const CODE_OPERATION_IN_PROGRESS: i32 = -32004;
 pub const CODE_DUPLICATE_DOWNLOAD: i32 = -32005;
+/// An AI asked for a link the user already has; the data says where.
+pub const CODE_ALREADY_DOWNLOADED: i32 = -32006;
 
 // --- Storage & Filesystem Error Codes (-32020..-32039) ---
 pub const CODE_INSUFFICIENT_DISK_SPACE: i32 = -32020;
@@ -196,6 +198,16 @@ impl RpcError {
                 operation, id
             ),
             Some(serde_json::json!({ "id": id, "operation": operation })),
+        )
+    }
+
+    /// The link was downloaded before and its file is still there: `data` is
+    /// the `Found` (id, path, size, quality).
+    pub fn already_downloaded(found: &Found) -> Self {
+        Self::new(
+            CODE_ALREADY_DOWNLOADED,
+            "already downloaded".to_string(),
+            serde_json::to_value(found).ok(),
         )
     }
 
@@ -626,6 +638,17 @@ pub struct SetDownloadSpeedParams {
     pub id: String,
     /// Speed cap for this download in bytes per second; 0 removes it.
     pub max_bytes_per_sec: u64,
+}
+
+/// A finished download of the asked link whose file is still where it was saved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Found {
+    pub id: String,
+    pub path: PathBuf,
+    pub size_bytes: Option<u64>,
+    /// The video's quality, when it is a video.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quality: Option<String>,
 }
 
 /// `download.refresh_link`: give a stopped download a new link for the same file.

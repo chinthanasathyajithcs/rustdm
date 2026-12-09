@@ -5,7 +5,8 @@ use rustdm::daemon::queue_store::QueueStore;
 use rustdm::daemon::DaemonCore;
 use rustdm::ipc::protocol::{
     AddDownloadParams, AddedBy, CancelDownloadParams, ChecksumState, DownloadStatus,
-    DownloadSummary, LinkCheckParams, LinkKind, SetDefaultsParams, WaitReason, CODE_INVALID_PARAMS,
+    DownloadSummary, LinkCheckParams, LinkKind, SetDefaultsParams, WaitReason,
+    CODE_ALREADY_DOWNLOADED, CODE_INVALID_PARAMS,
 };
 use rustdm::request_context::{ContextCookie, RequestContext};
 use rustdm::testing::{pattern_bytes, Mode, TestServer};
@@ -715,4 +716,75 @@ async fn a_restart_while_checking_hashes_again() {
     let done = wait_for(&core, "dl_1", DownloadStatus::Completed).await;
     assert_eq!(done.checksum, Some(ChecksumState::Verified));
     assert_eq!(done.downloaded_bytes, BODY_LEN);
+}
+
+async fn finished(s: &Setup, url: &str) -> DownloadSummary {
+    let added = s
+        .core
+        .add_download(add_params(url, Some(s.folder.path().to_path_buf())))
+        .unwrap();
+    wait_for(&s.core, &added.id, DownloadStatus::Completed).await
+}
+
+#[tokio::test]
+async fn an_ai_add_of_a_finished_link_answers_already_downloaded() {
+    let s = setup_allowing_local();
+    let server = TestServer::start(pattern_bytes(4096), Mode::Normal).await;
+    let url = server.url().to_string();
+    let mine = finished(&s, &url).await;
+    let err = s
+        .core
+        .add_download(ai_add(&format!("{url}#again"), s.folder.path(), None))
+        .unwrap_err();
+    assert_eq!(err.code, CODE_ALREADY_DOWNLOADED);
+    let data = err.data.unwrap();
+    let file = s.folder.path().join(&mine.filename);
+    assert_eq!(data["path"], serde_json::json!(file));
+    assert_eq!(data["size_bytes"], 4096);
+    assert_eq!(data["id"], mine.id);
+    assert_eq!(s.core.list_downloads().len(), 1);
+}
+
+#[tokio::test]
+async fn a_finished_link_whose_file_is_gone_downloads_again() {
+    let s = setup_allowing_local();
+    let server = TestServer::start(pattern_bytes(4096), Mode::Normal).await;
+    let url = server.url().to_string();
+    let mine = finished(&s, &url).await;
+    std::fs::remove_file(s.folder.path().join(&mine.filename)).unwrap();
+    let again = s
+        .core
+        .add_download(ai_add(&url, s.folder.path(), None))
+        .unwrap();
+    wait_for(&s.core, &again.id, DownloadStatus::Completed).await;
+}
+
+#[tokio::test]
+async fn again_downloads_a_second_copy() {
+    let s = setup_allowing_local();
+    let server = TestServer::start(pattern_bytes(4096), Mode::Normal).await;
+    let url = server.url().to_string();
+    let mine = finished(&s, &url).await;
+    let second = s
+        .core
+        .add_download(AddDownloadParams {
+            again: true,
+            ..ai_add(&url, s.folder.path(), None)
+        })
+        .unwrap();
+    let done = wait_for(&s.core, &second.id, DownloadStatus::Completed).await;
+    assert_ne!(done.filename, mine.filename);
+}
+
+#[tokio::test]
+async fn a_browser_add_of_a_finished_link_downloads_as_today() {
+    let s = setup_allowing_local();
+    let server = TestServer::start(pattern_bytes(4096), Mode::Normal).await;
+    let url = server.url().to_string();
+    finished(&s, &url).await;
+    let again = s
+        .core
+        .add_download(add_params(&url, Some(s.folder.path().to_path_buf())))
+        .unwrap();
+    wait_for(&s.core, &again.id, DownloadStatus::Completed).await;
 }
