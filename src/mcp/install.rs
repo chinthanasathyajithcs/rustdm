@@ -3,6 +3,7 @@
 //! line to paste for Claude Code inside WSL. Every file is backed up before it
 //! changes; one that is not valid JSON is left alone.
 
+use super::extension;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
@@ -41,6 +42,14 @@ impl Places {
     /// Claude Desktop's config files: the usual one and the Microsoft Store
     /// build's, each where its Claude folder exists.
     pub fn desktop_files(&self) -> Vec<PathBuf> {
+        self.desktop_folders()
+            .into_iter()
+            .map(|folder| folder.join(DESKTOP_FILE))
+            .collect()
+    }
+
+    /// Claude Desktop's own folders (its config file and extensions are in them).
+    pub fn desktop_folders(&self) -> Vec<PathBuf> {
         let mut folders = Vec::new();
         if let Some(appdata) = &self.appdata {
             folders.push(appdata.join("Claude"));
@@ -59,8 +68,17 @@ impl Places {
         folders
             .into_iter()
             .filter(|folder| folder.is_dir())
-            .map(|folder| folder.join(DESKTOP_FILE))
             .collect()
+    }
+
+    /// Claude Desktop's program, where its installer puts it.
+    pub fn claude_desktop_exe(&self) -> Option<PathBuf> {
+        let exe = self
+            .local_appdata
+            .as_ref()?
+            .join("AnthropicClaude")
+            .join("claude.exe");
+        exe.is_file().then_some(exe)
     }
 
     fn code_settings(&self) -> Option<PathBuf> {
@@ -163,22 +181,6 @@ fn object<'a>(value: &'a mut Value, key: &str) -> Option<&'a mut Map<String, Val
         *entry = json!({});
     }
     entry.as_object_mut()
-}
-
-/// `config` with `mcpServers.rustdm` running `exe mcp`; everything else kept,
-/// including anything the user added to that entry (such as `env`).
-pub fn with_server(mut config: Value, exe: &Path) -> Value {
-    if let Some(servers) = object(&mut config, "mcpServers") {
-        let entry = servers.entry(SERVER_NAME).or_insert_with(|| json!({}));
-        if !entry.is_object() {
-            *entry = json!({});
-        }
-        if let Some(entry) = entry.as_object_mut() {
-            entry.insert("command".to_string(), json!(exe.to_string_lossy()));
-            entry.insert("args".to_string(), json!(["mcp"]));
-        }
-    }
-    config
 }
 
 /// The parts rustdm changes must be what Claude expects; anything else means
@@ -309,16 +311,30 @@ fn state_of(file: &Path, exe: &Path) -> PlaceState {
     }
 }
 
+/// The rustdm extension if Claude Desktop has it, else the old config entry.
+fn desktop_report(folder: &Path, exe: &Path) -> PlaceReport {
+    let (file, state) = match extension::installed_command(folder) {
+        Some(path) if same_program(&path, exe) => (folder.to_path_buf(), PlaceState::SetUp),
+        Some(path) => (folder.to_path_buf(), PlaceState::Stale { path }),
+        None => {
+            let file = folder.join(DESKTOP_FILE);
+            let state = state_of(&file, exe);
+            (file, state)
+        }
+    };
+    PlaceReport {
+        app: ClaudeApp::Desktop,
+        file: Some(file),
+        state,
+    }
+}
+
 /// Where rustdm is set up, for each Claude app.
 pub fn status(places: &Places, exe: &Path) -> Vec<PlaceReport> {
     let mut reports: Vec<PlaceReport> = places
-        .desktop_files()
+        .desktop_folders()
         .into_iter()
-        .map(|file| PlaceReport {
-            app: ClaudeApp::Desktop,
-            state: state_of(&file, exe),
-            file: Some(file),
-        })
+        .map(|folder| desktop_report(&folder, exe))
         .collect();
     if reports.is_empty() {
         reports.push(PlaceReport {
@@ -338,25 +354,99 @@ pub fn status(places: &Places, exe: &Path) -> Vec<PlaceReport> {
     reports
 }
 
-pub fn install_desktop(places: &Places, exe: &Path) -> Vec<String> {
-    let files = places.desktop_files();
-    if files.is_empty() {
+/// Opens a file the way a double-click would.
+pub type Open<'a> = &'a dyn Fn(&Path) -> std::io::Result<()>;
+
+/// Hand `file` (rustdm.mcpb) to Claude Desktop, which then asks to install
+/// it. Windows does not tie `.mcpb` to Claude, so Claude's own program is
+/// given the file; failing that, whatever Windows opens it with.
+pub fn open_in_claude(places: &Places, file: &Path) -> std::io::Result<()> {
+    if !cfg!(windows) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "no Claude Desktop here",
+        ));
+    }
+    // Nothing printed: the dashboard may be drawing on this console.
+    let quiet = |command: &mut std::process::Command| {
+        command
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+    };
+    if let Some(claude) = places.claude_desktop_exe() {
+        let mut command = std::process::Command::new(claude);
+        command.arg(file);
+        quiet(&mut command);
+        // Not waited for: when Claude was closed, this starts it.
+        return command.spawn().map(|_| ());
+    }
+    // `start` takes its first quoted argument as a window title.
+    let mut command = std::process::Command::new("cmd");
+    command.args(["/C", "start", ""]).arg(file);
+    quiet(&mut command);
+    if command.status()?.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other("start failed"))
+    }
+}
+
+/// Claude Desktop gets rustdm as an extension (which shows rustdm's icon):
+/// `rustdm.mcpb` is made beside `rdm` and opened, and Claude Desktop asks to
+/// install it. The config-file entry of older setups goes, so rustdm is not
+/// there twice.
+pub fn install_desktop(places: &Places, exe: &Path, open: Open) -> Vec<String> {
+    let folders = places.desktop_folders();
+    if folders.is_empty() {
         return vec!["Claude Desktop: not found on this computer.".to_string()];
     }
-    let mut lines: Vec<String> = files
+    let mut lines: Vec<String> = folders
         .iter()
-        .map(
-            |file| match update_json_file(file, |v| with_server(v, exe)) {
-                Ok(_) => format!("Claude Desktop: set up in {}", file.display()),
-                Err(why) => format!(
-                    "Claude Desktop: {} could not be read ({why}); left as it is.",
-                    file.display()
-                ),
-            },
-        )
+        .map(|folder| folder.join(DESKTOP_FILE))
+        .filter(|file| file.exists())
+        .filter_map(|file| match update_json_file(&file, without_server) {
+            Ok(true) => Some(format!(
+                "Claude Desktop: took the old rustdm entry out of {}",
+                file.display()
+            )),
+            Ok(false) => None,
+            Err(why) => Some(format!(
+                "Claude Desktop: {} could not be read ({why}); left as it is.",
+                file.display()
+            )),
+        })
         .collect();
-    lines.push("Restart Claude Desktop to load rustdm.".to_string());
+    let installed = folders.iter().all(|folder| {
+        extension::installed_command(folder).is_some_and(|path| same_program(&path, exe))
+    });
+    if installed {
+        lines.push("Claude Desktop: rustdm is installed.".to_string());
+        return lines;
+    }
+    lines.extend(offer_extension(exe, open));
     lines
+}
+
+/// Make `rustdm.mcpb` beside `rdm` and open it for Claude Desktop.
+fn offer_extension(exe: &Path, open: Open) -> Vec<String> {
+    let bundle = exe.with_file_name(extension::BUNDLE_FILE);
+    if let Err(why) = extension::write_bundle(&bundle, exe) {
+        return vec![format!(
+            "Claude Desktop: {} could not be made ({why}).",
+            bundle.display()
+        )];
+    }
+    match open(&bundle) {
+        Ok(()) => vec![
+            "Claude Desktop: click Install in the window it shows.".to_string(),
+            "  If it says rustdm is already there, remove rustdm under Settings → Extensions, then run this again.".to_string(),
+        ],
+        Err(_) => vec![format!(
+            "Claude Desktop: open {} to install rustdm.",
+            bundle.display()
+        )],
+    }
 }
 
 pub fn install_code(places: &Places, cli: &dyn ClaudeCli, exe: &Path) -> Vec<String> {
@@ -408,8 +498,8 @@ pub fn wsl_lines(exe: &Path) -> Vec<String> {
 }
 
 /// Set up every Claude app found.
-pub fn install(places: &Places, cli: &dyn ClaudeCli, exe: &Path) -> Vec<String> {
-    let mut lines = install_desktop(places, exe);
+pub fn install(places: &Places, cli: &dyn ClaudeCli, exe: &Path, open: Open) -> Vec<String> {
+    let mut lines = install_desktop(places, exe, open);
     lines.extend(install_code(places, cli, exe));
     if cfg!(windows) {
         lines.extend(wsl_lines(exe));
@@ -418,19 +508,28 @@ pub fn install(places: &Places, cli: &dyn ClaudeCli, exe: &Path) -> Vec<String> 
 }
 
 pub fn uninstall_desktop(places: &Places) -> Vec<String> {
-    places
-        .desktop_files()
+    let folders = places.desktop_folders();
+    let mut lines: Vec<String> = folders
         .iter()
+        .map(|folder| folder.join(DESKTOP_FILE))
         .filter(|file| file.exists())
-        .map(|file| match update_json_file(file, without_server) {
-            Ok(true) => format!("Claude Desktop: removed from {}", file.display()),
-            Ok(false) => format!("Claude Desktop: not set up in {}", file.display()),
-            Err(why) => format!(
+        .filter_map(|file| match update_json_file(&file, without_server) {
+            Ok(true) => Some(format!("Claude Desktop: removed from {}", file.display())),
+            Ok(false) => None,
+            Err(why) => Some(format!(
                 "Claude Desktop: {} could not be read ({why}); left as it is.",
                 file.display()
-            ),
+            )),
         })
-        .collect()
+        .collect();
+    // Claude Desktop removes its own extensions.
+    if folders
+        .iter()
+        .any(|folder| extension::installed_command(folder).is_some())
+    {
+        lines.push("Claude Desktop: remove rustdm under Settings → Extensions.".to_string());
+    }
+    lines
 }
 
 pub fn uninstall_code(places: &Places, cli: &dyn ClaudeCli) -> Vec<String> {
@@ -517,6 +616,8 @@ mod tests {
         places: Places,
         desktop: PathBuf,
         store: PathBuf,
+        /// A real `rdm.exe` path, so the extension can be written beside it.
+        rdm: PathBuf,
     }
 
     /// A Windows-like home with Claude Desktop and its Store build installed.
@@ -533,6 +634,8 @@ mod tests {
             .join("Claude");
         std::fs::create_dir_all(&desktop_folder).unwrap();
         std::fs::create_dir_all(&store_folder).unwrap();
+        let rdm_folder = dir.path().join("rustdm");
+        std::fs::create_dir_all(&rdm_folder).unwrap();
         let places = Places {
             appdata: Some(appdata),
             local_appdata: Some(local),
@@ -541,6 +644,7 @@ mod tests {
         Home {
             desktop: desktop_folder.join(DESKTOP_FILE),
             store: store_folder.join(DESKTOP_FILE),
+            rdm: rdm_folder.join("rdm.exe"),
             places,
             _dir: dir,
         }
@@ -554,44 +658,132 @@ mod tests {
         read_json(&std::fs::read(file).unwrap()).unwrap()
     }
 
+    /// Records what it was asked to open.
+    #[derive(Default)]
+    struct FakeOpen {
+        opened: RefCell<Vec<PathBuf>>,
+        fails: bool,
+    }
+
+    impl FakeOpen {
+        fn open(&self, path: &Path) -> std::io::Result<()> {
+            self.opened.borrow_mut().push(path.to_path_buf());
+            if self.fails {
+                Err(std::io::Error::other("no Claude Desktop"))
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    fn install_desktop_with(h: &Home, open: &FakeOpen) -> Vec<String> {
+        install_desktop(&h.places, &h.rdm, &|p| open.open(p))
+    }
+
+    /// The rustdm extension, as Claude Desktop keeps it once installed.
+    fn installed_extension(claude_folder: &Path, rdm: &Path) {
+        let folder = claude_folder
+            .join("Claude Extensions")
+            .join("local.mcpb.chinthanasathyajith.rustdm");
+        std::fs::create_dir_all(&folder).unwrap();
+        let manifest = crate::mcp::extension::manifest(rdm);
+        std::fs::write(folder.join("manifest.json"), manifest.to_string()).unwrap();
+    }
+
     #[test]
-    fn install_keeps_other_servers_and_backs_the_file_up() {
+    fn claude_desktop_is_found_where_its_installer_puts_it() {
         let h = home();
-        let old = r#"{"mcpServers":{"other":{"command":"x"}},"theme":"dark"}"#;
+        assert_eq!(h.places.claude_desktop_exe(), None);
+        let folder = h
+            .places
+            .local_appdata
+            .clone()
+            .unwrap()
+            .join("AnthropicClaude");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("claude.exe"), b"").unwrap();
+        assert_eq!(
+            h.places.claude_desktop_exe(),
+            Some(folder.join("claude.exe"))
+        );
+        assert_eq!(Places::default().claude_desktop_exe(), None);
+    }
+
+    #[test]
+    fn install_makes_the_extension_beside_rdm_and_opens_it() {
+        let h = home();
+        let open = FakeOpen::default();
+        let lines = install_desktop_with(&h, &open);
+        let bundle = h.rdm.with_file_name("rustdm.mcpb");
+        assert!(bundle.is_file());
+        assert_eq!(*open.opened.borrow(), vec![bundle.clone()]);
+        assert!(
+            lines.iter().any(|l| l.contains("click Install")),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn install_removes_the_old_entry_and_keeps_the_rest() {
+        let h = home();
+        let old =
+            r#"{"mcpServers":{"other":{"command":"x"},"rustdm":{"command":"old"}},"theme":"dark"}"#;
         std::fs::write(&h.desktop, old).unwrap();
-        install_desktop(&h.places, &exe());
+        install_desktop_with(&h, &FakeOpen::default());
         let config = read(&h.desktop);
         assert_eq!(config["mcpServers"]["other"]["command"], "x");
         assert_eq!(config["theme"], "dark");
-        assert_eq!(
-            server_command(&config).as_deref(),
-            Some(r"C:\Tools\rustdm\rdm.exe")
-        );
-        assert_eq!(config["mcpServers"]["rustdm"]["args"], json!(["mcp"]));
+        assert!(server_command(&config).is_none());
         let backup = format!("{}{BACKUP_ENDING}", h.desktop.display());
         assert_eq!(std::fs::read_to_string(backup).unwrap(), old);
     }
 
     #[test]
-    fn both_desktop_files_are_set_up_and_twice_is_once() {
+    fn an_extension_that_already_runs_this_rdm_is_not_opened_again() {
         let h = home();
-        install_desktop(&h.places, &exe());
-        install_desktop(&h.places, &exe());
         for file in [&h.desktop, &h.store] {
-            let config = read(file);
-            assert_eq!(
-                config["mcpServers"].as_object().unwrap().len(),
-                1,
-                "{file:?}"
-            );
+            installed_extension(file.parent().unwrap(), &h.rdm);
         }
+        let open = FakeOpen::default();
+        let lines = install_desktop_with(&h, &open);
+        assert!(open.opened.borrow().is_empty());
+        assert_eq!(
+            lines,
+            vec!["Claude Desktop: rustdm is installed.".to_string()]
+        );
+    }
+
+    #[test]
+    fn an_extension_for_another_rdm_is_replaced() {
+        let h = home();
+        installed_extension(h.desktop.parent().unwrap(), Path::new(r"D:\old\rdm.exe"));
+        let open = FakeOpen::default();
+        install_desktop_with(&h, &open);
+        assert_eq!(open.opened.borrow().len(), 1);
+    }
+
+    #[test]
+    fn when_the_extension_cannot_be_opened_its_path_is_given() {
+        let h = home();
+        let open = FakeOpen {
+            fails: true,
+            ..FakeOpen::default()
+        };
+        let lines = install_desktop_with(&h, &open);
+        let bundle = h.rdm.with_file_name("rustdm.mcpb");
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains(&format!("open {}", bundle.display()))),
+            "{lines:?}"
+        );
     }
 
     #[test]
     fn a_file_that_is_not_json_is_left_alone_and_named() {
         let h = home();
         std::fs::write(&h.desktop, "{ not json").unwrap();
-        let lines = install_desktop(&h.places, &exe());
+        let lines = install_desktop_with(&h, &FakeOpen::default());
         assert_eq!(std::fs::read_to_string(&h.desktop).unwrap(), "{ not json");
         assert!(
             lines.iter().any(|l| l.contains("could not be read")),
@@ -602,20 +794,26 @@ mod tests {
     #[test]
     fn a_notepad_file_with_a_bom_is_read_and_written_back_without_it() {
         let h = home();
-        std::fs::write(&h.desktop, b"\xEF\xBB\xBF{\"mcpServers\":{}}").unwrap();
-        install_desktop(&h.places, &exe());
+        std::fs::write(
+            &h.desktop,
+            b"\xEF\xBB\xBF{\"mcpServers\":{\"rustdm\":{\"command\":\"old\"}}}",
+        )
+        .unwrap();
+        install_desktop_with(&h, &FakeOpen::default());
         let bytes = std::fs::read(&h.desktop).unwrap();
         assert!(!bytes.starts_with(b"\xEF\xBB\xBF"));
-        assert!(server_command(&read(&h.desktop)).is_some());
+        assert!(server_command(&read(&h.desktop)).is_none());
     }
 
     #[test]
     fn no_claude_desktop_says_so() {
         let places = Places::default();
+        let open = FakeOpen::default();
         assert_eq!(
-            install_desktop(&places, &exe()),
+            install_desktop(&places, &exe(), &|p| open.open(p)),
             vec!["Claude Desktop: not found on this computer.".to_string()]
         );
+        assert!(open.opened.borrow().is_empty());
     }
 
     #[test]
@@ -664,15 +862,15 @@ mod tests {
     }
 
     #[test]
-    fn status_tells_set_up_stale_and_not_set_up_apart() {
+    fn status_reads_the_extension_and_still_sees_an_old_entry() {
         let h = home();
-        install_desktop(&h.places, &exe());
+        installed_extension(h.desktop.parent().unwrap(), &h.rdm);
         std::fs::write(
             &h.store,
             r#"{"mcpServers":{"rustdm":{"command":"D:\\old\\rdm.exe"}}}"#,
         )
         .unwrap();
-        let reports = status(&h.places, &exe());
+        let reports = status(&h.places, &h.rdm);
         assert_eq!(reports[0].state, PlaceState::SetUp);
         assert_eq!(
             reports[1].state,
@@ -685,11 +883,28 @@ mod tests {
     }
 
     #[test]
-    fn uninstall_removes_only_rustdm() {
+    fn an_extension_for_a_moved_rdm_is_out_of_date() {
         let h = home();
-        std::fs::write(&h.desktop, r#"{"mcpServers":{"other":{"command":"x"}}}"#).unwrap();
+        installed_extension(h.desktop.parent().unwrap(), Path::new(r"D:\old\rdm.exe"));
+        assert_eq!(
+            status(&h.places, &h.rdm)[0].state,
+            PlaceState::Stale {
+                path: r"D:\old\rdm.exe".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn uninstall_removes_only_rustdm_and_says_where_the_extension_goes() {
+        let h = home();
+        std::fs::write(
+            &h.desktop,
+            r#"{"mcpServers":{"other":{"command":"x"},"rustdm":{"command":"old"}}}"#,
+        )
+        .unwrap();
+        installed_extension(h.desktop.parent().unwrap(), &h.rdm);
         let cli = FakeCli::new(true);
-        install(&h.places, &cli, &exe());
+        install_code(&h.places, &cli, &h.rdm);
         let settings = h.places.code_settings().unwrap();
         let mut kept = read(&settings);
         kept["permissions"]["ask"]
@@ -698,7 +913,7 @@ mod tests {
             .push(json!("Bash(rm:*)"));
         std::fs::write(&settings, kept.to_string()).unwrap();
 
-        uninstall(&h.places, &cli);
+        let lines = uninstall(&h.places, &cli);
         let config = read(&h.desktop);
         assert!(server_command(&config).is_none());
         assert_eq!(config["mcpServers"]["other"]["command"], "x");
@@ -707,43 +922,33 @@ mod tests {
             cli.calls.borrow().last().unwrap(),
             &["mcp", "remove", "--scope", "user", "rustdm"]
         );
+        assert!(
+            lines.iter().any(|l| l.contains("Settings → Extensions")),
+            "{lines:?}"
+        );
     }
 
     #[test]
     fn a_wrong_shape_is_left_alone_and_named() {
         let h = home();
         std::fs::write(&h.desktop, r#"{"mcpServers":[1,2]}"#).unwrap();
-        let lines = install_desktop(&h.places, &exe());
+        let lines = install_desktop_with(&h, &FakeOpen::default());
         assert_eq!(
             std::fs::read_to_string(&h.desktop).unwrap(),
             r#"{"mcpServers":[1,2]}"#
         );
-        assert!(lines[0].contains("could not be read"), "{lines:?}");
-    }
-
-    #[test]
-    fn settings_the_user_added_to_the_entry_are_kept() {
-        let h = home();
-        std::fs::write(
-            &h.desktop,
-            r#"{"mcpServers":{"rustdm":{"command":"old","env":{"RUST_LOG":"debug"}}}}"#,
-        )
-        .unwrap();
-        install_desktop(&h.places, &exe());
-        let config = read(&h.desktop);
-        assert_eq!(config["mcpServers"]["rustdm"]["env"]["RUST_LOG"], "debug");
-        assert_eq!(
-            server_command(&config).as_deref(),
-            Some(r"C:\Tools\rustdm\rdm.exe")
+        assert!(
+            lines.iter().any(|l| l.contains("could not be read")),
+            "{lines:?}"
         );
     }
 
     #[test]
     fn the_first_backup_is_kept() {
         let h = home();
-        let original = r#"{"theme":"dark"}"#;
+        let original = r#"{"theme":"dark","mcpServers":{"rustdm":{"command":"old"}}}"#;
         std::fs::write(&h.desktop, original).unwrap();
-        install_desktop(&h.places, &exe());
+        install_desktop_with(&h, &FakeOpen::default());
         uninstall_desktop(&h.places);
         let backup = format!("{}{BACKUP_ENDING}", h.desktop.display());
         assert_eq!(std::fs::read_to_string(backup).unwrap(), original);

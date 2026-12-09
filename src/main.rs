@@ -667,7 +667,9 @@ fn mcp_setup(action: McpAction) -> CliResult {
     let places = Places::from_env();
     let exe = install::this_rdm()?;
     let lines = match action {
-        McpAction::Install => install::install(&places, &RealClaudeCli, &exe),
+        McpAction::Install => install::install(&places, &RealClaudeCli, &exe, &|file| {
+            install::open_in_claude(&places, file)
+        }),
         McpAction::Status => install::status_lines(&install::status(&places, &exe)),
         McpAction::Uninstall => install::uninstall(&places, &RealClaudeCli),
     };
