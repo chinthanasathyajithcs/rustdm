@@ -1,6 +1,8 @@
-//! What the dashboard remembers between runs: for now, the height of the
-//! details panel. Kept in `dashboard.json` in rustdm's data folder.
+//! What the dashboard remembers between runs: the height of the details
+//! panel and its own window's size and place. Kept in `dashboard.json` in
+//! rustdm's data folder.
 
+use crate::tui::window::WindowPlace;
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::Path;
@@ -13,6 +15,10 @@ pub struct DashboardPrefs {
     /// Rows of the details panel, borders included; `None` means the default.
     #[serde(default)]
     pub details_rows: Option<u16>,
+    /// The dashboard's own window (opened by a shortcut), if it was ever moved
+    /// or resized.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<WindowPlace>,
 }
 
 /// The saved prefs; a missing or unreadable file means the defaults.
@@ -61,6 +67,7 @@ mod tests {
         let path = dir.path().join(FILE_NAME);
         let prefs = DashboardPrefs {
             details_rows: Some(9),
+            window: None,
         };
         save(&path, &prefs).unwrap();
         assert_eq!(load(&path), prefs);
@@ -68,6 +75,34 @@ mod tests {
             std::fs::read_to_string(&path).unwrap(),
             r#"{"details_rows":9}"#
         );
+    }
+
+    #[test]
+    fn the_window_place_loads_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let prefs = DashboardPrefs {
+            details_rows: Some(9),
+            window: Some(WindowPlace {
+                left: -1600,
+                top: 20,
+                width: 1400,
+                height: 820,
+                maximized: true,
+            }),
+        };
+        save(&path, &prefs).unwrap();
+        assert_eq!(load(&path), prefs);
+    }
+
+    #[test]
+    fn a_file_from_before_the_window_still_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        std::fs::write(&path, r#"{"details_rows":12}"#).unwrap();
+        let prefs = load(&path);
+        assert_eq!(prefs.details_rows, Some(12));
+        assert_eq!(prefs.window, None);
     }
 
     #[test]

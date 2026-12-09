@@ -15,6 +15,7 @@ pub mod screens;
 pub mod state;
 pub mod theme;
 pub mod widgets;
+pub mod window;
 
 use crate::ipc::client::DaemonClient;
 use crate::ipc::protocol::DownloadStatus;
@@ -49,6 +50,8 @@ pub type TuiResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 /// capture and bracketed paste, all undone on exit or panic.
 pub async fn run_interactive(endpoint: &IpcEndpoint) -> TuiResult<()> {
     install_restore_hook();
+    let prefs = crate::daemon::queue_store::default_data_dir().join(prefs::FILE_NAME);
+    restore_window(&prefs);
     let mut terminal = enter_terminal()?;
     let (tx, rx) = mpsc::channel(64);
     // crossterm's reader blocks, so it gets its own thread. It ends with the process.
@@ -62,7 +65,6 @@ pub async fn run_interactive(endpoint: &IpcEndpoint) -> TuiResult<()> {
         }
     });
 
-    let prefs = crate::daemon::queue_store::default_data_dir().join(prefs::FILE_NAME);
     let result = run_app(&mut terminal, rx, endpoint, Some(&prefs)).await;
     restore_terminal();
     let _ = terminal.show_cursor();
@@ -101,6 +103,14 @@ fn read_batch() -> io::Result<Vec<event::Event>> {
 #[cfg(not(windows))]
 fn read_batch() -> io::Result<Vec<event::Event>> {
     Ok(vec![event::read()?])
+}
+
+/// Put the dashboard's own window back where it was last left; nothing inside
+/// a terminal, or when that place is on no screen now.
+fn restore_window(prefs_path: &std::path::Path) {
+    if let (Some(place), Some(own)) = (prefs::load(prefs_path).window, window::own_window()) {
+        own.put(place);
+    }
 }
 
 fn enter_terminal() -> io::Result<Terminal<CursorResync<CrosstermBackend<io::Stdout>>>> {

@@ -6,6 +6,7 @@ use crate::tui::action::Action;
 use crate::tui::daemon_link::{listen_for_telemetry, perform, refresh};
 use crate::tui::screens::logs;
 use crate::tui::state::{App, Screen};
+use crate::tui::window::{self, OwnWindow, Watch};
 use crate::tui::{screens, TuiResult, REFRESH_INTERVAL};
 use ratatui::backend::Backend;
 use ratatui::crossterm::event::Event;
@@ -25,6 +26,11 @@ pub async fn run_app<B: Backend>(
 ) -> TuiResult<()> {
     let mut client = Some(DaemonClient::connect(endpoint).await?);
     let mut app = prefs.map_or_else(App::default, App::with_prefs);
+    // The dashboard's own window (opened by a shortcut, not inside a
+    // terminal) is watched, so its size and place come back next time.
+    let mut own_window = prefs
+        .and_then(|_| window::own_window())
+        .map(|own| (own, Watch::new(app.window)));
     let (tick_tx, mut tick_rx) = mpsc::channel(256);
     let telemetry = tokio::spawn(listen_for_telemetry(endpoint.clone(), tick_tx));
     let mut refresh_timer = tokio::time::interval(REFRESH_INTERVAL);
@@ -71,11 +77,23 @@ pub async fn run_app<B: Backend>(
                 if app.screen == Screen::Logs {
                     logs::reload(&mut app);
                 }
+                remember_window(&mut own_window, &mut app);
             }
         }
     };
     telemetry.abort();
     result
+}
+
+/// Save the window's size and place once a move or resize has settled.
+fn remember_window(own_window: &mut Option<(OwnWindow, Watch)>, app: &mut App) {
+    let Some((own, watch)) = own_window else {
+        return;
+    };
+    if let Some(place) = watch.look(own.place()) {
+        app.window = Some(place);
+        app.save_prefs("window size");
+    }
 }
 
 /// Drop events that queued up while a dialog's or a field's submit was being

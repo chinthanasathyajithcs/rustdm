@@ -214,6 +214,8 @@ pub struct App {
     pub dragging_split: bool,
     /// Where the dashboard's prefs are saved; `None` saves nothing (tests).
     pub prefs_path: Option<PathBuf>,
+    /// The dashboard's own window, as last saved.
+    pub window: Option<crate::tui::window::WindowPlace>,
 }
 
 impl Default for App {
@@ -243,6 +245,7 @@ impl Default for App {
             details_rows: crate::tui::screens::downloads::DETAILS_HEIGHT,
             dragging_split: false,
             prefs_path: None,
+            window: None,
         }
     }
 }
@@ -257,7 +260,27 @@ impl App {
                 .details_rows
                 .unwrap_or(crate::tui::screens::downloads::DETAILS_HEIGHT),
             prefs_path: Some(path.to_path_buf()),
+            window: saved.window,
             ..Self::default()
+        }
+    }
+
+    /// What the dashboard remembers, as it stands now.
+    pub fn prefs(&self) -> crate::tui::prefs::DashboardPrefs {
+        crate::tui::prefs::DashboardPrefs {
+            details_rows: Some(self.details_rows),
+            window: self.window,
+        }
+    }
+
+    /// Save what the dashboard remembers (nothing without a prefs path); a
+    /// failure says which `thing` could not be saved.
+    pub fn save_prefs(&mut self, thing: &str) {
+        let Some(path) = self.prefs_path.clone() else {
+            return;
+        };
+        if let Err(e) = crate::tui::prefs::save(&path, &self.prefs()) {
+            self.notify(format!("Couldn't save the {thing}: {e}"), true);
         }
     }
 
@@ -948,13 +971,41 @@ mod tests {
         );
         assert_eq!(app.prefs_path.as_deref(), Some(path.as_path()));
 
+        let window = crate::tui::window::WindowPlace {
+            left: 100,
+            top: 50,
+            width: 1300,
+            height: 760,
+            maximized: false,
+        };
         crate::tui::prefs::save(
             &path,
             &crate::tui::prefs::DashboardPrefs {
                 details_rows: Some(9),
+                window: Some(window),
             },
         )
         .unwrap();
-        assert_eq!(App::with_prefs(&path).details_rows, 9);
+        let app = App::with_prefs(&path);
+        assert_eq!(app.details_rows, 9);
+        assert_eq!(app.window, Some(window));
+    }
+
+    #[test]
+    fn saving_keeps_both_the_panel_and_the_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(crate::tui::prefs::FILE_NAME);
+        let mut app = App::with_prefs(&path);
+        app.details_rows = 7;
+        app.window = Some(crate::tui::window::WindowPlace {
+            left: 0,
+            top: 0,
+            width: 900,
+            height: 600,
+            maximized: true,
+        });
+        app.save_prefs("window size");
+        assert_eq!(crate::tui::prefs::load(&path), app.prefs());
+        assert!(app.notice.is_none());
     }
 }
