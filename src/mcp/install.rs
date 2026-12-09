@@ -71,6 +71,16 @@ impl Places {
             .collect()
     }
 
+    /// Claude Desktop's program, where its installer puts it.
+    pub fn claude_desktop_exe(&self) -> Option<PathBuf> {
+        let exe = self
+            .local_appdata
+            .as_ref()?
+            .join("AnthropicClaude")
+            .join("claude.exe");
+        exe.is_file().then_some(exe)
+    }
+
     fn code_settings(&self) -> Option<PathBuf> {
         Some(
             self.user_profile
@@ -347,25 +357,35 @@ pub fn status(places: &Places, exe: &Path) -> Vec<PlaceReport> {
 /// Opens a file the way a double-click would.
 pub type Open<'a> = &'a dyn Fn(&Path) -> std::io::Result<()>;
 
-/// Open `file` with the app Windows has for it (`start`); elsewhere there is
-/// no Claude Desktop to open it.
-pub fn open_with_its_app(file: &Path) -> std::io::Result<()> {
+/// Hand `file` (rustdm.mcpb) to Claude Desktop, which then asks to install
+/// it. Windows does not tie `.mcpb` to Claude, so Claude's own program is
+/// given the file; failing that, whatever Windows opens it with.
+pub fn open_in_claude(places: &Places, file: &Path) -> std::io::Result<()> {
     if !cfg!(windows) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::Unsupported,
             "no Claude Desktop here",
         ));
     }
-    // `start` takes its first quoted argument as a window title.
     // Nothing printed: the dashboard may be drawing on this console.
-    let status = std::process::Command::new("cmd")
-        .args(["/C", "start", ""])
-        .arg(file)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()?;
-    if status.success() {
+    let quiet = |command: &mut std::process::Command| {
+        command
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+    };
+    if let Some(claude) = places.claude_desktop_exe() {
+        let mut command = std::process::Command::new(claude);
+        command.arg(file);
+        quiet(&mut command);
+        // Not waited for: when Claude was closed, this starts it.
+        return command.spawn().map(|_| ());
+    }
+    // `start` takes its first quoted argument as a window title.
+    let mut command = std::process::Command::new("cmd");
+    command.args(["/C", "start", ""]).arg(file);
+    quiet(&mut command);
+    if command.status()?.success() {
         Ok(())
     } else {
         Err(std::io::Error::other("start failed"))
@@ -668,6 +688,25 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         let manifest = crate::mcp::extension::manifest(rdm);
         std::fs::write(folder.join("manifest.json"), manifest.to_string()).unwrap();
+    }
+
+    #[test]
+    fn claude_desktop_is_found_where_its_installer_puts_it() {
+        let h = home();
+        assert_eq!(h.places.claude_desktop_exe(), None);
+        let folder = h
+            .places
+            .local_appdata
+            .clone()
+            .unwrap()
+            .join("AnthropicClaude");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("claude.exe"), b"").unwrap();
+        assert_eq!(
+            h.places.claude_desktop_exe(),
+            Some(folder.join("claude.exe"))
+        );
+        assert_eq!(Places::default().claude_desktop_exe(), None);
     }
 
     #[test]
