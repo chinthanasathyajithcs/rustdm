@@ -17,6 +17,12 @@ pub enum Error {
     Playlist,
     #[error("server file changed between sessions")]
     FileChanged,
+    /// The finished file's SHA-256 is not the one the download came with.
+    #[error("The file doesn't match the checksum you gave; it was kept at {} so you can look.", .path.display())]
+    ChecksumMismatch { path: std::path::PathBuf },
+    /// The finished file could not be read to check its SHA-256.
+    #[error("Couldn't check the file: {0}")]
+    CheckFailed(String),
     #[error("protocol error: {0}")]
     Protocol(String),
     #[error("state error: {0}")]

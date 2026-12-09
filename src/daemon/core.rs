@@ -115,6 +115,28 @@ struct NewDownload {
     page: bool,
     /// An AI download that waits for the user's OK, and why.
     wait: Option<WaitReason>,
+    /// The AI app that added it, cleaned (AI downloads only).
+    ai_app: Option<String>,
+    /// The file's SHA-256, lower case (AI downloads only).
+    sha256: Option<String>,
+}
+
+const SHA256_FORMAT: &str = "sha256 must be 64 hex digits.";
+
+/// The SHA-256 an add carries, lower case: only an AI download may carry
+/// one, and only as 64 hex digits (spaces around and either case allowed).
+fn checked_sha256(params: &AddDownloadParams) -> Result<Option<String>, RpcError> {
+    let Some(raw) = &params.sha256 else {
+        return Ok(None);
+    };
+    if params.added_by != Some(AddedBy::Ai) {
+        return Err(RpcError::invalid_params(
+            "only a download an AI adds can carry a sha256",
+        ));
+    }
+    crate::tools::checksum::normalize_hash(raw)
+        .map(Some)
+        .ok_or_else(|| RpcError::invalid_params(SHA256_FORMAT))
 }
 
 /// How the AI rules apply on this machine (spec MCP1, section 4.3).
@@ -194,6 +216,8 @@ pub struct DaemonCore {
     /// video, stopped by a call for another.
     pub(super) hover_running: Arc<Mutex<Option<crate::daemon::hover_lookup::RunningLookup>>>,
     pub(super) ai_rules: AiRuleSettings,
+    /// How a finished download is checked against its SHA-256.
+    pub(super) check: super::file_check::CheckSettings,
     /// Where Google Drive and Dropbox are.
     pub(super) cloud: crate::cloud::CloudHosts,
     /// Dashboards open now: connections that follow the progress.
@@ -302,6 +326,7 @@ impl DaemonCore {
             saved_answers: Arc::default(),
             hover_running: Arc::default(),
             ai_rules: AiRuleSettings::default(),
+            check: Default::default(),
             cloud: crate::cloud::CloudHosts::default(),
             dashboards: Arc::default(),
         };
@@ -398,6 +423,7 @@ impl DaemonCore {
         if let Some(name) = &params.filename {
             check_file_name(name)?;
         }
+        let sha256 = checked_sha256(&params)?;
 
         let asked_folder = params.destination.clone();
         let mut directory = params
@@ -422,6 +448,12 @@ impl DaemonCore {
         let task = {
             let mut state = self.state.lock().unwrap();
             refuse_unless_open(&state, &params.url)?;
+            // An AI asking for a file the user already has gets its path instead.
+            if params.added_by == Some(AddedBy::Ai) && !params.again {
+                if let Some(found) = super::duplicates::already_have(&state, &params.url) {
+                    return Err(RpcError::already_downloaded(&found));
+                }
+            }
 
             // Started again from the browser, with a fresh sign-in: carry on
             // with the stopped download, from its partial file. Anything less
@@ -455,6 +487,13 @@ impl DaemonCore {
                             wanted_choice: params.choice_id,
                             page: params.page == Some(true),
                             wait,
+                            sha256,
+                            ai_app: match params.added_by {
+                                Some(AddedBy::Ai) => {
+                                    params.ai_app.as_deref().and_then(ai_rules::clean_app_name)
+                                }
+                                _ => None,
+                            },
                         },
                         context.as_ref(),
                     )
@@ -576,6 +615,11 @@ impl DaemonCore {
         task.added_by = new.added_by;
         task.wanted_choice = new.wanted_choice;
         task.lookup_next = new.page;
+        if task.added_by == Some(AddedBy::Ai) {
+            tracing::info!("{id} added by {}", ai_rules::who(new.ai_app.as_deref()));
+        }
+        task.ai_app = new.ai_app;
+        task.sha256 = new.sha256;
         if let Some(reason) = new.wait {
             task.status = DownloadStatus::Waiting;
             task.wait_reason = Some(reason);
@@ -653,6 +697,7 @@ impl DaemonCore {
                 | DownloadStatus::Failed
                 | DownloadStatus::Retrying
                 | DownloadStatus::Cancelled => {
+                    task.forget_mismatched_copy();
                     task.requeue();
                     // Only `download.allow` ends a wait for the user's OK.
                     if task.wait_reason.is_some() {
@@ -899,7 +944,17 @@ impl DaemonCore {
 
         let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
         let resume_from = task.state_file().filter(|p| p.exists());
-        let progress = task.start_progress(resume_from.is_some());
+        // Stopped or restarted while its file was being checked: the file is
+        // whole, so only the check runs again.
+        let check_only = match (&task.checksum, &task.output) {
+            (Some(ChecksumState::Checking), Some(path)) if path.is_file() => Some(path.clone()),
+            _ => None,
+        };
+        if check_only.is_none() && task.checksum == Some(ChecksumState::Checking) {
+            // Its file is gone: it downloads again and is checked at the end.
+            task.checksum = None;
+        }
+        let progress = task.start_progress(resume_from.is_some() || check_only.is_some());
 
         task.status = DownloadStatus::Active;
         task.running = true;
@@ -919,8 +974,15 @@ impl DaemonCore {
         let record = Arc::clone(task_lock);
         let fresh = resume_from.is_none();
         let video_cancel = cancel_rx.clone();
+        let check_cancel = cancel_rx.clone();
 
         tokio::spawn(async move {
+            if let Some(path) = check_only {
+                let whole = Ok(Outcome::Completed { path, steals: 0 });
+                let outcome = core.check_finished(&record, whole, cancel_rx).await;
+                core.finish_task(&record, outcome);
+                return;
+            }
             // A download that already has a video plan needs no link check.
             if core
                 .continue_video_plan(&record, video_cancel.clone())
@@ -968,6 +1030,7 @@ impl DaemonCore {
                 .web_page_to_video(&record, outcome, video_cancel, fresh)
                 .await
             {
+                let outcome = core.check_finished(&record, outcome, check_cancel).await;
                 core.finish_task(&record, outcome);
             }
         });

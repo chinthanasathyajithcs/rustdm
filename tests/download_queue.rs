@@ -43,6 +43,7 @@ fn add_params(mock: &TestServer, name: &str, dir: &Path) -> AddDownloadParams {
         added_by: None,
         choice_id: None,
         page: None,
+        ..Default::default()
     }
 }
 

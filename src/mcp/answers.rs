@@ -3,7 +3,8 @@
 
 use super::link::McpFailure;
 use crate::ipc::protocol::{
-    DownloadStatus, DownloadSummary, FolderListing, LinkCheck, LinkKind, LookUpResult, WaitReason,
+    ChecksumState, DownloadStatus, DownloadSummary, FolderListing, Found, LinkCheck, LinkKind,
+    LookUpResult, WaitReason,
 };
 use crate::tui::format::{format_bytes, format_eta, format_speed};
 use serde::Serialize;
@@ -35,7 +36,23 @@ pub fn failure_text(failure: &McpFailure) -> String {
         ),
         McpFailure::NotFound => "not found".to_string(),
         McpFailure::Refused(why) => why.clone(),
+        McpFailure::AlreadyHave(found) => already_have_line(found),
+        McpFailure::AlreadyDownloading { id } => format!("already downloading as {id}"),
     }
+}
+
+/// "already downloaded: C:\\Users\\me\\Downloads\\x.zip · 54.0 MiB (720p)".
+pub fn already_have_line(found: &Found) -> String {
+    let quality = found
+        .quality
+        .as_deref()
+        .map(|q| format!(" ({q})"))
+        .unwrap_or_default();
+    format!(
+        "already downloaded: {} · {}{quality}",
+        found.path.display(),
+        size_text(found.size_bytes)
+    )
 }
 
 pub fn wait_text(reason: &WaitReason) -> String {
@@ -65,6 +82,9 @@ pub struct DownloadView {
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waiting_for: Option<String>,
+    /// The check against the SHA-256 the download came with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checksum: Option<ChecksumState>,
 }
 
 pub fn view(d: &DownloadSummary) -> DownloadView {
@@ -80,6 +100,7 @@ pub fn view(d: &DownloadSummary) -> DownloadView {
         path: d.destination.clone(),
         error: d.error_message.clone(),
         waiting_for: d.wait_reason.as_ref().map(wait_text),
+        checksum: d.checksum,
     }
 }
 
@@ -92,6 +113,10 @@ fn percent(d: &DownloadSummary) -> Option<u8> {
 pub fn status_line(d: &DownloadSummary) -> String {
     let mut parts = vec![d.id.clone(), d.filename.clone()];
     match d.status {
+        DownloadStatus::Active if d.checksum == Some(ChecksumState::Checking) => {
+            parts.push("checking the file…".to_string());
+            parts.push(size_text(d.total_bytes));
+        }
         DownloadStatus::Active => {
             parts.push("active".to_string());
             parts.push(match (percent(d), d.downloaded_bytes) {
@@ -115,6 +140,9 @@ pub fn status_line(d: &DownloadSummary) -> String {
             parts.push("completed".to_string());
             parts.push(size_text(d.total_bytes));
             parts.push(format!("saved as {}", d.destination.display()));
+            if d.checksum == Some(ChecksumState::Verified) {
+                parts.push("verified (SHA-256 matches)".to_string());
+            }
         }
         DownloadStatus::Failed => {
             let why = d.error_message.clone().unwrap_or_default();
@@ -264,4 +292,34 @@ pub fn skipped_line(listing: &FolderListing) -> Option<String> {
         "Skipped (not files rustdm can download): {}",
         at_most(listing.skipped.clone()).join(", ")
     ))
+}
+
+#[cfg(test)]
+mod duplicate_tests {
+    use super::*;
+
+    fn found(quality: Option<&str>) -> Found {
+        Found {
+            id: "dl_4".to_string(),
+            path: PathBuf::from("/dl/talk.mp4"),
+            size_bytes: Some(2048),
+            quality: quality.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn a_video_already_there_names_its_quality() {
+        assert_eq!(
+            already_have_line(&found(Some("720p"))),
+            "already downloaded: /dl/talk.mp4 · 2.0 KiB (720p)"
+        );
+    }
+
+    #[test]
+    fn a_file_already_there_has_no_quality() {
+        assert_eq!(
+            already_have_line(&found(None)),
+            "already downloaded: /dl/talk.mp4 · 2.0 KiB"
+        );
+    }
 }

@@ -283,6 +283,7 @@ impl AddDialog {
                 added_by: None,
                 choice_id: None,
                 page: None,
+                ..Default::default()
             })
             .collect())
     }
@@ -473,6 +474,7 @@ mod tests {
                 added_by: None,
                 choice_id: None,
                 page: None,
+                ..Default::default()
             }]
         );
         assert!(dialog.is_pending());

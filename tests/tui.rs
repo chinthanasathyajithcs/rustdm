@@ -57,6 +57,7 @@ fn add_params(mock: &TestServer, name: &str, dir: &Path) -> AddDownloadParams {
         added_by: None,
         choice_id: None,
         page: None,
+        ..Default::default()
     }
 }
 
@@ -610,6 +611,7 @@ async fn plain_mode_says_how_to_choose_when_a_video_waits_for_a_quality() {
             added_by: None,
             choice_id: None,
             page: None,
+            ..Default::default()
         })
         .await
         .unwrap();

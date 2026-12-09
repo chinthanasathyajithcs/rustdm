@@ -20,6 +20,25 @@ pub fn is_network_path(path: &Path) -> bool {
     text.starts_with(r"\\") || text.starts_with("//")
 }
 
+/// The most characters of an AI app's name rustdm keeps.
+const APP_NAME_CHARS: usize = 40;
+
+/// An AI app's name as it gave it over MCP, made safe to keep and show: no
+/// control characters, trimmed, the first 40 characters; nothing left is `None`.
+pub fn clean_app_name(raw: &str) -> Option<String> {
+    let kept: String = raw.chars().filter(|c| !c.is_control()).collect();
+    let name: String = kept.trim().chars().take(APP_NAME_CHARS).collect();
+    (!name.is_empty()).then_some(name)
+}
+
+/// How the log names an AI: `AI (codex)`, or `AI` when it gave no name.
+pub fn who(app: Option<&str>) -> String {
+    match app {
+        Some(app) => format!("AI ({app})"),
+        None => "AI".to_string(),
+    }
+}
+
 /// An AI download may carry a Referer, a User-Agent and a page title, but no cookies.
 pub fn refuse_sign_in(ctx: &RequestContext) -> Result<(), String> {
     if ctx.cookies.is_empty() {
@@ -166,6 +185,29 @@ fn local_v6(ip: Ipv6Addr) -> bool {
 mod tests {
     use super::*;
     use crate::request_context::ContextCookie;
+
+    #[test]
+    fn an_app_name_is_kept_as_it_is() {
+        assert_eq!(
+            clean_app_name("claude-code").as_deref(),
+            Some("claude-code")
+        );
+    }
+
+    #[test]
+    fn an_app_name_loses_control_characters() {
+        assert_eq!(clean_app_name("a\u{7}b\n").as_deref(), Some("ab"));
+    }
+
+    #[test]
+    fn an_app_name_keeps_its_first_40_characters() {
+        assert_eq!(clean_app_name(&"x".repeat(50)), Some("x".repeat(40)));
+    }
+
+    #[test]
+    fn an_empty_app_name_is_none() {
+        assert_eq!(clean_app_name("  "), None);
+    }
 
     fn context(cookies: Vec<ContextCookie>) -> RequestContext {
         RequestContext {

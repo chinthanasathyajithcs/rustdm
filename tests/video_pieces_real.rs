@@ -56,6 +56,7 @@ async fn downloads_with_video_and_sound(link: &str) {
             added_by: None,
             choice_id: None,
             page: None,
+            ..Default::default()
         })
         .unwrap();
 

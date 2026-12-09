@@ -188,6 +188,7 @@ fn browser_add(s: &Setup, path: &str, choice_id: Option<&str>) -> AddDownloadPar
         added_by: Some(AddedBy::Browser),
         choice_id: choice_id.map(str::to_string),
         page: Some(true),
+        ..Default::default()
     }
 }
 
@@ -300,6 +301,7 @@ async fn a_choice_and_a_quality_together_are_refused() {
         added_by: Some(AddedBy::Browser),
         choice_id: Some("720-mp4".to_string()),
         page: Some(true),
+        ..Default::default()
     };
     let error = core.add_download(params).unwrap_err();
     assert_eq!(error.code, CODE_INVALID_PARAMS);
@@ -465,6 +467,7 @@ async fn a_yt_dlp_answer_is_not_used_for_a_link_that_turns_out_to_be_a_playlist(
             added_by: Some(AddedBy::Browser),
             choice_id: None,
             page: None,
+            ..Default::default()
         })
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(30);

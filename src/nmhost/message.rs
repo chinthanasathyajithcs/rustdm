@@ -335,6 +335,7 @@ pub fn add_params(
         added_by: Some(AddedBy::Browser),
         choice_id: choice_id.map(str::to_string),
         page: page.then_some(true),
+        ..Default::default()
     }
 }
 

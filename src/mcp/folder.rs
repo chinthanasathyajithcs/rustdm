@@ -2,8 +2,8 @@
 //! section 6): which files, where they go, and what came of them.
 
 use super::answers::{
-    at_most, check_text, count_text, failure_text, folder_size_text, folder_text, size_text,
-    skipped_line, wait_text, WAITING_HINT,
+    already_have_line, at_most, check_text, count_text, failure_text, folder_size_text,
+    folder_text, size_text, skipped_line, wait_text, WAITING_HINT,
 };
 use super::batch::{batch_folder, folder_name};
 use super::download::DownloadParams;
@@ -109,6 +109,8 @@ enum Added {
         unscanned: bool,
     },
     No(String),
+    /// The user has it already: the line to say so.
+    Have(String),
 }
 
 type Checks = Vec<Option<Result<LinkCheck, McpFailure>>>;
@@ -140,7 +142,7 @@ impl RustdmServer {
         let checks = check_all(&self.link, &files).await;
         let mut results = Vec::new();
         for (file, check) in files.iter().zip(checks) {
-            match self.add_file(file, check, &folder).await {
+            match self.add_file(file, check, &folder, p.again).await {
                 Ok(added) => results.push((*file, added)),
                 Err(failure) => return failed(&failure),
             }
@@ -162,6 +164,7 @@ impl RustdmServer {
         file: &FolderFile,
         check: Option<Result<LinkCheck, McpFailure>>,
         folder: &Path,
+        again: bool,
     ) -> Result<Added, McpFailure> {
         let check = match check {
             // Not reached in time: added all the same, its size not known yet.
@@ -183,6 +186,9 @@ impl RustdmServer {
             added_by: Some(AddedBy::Ai),
             choice_id: None,
             page: None,
+            ai_app: self.app_name(),
+            again,
+            ..Default::default()
         };
         let added: Result<DownloadSummary, McpFailure> =
             self.link.call("download.add", Some(json!(params))).await;
@@ -203,6 +209,7 @@ impl RustdmServer {
 fn not_added(failure: McpFailure) -> Result<Added, McpFailure> {
     match failure {
         McpFailure::Updated | McpFailure::NotStarted(_) => Err(failure),
+        McpFailure::AlreadyHave(found) => Ok(Added::Have(already_have_line(&found))),
         other => Ok(Added::No(failure_text(&other))),
     }
 }
@@ -261,7 +268,7 @@ fn folder_answer(
                 size,
                 unscanned,
             } => Some((*file, download.as_ref(), *size, *unscanned)),
-            Added::No(_) => None,
+            Added::No(_) | Added::Have(_) => None,
         })
         .collect();
     let mut lines = vec![summary_line(listing, folder, results.len(), &added)];
@@ -335,6 +342,7 @@ fn file_line(file: &FolderFile, added: &Added) -> String {
             size_text(*size)
         ),
         Added::No(why) => format!("{} → not added: {why}", file.path),
+        Added::Have(line) => format!("{} → {line}", file.path),
     }
 }
 
@@ -358,6 +366,9 @@ fn fields(file: &FolderFile, added: &Added) -> Value {
             "size_bytes": size, "unscanned": unscanned,
         }),
         Added::No(why) => json!({ "path": file.path, "result": "not_added", "message": why }),
+        Added::Have(line) => {
+            json!({ "path": file.path, "result": "already_have", "message": line })
+        }
     }
 }
 

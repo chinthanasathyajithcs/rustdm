@@ -107,6 +107,7 @@ impl Setup {
             added_by: None,
             choice_id: None,
             page: None,
+            ..Default::default()
         }
     }
 
@@ -477,6 +478,7 @@ async fn no_yt_dlp_and_no_network_says_so_and_retries() {
         added_by: None,
         choice_id: None,
         page: None,
+        ..Default::default()
     };
 
     let added = core.add_download(params).unwrap();
@@ -632,6 +634,7 @@ async fn without_a_tool_store_web_pages_fail_as_before() {
             added_by: None,
             choice_id: None,
             page: None,
+            ..Default::default()
         })
         .unwrap();
 
@@ -741,6 +744,7 @@ async fn without_a_data_folder_the_lookup_runs_without_cookies() {
             added_by: None,
             choice_id: None,
             page: None,
+            ..Default::default()
         })
         .unwrap();
 

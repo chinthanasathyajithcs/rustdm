@@ -11,9 +11,10 @@ use super::link::McpFailure;
 use super::tools::{answer, failed, RustdmServer};
 use crate::cloud::{recognise, CloudLink};
 use crate::ipc::protocol::{
-    AddDownloadParams, AddedBy, DownloadDefaults, DownloadStatus, DownloadSummary, LinkCheck,
-    LinkKind, LookUpResult,
+    AddDownloadParams, AddedBy, DownloadDefaults, DownloadStatus, DownloadSummary, Found,
+    LinkCheck, LinkKind, LookUpResult,
 };
+use crate::tools::checksum::normalize_hash;
 use crate::video::choices::pick;
 use crate::video::{parse_quality, Quality, VideoChoices};
 use rmcp::model::CallToolResult;
@@ -26,6 +27,9 @@ use url::Url;
 /// The most links one `download` call takes.
 pub const MAX_LINKS: usize = 100;
 const FOLDER_ALONE: &str = "Give a folder link on its own.";
+const SHA256_FORMAT: &str = "sha256 must be 64 hex digits.";
+const SHA256_ALONE: &str =
+    "not added: a checksum can only be checked for one file link; send it on its own.";
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct DownloadParams {
@@ -51,6 +55,14 @@ pub struct DownloadParams {
     /// download listed them ("Week 1/notes.pdf").
     #[serde(default)]
     pub files: Option<Vec<String>>,
+    /// The file's SHA-256 as the site publishes it (64 hex digits). Only with
+    /// a single file link.
+    #[serde(default)]
+    pub sha256: Option<String>,
+    /// Download even if the user already has this file. Set it only when the
+    /// user asks for another copy or another video quality.
+    #[serde(default)]
+    pub again: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -61,6 +73,8 @@ enum Outcome {
     Waiting,
     NotAdded,
     Failed,
+    AlreadyHave,
+    AlreadyDownloading,
 }
 
 #[derive(Debug, Serialize)]
@@ -74,6 +88,9 @@ struct LinkResult {
     message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     video: Option<LookUpResult>,
+    /// Where the user already has the file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path: Option<PathBuf>,
 }
 
 impl LinkResult {
@@ -85,6 +102,7 @@ impl LinkResult {
             size_bytes: None,
             message,
             video: None,
+            path: None,
         }
     }
 }
@@ -132,7 +150,51 @@ fn picked(video: &LookUpResult, quality: &str) -> (Option<u64>, Option<String>) 
     (row.size_bytes, note)
 }
 
+/// The user has this file already: its path and size, no id (it may be theirs).
+fn already_have(link: &str, found: Found) -> LinkResult {
+    LinkResult {
+        result: Outcome::AlreadyHave,
+        size_bytes: found.size_bytes,
+        message: answers::already_have_line(&found),
+        path: Some(found.path),
+        ..LinkResult::not_added(link, String::new())
+    }
+}
+
+/// Every link `not_added`, for the same reason.
+fn not_added_all(links: &[String], why: &str) -> CallToolResult {
+    let results: Vec<LinkResult> = links
+        .iter()
+        .map(|link| LinkResult::not_added(link, why.to_string()))
+        .collect();
+    let text = results
+        .iter()
+        .map(|r| format!("{} → {}", r.link, r.message))
+        .collect::<Vec<_>>()
+        .join("\n");
+    answer(text, json!({ "results": results }))
+}
+
 impl RustdmServer {
+    /// "already downloading as dl_12 (45%)", the percent left out when rdmd can't say.
+    async fn already_downloading(&self, link: &str, id: String) -> LinkResult {
+        let now: Result<DownloadSummary, McpFailure> = self
+            .link
+            .call("download.status", Some(json!({ "id": id })))
+            .await;
+        let percent = now
+            .ok()
+            .and_then(|d| answers::view(&d).percent)
+            .map(|p| format!(" ({p}%)"))
+            .unwrap_or_default();
+        LinkResult {
+            result: Outcome::AlreadyDownloading,
+            message: format!("already downloading as {id}{percent}"),
+            id: Some(id),
+            ..LinkResult::not_added(link, String::new())
+        }
+    }
+
     pub(super) async fn download_links(&self, p: DownloadParams) -> CallToolResult {
         if p.links.is_empty() || p.links.len() > MAX_LINKS {
             return failed(&McpFailure::Refused(format!(
@@ -142,6 +204,11 @@ impl RustdmServer {
         if let Some(Err(why)) = p.quality.as_deref().map(parse_quality) {
             return failed(&McpFailure::Refused(why));
         }
+        let sha256 = match p.sha256.as_deref().map(normalize_hash) {
+            None => None,
+            Some(Some(hash)) => Some(hash),
+            Some(None) => return failed(&McpFailure::Refused(SHA256_FORMAT.to_string())),
+        };
         let defaults: DownloadDefaults = match self.link.call("daemon.get_defaults", None).await {
             Ok(d) => d,
             Err(f) => return failed(&f),
@@ -156,6 +223,9 @@ impl RustdmServer {
         let for_a_folder = p.all || p.files.is_some();
         if (folders > 0 && links.len() > 1) || (folders == 0 && for_a_folder) {
             return failed(&McpFailure::Refused(FOLDER_ALONE.to_string()));
+        }
+        if sha256.is_some() && (links.len() > 1 || folders > 0) {
+            return not_added_all(&links, SHA256_ALONE);
         }
         if folders == 1 {
             return self
@@ -175,7 +245,15 @@ impl RustdmServer {
 
         let mut results = Vec::new();
         for link in &links {
-            let result = self.download_one(link, p.quality.as_deref(), &folder).await;
+            let result = self
+                .download_one(
+                    link,
+                    p.quality.as_deref(),
+                    sha256.as_deref(),
+                    p.again,
+                    &folder,
+                )
+                .await;
             match result {
                 Err(McpFailure::Updated) => return failed(&McpFailure::Updated),
                 Err(f @ McpFailure::NotStarted(_)) => return failed(&f),
@@ -238,6 +316,8 @@ impl RustdmServer {
         &self,
         link: &str,
         quality: Option<&str>,
+        sha256: Option<&str>,
+        again: bool,
         folder: &std::path::Path,
     ) -> Result<LinkResult, McpFailure> {
         let url = match Url::parse(link) {
@@ -253,6 +333,10 @@ impl RustdmServer {
             .link
             .call("link.check", Some(json!({ "url": link, "ai": true })))
             .await?;
+        // Other kinds keep their own reason; a local file still waits for the OK.
+        if sha256.is_some() && matches!(check.kind, LinkKind::Video | LinkKind::Folder) {
+            return Ok(LinkResult::not_added(link, SHA256_ALONE.to_string()));
+        }
         let (size, note) = match (check.kind, &check.video, quality) {
             (LinkKind::Video, Some(video), None) => {
                 return Ok(LinkResult {
@@ -275,7 +359,7 @@ impl RustdmServer {
             }
         };
         let video = check.kind == LinkKind::Video;
-        let added: DownloadSummary = self
+        let added: Result<DownloadSummary, McpFailure> = self
             .link
             .call(
                 "download.add",
@@ -294,9 +378,20 @@ impl RustdmServer {
                     added_by: Some(AddedBy::Ai),
                     choice_id: None,
                     page: None,
+                    sha256: sha256.map(str::to_string),
+                    again,
+                    ai_app: self.app_name(),
                 })),
             )
-            .await?;
+            .await;
+        let added = match added {
+            Ok(added) => added,
+            Err(McpFailure::AlreadyHave(found)) => return Ok(already_have(link, found)),
+            Err(McpFailure::AlreadyDownloading { id }) => {
+                return Ok(self.already_downloading(link, id).await)
+            }
+            Err(f) => return Err(f),
+        };
         let size = added.total_bytes.or(size);
         let what = format!("{} · {} · {}", added.id, added.filename, size_text(size));
         let (result, mut message) = match added.status {
@@ -332,6 +427,7 @@ impl RustdmServer {
             size_bytes: size,
             message,
             video: None,
+            path: None,
         })
     }
 }

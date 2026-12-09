@@ -579,6 +579,7 @@ async fn the_host_reports_its_own_downloads_trimmed_and_nothing_else() {
             added_by: None,
             choice_id: None,
             page: None,
+            ..Default::default()
         })
         .await
         .unwrap();

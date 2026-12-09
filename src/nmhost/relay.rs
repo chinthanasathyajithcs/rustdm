@@ -644,6 +644,7 @@ mod tests {
             step: None,
             added_by: Some(AddedBy::Browser),
             wait_reason: None,
+            ..Default::default()
         }
     }
 

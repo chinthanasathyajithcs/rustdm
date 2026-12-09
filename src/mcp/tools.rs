@@ -47,6 +47,8 @@ pub struct RustdmServer {
     pub(super) link: Arc<DaemonLink>,
     opener: Opener,
     last_opened: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
+    /// The connected app's name from the MCP handshake, once a call has read it.
+    app: Arc<std::sync::OnceLock<Option<String>>>,
     tool_router: ToolRouter<Self>,
 }
 
@@ -62,6 +64,17 @@ pub(super) fn failed(failure: &McpFailure) -> CallToolResult {
 }
 
 impl RustdmServer {
+    /// Note the connected app's name from the handshake (the same for the whole connection).
+    pub(super) fn learn_app(&self, peer: &Peer<RoleServer>) {
+        self.app
+            .get_or_init(|| peer.peer_info().map(|info| info.client_info.name.clone()));
+    }
+
+    /// The connected app's name, as it gave it; rdmd cleans it.
+    pub(super) fn app_name(&self) -> Option<String> {
+        self.app.get().cloned().flatten()
+    }
+
     /// Open the dashboard so the user sees Claude's downloads: when the setting
     /// is on, none is open, and none was opened a moment ago.
     pub(super) async fn show_downloads(&self) {
@@ -139,6 +152,7 @@ impl RustdmServer {
             link: Arc::new(link),
             opener: Arc::new(|| Ok(())),
             last_opened: Arc::default(),
+            app: Arc::default(),
             tool_router: Self::tool_router(),
         }
     }
@@ -169,7 +183,9 @@ impl RustdmServer {
     async fn download(
         &self,
         Parameters(p): Parameters<super::download::DownloadParams>,
+        peer: Peer<RoleServer>,
     ) -> CallToolResult {
+        self.learn_app(&peer);
         self.download_links(p).await
     }
 
@@ -212,6 +228,18 @@ impl RustdmServer {
         Parameters(p): Parameters<super::control::IdParam>,
     ) -> CallToolResult {
         self.allow(&p.id).await
+    }
+
+    #[tool(
+        description = "Give a download a new link when its old one expired, and continue it from where it stopped. Works for the user's downloads too when the user gives you the id. The new link must be the same file."
+    )]
+    async fn refresh_link(
+        &self,
+        Parameters(p): Parameters<super::refresh::RefreshParams>,
+        peer: Peer<RoleServer>,
+    ) -> CallToolResult {
+        self.learn_app(&peer);
+        self.refresh(p).await
     }
 
     #[tool(

@@ -18,6 +18,10 @@ pub const CODE_CANNOT_PAUSE_COMPLETED: i32 = -32002;
 pub const CODE_ALREADY_COMPLETED: i32 = -32003;
 pub const CODE_OPERATION_IN_PROGRESS: i32 = -32004;
 pub const CODE_DUPLICATE_DOWNLOAD: i32 = -32005;
+/// An AI asked for a link the user already has; the data says where.
+pub const CODE_ALREADY_DOWNLOADED: i32 = -32006;
+/// `download.refresh_link` turned the new link down; the message says why.
+pub const CODE_REFRESH_REFUSED: i32 = -32007;
 
 // --- Storage & Filesystem Error Codes (-32020..-32039) ---
 pub const CODE_INSUFFICIENT_DISK_SPACE: i32 = -32020;
@@ -197,6 +201,21 @@ impl RpcError {
             ),
             Some(serde_json::json!({ "id": id, "operation": operation })),
         )
+    }
+
+    /// The link was downloaded before and its file is still there: `data` is
+    /// the `Found` (id, path, size, quality).
+    pub fn already_downloaded(found: &Found) -> Self {
+        Self::new(
+            CODE_ALREADY_DOWNLOADED,
+            "already downloaded".to_string(),
+            serde_json::to_value(found).ok(),
+        )
+    }
+
+    /// A plain sentence why a download can't take the new link.
+    pub fn refresh_refused(why: impl Into<String>) -> Self {
+        Self::new(CODE_REFRESH_REFUSED, why, None)
     }
 
     pub fn duplicate_download(url: &str, existing_id: &str) -> Self {
@@ -428,7 +447,7 @@ pub struct ShutdownResult {
     pub status: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AddDownloadParams {
     pub url: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -458,6 +477,15 @@ pub struct AddDownloadParams {
     /// The link is a web page: look it up as a video without checking the link first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<bool>,
+    /// The file's SHA-256 as the site publishes it; only for an AI download.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    /// Download even if the same link was already downloaded (AI downloads only).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub again: bool,
+    /// The AI app that added the download, as it named itself over MCP.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_app: Option<String>,
 }
 
 /// `video.look_up`: look a page or a playlist up for the browser, adding nothing.
@@ -619,10 +647,44 @@ pub struct SetDownloadSpeedParams {
     pub max_bytes_per_sec: u64,
 }
 
+/// A finished download of the asked link whose file is still where it was saved.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct UpdateUrlParams {
+pub struct Found {
+    pub id: String,
+    pub path: PathBuf,
+    pub size_bytes: Option<u64>,
+    /// The video's quality, when it is a video.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quality: Option<String>,
+}
+
+/// `download.refresh_link`: give a stopped download a new link for the same file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefreshLinkParams {
     pub id: String,
     pub new_url: String,
+    /// The AI app asking, as it named itself over MCP.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_app: Option<String>,
+}
+
+/// What `download.refresh_link` did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefreshAnswer {
+    pub download: DownloadSummary,
+    /// The new link is on another site than the old one.
+    pub mirror: bool,
+    /// The download has a SHA-256 that is checked at the end.
+    pub checked: bool,
+}
+
+/// How the check of a finished file against the SHA-256 it came with went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChecksumState {
+    Checking,
+    Verified,
+    Mismatch,
 }
 
 /// Daemon-wide queue limits.
@@ -693,9 +755,10 @@ pub struct SubscribeParams {
     pub id: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DownloadStatus {
+    #[default]
     Queued,
     Active,
     Pausing,
@@ -733,7 +796,7 @@ pub struct VideoSummary {
     pub size_is_estimate: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DownloadSummary {
     pub id: String,
     pub url: String,
@@ -762,6 +825,12 @@ pub struct DownloadSummary {
     /// Why a `waiting` download waits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_reason: Option<WaitReason>,
+    /// The check against the SHA-256 the download came with, if it had one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checksum: Option<ChecksumState>,
+    /// The AI app that added the download.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_app: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1057,6 +1126,7 @@ mod tests {
             added_by: None,
             choice_id: None,
             page: None,
+            ..Default::default()
         };
         let req = RpcRequest::new(
             RpcId::String("req_01".to_string()),
@@ -1402,6 +1472,7 @@ mod tests {
             step: None,
             added_by: None,
             wait_reason: None,
+            ..Default::default()
         };
         let value = serde_json::to_value(&summary).unwrap();
         assert!(value.get("added_by").is_none());

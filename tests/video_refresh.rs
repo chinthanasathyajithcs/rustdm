@@ -117,6 +117,7 @@ impl Setup {
                 added_by: None,
                 choice_id: None,
                 page: None,
+                ..Default::default()
             })
             .unwrap()
     }
@@ -343,6 +344,7 @@ async fn a_video_looked_up_on_hover_gets_fresh_links_from_yt_dlp() {
             added_by: Some(AddedBy::Browser),
             choice_id: Some("1080-mp4".to_string()),
             page: Some(true),
+            ..Default::default()
         })
         .unwrap();
     s.expire_after(&added.id, EXPIRE_AFTER).await;

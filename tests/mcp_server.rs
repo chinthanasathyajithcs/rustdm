@@ -155,6 +155,7 @@ fn add(core: &DaemonCore, url: &str, by: Option<AddedBy>, folder: PathBuf) -> St
         added_by: by,
         choice_id: None,
         page: None,
+        ..Default::default()
     })
     .unwrap()
     .id
@@ -567,7 +568,7 @@ async fn wait_done(core: &DaemonCore, id: &str) {
 }
 
 #[tokio::test]
-async fn there_are_exactly_nine_actions_and_none_opens_files() {
+async fn there_are_exactly_ten_actions_and_none_opens_files() {
     let w = world().await;
     let mut names: Vec<String> = w
         .claude
@@ -588,6 +589,7 @@ async fn there_are_exactly_nine_actions_and_none_opens_files() {
             "download",
             "list",
             "pause",
+            "refresh_link",
             "resume",
             "status",
             "wait"
@@ -757,20 +759,28 @@ async fn allow_download_starts_a_waiting_download_and_not_the_users() {
 }
 
 #[tokio::test]
-async fn a_link_the_user_already_downloads_does_not_reveal_their_download() {
+async fn asking_for_a_running_link_says_already_downloading() {
     let w = world().await;
     let s = slow_file().await;
     let link = at(&s, "/slow.bin");
     add(&w.core, &link, None, w.folder.path().into());
+    // Once the size is known there is a percent to give.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while w.core.get_status("dl_1").unwrap().total_bytes.is_none() {
+        assert!(Instant::now() < deadline, "the size never came");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let reply = download(&w, json!({ "links": [link] })).await;
+    assert!(!reply.is_error, "{}", reply.text);
     assert!(
-        reply
-            .text
-            .contains("This link is already being downloaded."),
+        reply.text.contains("→ already downloading as dl_1 ("),
         "{}",
         reply.text
     );
-    assert!(!reply.text.contains("dl_1"), "{}", reply.text);
+    assert!(reply.text.ends_with("%)"), "{}", reply.text);
+    assert_eq!(reply.data["results"][0]["result"], "already_downloading");
+    assert_eq!(reply.data["results"][0]["id"], "dl_1");
+    assert_eq!(w.core.list_downloads().len(), 1);
 }
 
 #[tokio::test]
@@ -1120,7 +1130,10 @@ async fn a_taken_folder_name_gets_a_number_and_subfolder_renames_it() {
     std::fs::create_dir(w.folder.path().join("Lectures")).unwrap();
     download(&w, json!({ "links": [drive_folder(0)] })).await;
     wait_done(&w.core, "dl_1").await;
-    assert!(w.folder.path().join("Lectures (2)").join("f0.bin").exists());
+    let first = w.folder.path().join("Lectures (2)").join("f0.bin");
+    assert!(first.exists());
+    // Gone, so asking again is not a duplicate.
+    std::fs::remove_file(first).unwrap();
 
     download(
         &w,
@@ -1174,8 +1187,9 @@ async fn a_big_folder_adds_nothing_and_asks_then_all_or_some() {
         wait_done(&w.core, id).await;
     }
     let reply = download(&w, json!({ "links": [drive_folder(0)], "all": true })).await;
+    // f3 and f4 are already there (spec MCP2a, 6.2).
     assert!(
-        reply.text.starts_with("Lectures: 21 files added"),
+        reply.text.starts_with("Lectures: 19 files added"),
         "{}",
         reply.text
     );
@@ -1259,7 +1273,9 @@ async fn the_same_folder_again_while_running_adds_nothing() {
     }
     let reply = download(&w, json!({ "links": [drive_folder(0)] })).await;
     assert!(
-        reply.text.contains("already being downloaded"),
+        reply
+            .text
+            .contains("a.bin → not added: already downloading as dl_1"),
         "{}",
         reply.text
     );
@@ -1308,4 +1324,321 @@ async fn a_folder_that_cannot_be_listed_adds_nothing_and_says_why() {
         reply.text
     );
     assert!(w.core.list_downloads().is_empty());
+}
+
+#[tokio::test]
+async fn the_app_name_reaches_rdmd() {
+    let w = world().await;
+    let (server_end, client_end) = tokio::io::duplex(64 * 1024);
+    let link = DaemonLink::new(w.endpoint.clone(), no_spawn());
+    tokio::spawn(async move {
+        let running = RustdmServer::new(link).serve(server_end).await.unwrap();
+        let _ = running.waiting().await;
+    });
+    let mut info = rmcp::model::ClientConfig::default();
+    info.client_info = rmcp::model::Implementation::new("test-app", "1.0");
+    let app = info.serve(client_end).await.unwrap();
+    let server = TestServer::start(pattern_bytes(4096), Mode::Normal).await;
+    let params = CallToolRequestParams::new("download".to_string()).with_arguments(
+        json!({ "links": [server.url().to_string()] })
+            .as_object()
+            .cloned()
+            .unwrap(),
+    );
+    let result = app.peer().call_tool(params).await.unwrap();
+    assert_ne!(result.is_error, Some(true), "{result:?}");
+    let added = w.core.list_downloads();
+    assert_eq!(added.len(), 1);
+    assert_eq!(added[0].ai_app.as_deref(), Some("test-app"));
+}
+
+fn sha_of_a_bin() -> String {
+    rustdm::tools::checksum::sha256_hex(&pattern_bytes(4096))
+}
+
+#[tokio::test]
+async fn a_bad_sha256_fails_the_call() {
+    let w = world().await;
+    let s = sites().await;
+    let reply = download(&w, json!({ "links": [at(&s, "/a.bin")], "sha256": "xyz" })).await;
+    assert!(reply.is_error, "{}", reply.text);
+    assert_eq!(reply.text, "sha256 must be 64 hex digits.");
+    assert!(w.core.list_downloads().is_empty());
+}
+
+#[tokio::test]
+async fn a_sha256_needs_one_file_link() {
+    let w = world().await;
+    let s = sites().await;
+    let reply = download(
+        &w,
+        json!({ "links": [at(&s, "/a.bin"), at(&s, "/b.bin")], "sha256": sha_of_a_bin() }),
+    )
+    .await;
+    assert!(!reply.is_error, "{}", reply.text);
+    for i in 0..2 {
+        assert_eq!(reply.data["results"][i]["result"], "not_added");
+    }
+    assert!(
+        reply
+            .text
+            .contains("a checksum can only be checked for one file link; send it on its own."),
+        "{}",
+        reply.text
+    );
+    assert!(w.core.list_downloads().is_empty());
+}
+
+#[tokio::test]
+async fn a_sha256_is_not_taken_for_a_video() {
+    let w = world().await;
+    let s = sites().await;
+    let reply = download(
+        &w,
+        json!({ "links": [at(&s, "/m/master.m3u8")], "quality": "720p", "sha256": sha_of_a_bin() }),
+    )
+    .await;
+    assert_eq!(reply.data["results"][0]["result"], "not_added");
+    assert!(reply.text.contains("one file link"), "{}", reply.text);
+    assert!(w.core.list_downloads().is_empty());
+}
+
+#[tokio::test]
+async fn a_verified_download_says_so() {
+    let w = world().await;
+    let s = sites().await;
+    let reply = download(
+        &w,
+        json!({ "links": [at(&s, "/a.bin")], "sha256": sha_of_a_bin().to_uppercase() }),
+    )
+    .await;
+    assert!(!reply.is_error, "{}", reply.text);
+    wait_done(&w.core, "dl_1").await;
+    let status = call(&w.claude, "status", json!({ "ids": ["dl_1"] })).await;
+    assert!(
+        status.text.contains("verified (SHA-256 matches)"),
+        "{}",
+        status.text
+    );
+    assert_eq!(status.data["downloads"][0]["checksum"], "verified");
+}
+
+#[tokio::test]
+async fn asking_twice_answers_already_have() {
+    let w = world().await;
+    let s = sites().await;
+    download(&w, json!({ "links": [at(&s, "/a.bin")] })).await;
+    wait_done(&w.core, "dl_1").await;
+    let reply = download(&w, json!({ "links": [at(&s, "/a.bin")] })).await;
+    assert!(!reply.is_error, "{}", reply.text);
+    let file = w.folder.path().join("a.bin");
+    assert!(
+        reply.text.ends_with(&format!(
+            "→ already downloaded: {} · 4.0 KiB",
+            file.display()
+        )),
+        "{}",
+        reply.text
+    );
+    let result = &reply.data["results"][0];
+    assert_eq!(result["result"], "already_have");
+    assert_eq!(result["path"], json!(file));
+    assert!(result.get("id").is_none(), "{result}");
+    assert_eq!(w.core.list_downloads().len(), 1);
+}
+
+#[tokio::test]
+async fn again_true_downloads_another_copy() {
+    let w = world().await;
+    let s = sites().await;
+    download(&w, json!({ "links": [at(&s, "/a.bin")] })).await;
+    wait_done(&w.core, "dl_1").await;
+    let reply = download(&w, json!({ "links": [at(&s, "/a.bin")], "again": true })).await;
+    assert!(reply.text.contains("dl_2"), "{}", reply.text);
+    wait_done(&w.core, "dl_2").await;
+}
+
+#[tokio::test]
+async fn a_shared_folder_skips_files_already_there() {
+    let s = sites().await;
+    let w = cloud_world(&s).await;
+    serve_flat_folder(&s, "Lectures", 2);
+    let one = json!({ "links": [drive_folder(0)], "files": ["f0.bin"] });
+    download(&w, one).await;
+    wait_done(&w.core, "dl_1").await;
+    let reply = download(&w, json!({ "links": [drive_folder(0)] })).await;
+    assert!(
+        reply.text.contains("f0.bin → already downloaded: "),
+        "{}",
+        reply.text
+    );
+    assert!(reply.text.contains("f1.bin → started"), "{}", reply.text);
+    assert_eq!(w.core.list_downloads().len(), 2);
+}
+
+const SLOW_LEN: u64 = 4 * 1024 * 1024;
+
+/// Pause `id` once part of it is saved and its size is known (progress
+/// moves only when telemetry ticks).
+async fn pause_part_way(core: &DaemonCore, id: &str) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        core.tick_telemetry();
+        let d = core.get_status(id).unwrap();
+        if d.downloaded_bytes > 0 && d.total_bytes.is_some() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{id} never started");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    core.pause_download(id).unwrap();
+    while core.get_status(id).unwrap().status != rustdm::ipc::protocol::DownloadStatus::Paused {
+        assert!(Instant::now() < deadline, "{id} never paused");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// The same 4 MiB as `slow_file`, served fast.
+async fn same_file() -> TestServer {
+    TestServer::start(pattern_bytes(SLOW_LEN), Mode::Normal).await
+}
+
+fn on_localhost(link: &str) -> String {
+    let mut url = url::Url::parse(link).unwrap();
+    url.set_host(Some("localhost")).unwrap();
+    url.to_string()
+}
+
+async fn refresh_link(w: &World, id: &str, link: &str) -> Reply {
+    call(&w.claude, "refresh_link", json!({ "id": id, "link": link })).await
+}
+
+#[tokio::test]
+async fn refreshing_an_ai_download_says_where_it_continues_from() {
+    let w = world().await;
+    let s = slow_file().await;
+    download(&w, json!({ "links": [at(&s, "/slow.bin")] })).await;
+    pause_part_way(&w.core, "dl_1").await;
+    let new = same_file().await;
+    let reply = refresh_link(&w, "dl_1", &at(&new, "/slow.bin")).await;
+    assert!(!reply.is_error, "{}", reply.text);
+    assert!(
+        reply
+            .text
+            .starts_with("dl_1 · slow.bin · 4.0 MiB · continuing from "),
+        "{}",
+        reply.text
+    );
+    assert!(reply.text.ends_with('%'), "{}", reply.text);
+    assert_eq!(reply.data["mirror"], false);
+    assert_eq!(reply.data["id"], "dl_1");
+}
+
+#[tokio::test]
+async fn refreshing_the_users_download_says_whose_it_is() {
+    let w = world().await;
+    let s = slow_file().await;
+    let mine = add(&w.core, &at(&s, "/slow.bin"), None, w.folder.path().into());
+    pause_part_way(&w.core, &mine).await;
+    let new = same_file().await;
+    let reply = refresh_link(&w, &mine, &at(&new, "/slow.bin")).await;
+    assert!(
+        reply
+            .text
+            .ends_with("It is the user's download: they can watch it in rustdm."),
+        "{}",
+        reply.text
+    );
+    let status = call(&w.claude, "status", json!({ "ids": [mine] })).await;
+    assert!(status.text.contains("not found"), "{}", status.text);
+}
+
+#[tokio::test]
+async fn a_mirror_refresh_carries_the_warning() {
+    let w = world().await;
+    let s = slow_file().await;
+    download(&w, json!({ "links": [at(&s, "/slow.bin")] })).await;
+    pause_part_way(&w.core, "dl_1").await;
+    let mirror = same_file().await;
+    let reply = refresh_link(&w, "dl_1", &on_localhost(&at(&mirror, "/slow.bin"))).await;
+    assert!(
+        reply.text.ends_with(
+            "The new link is on another site: if it isn't exactly the same file, the result will be broken."
+        ),
+        "{}",
+        reply.text
+    );
+    assert_eq!(reply.data["mirror"], true);
+}
+
+#[tokio::test]
+async fn a_mirror_refresh_of_a_checked_download_says_the_checksum_is_checked() {
+    let w = world().await;
+    let s = slow_file().await;
+    let sha = rustdm::tools::checksum::sha256_hex(&pattern_bytes(SLOW_LEN));
+    download(&w, json!({ "links": [at(&s, "/slow.bin")], "sha256": sha })).await;
+    pause_part_way(&w.core, "dl_1").await;
+    let mirror = same_file().await;
+    let reply = refresh_link(&w, "dl_1", &on_localhost(&at(&mirror, "/slow.bin"))).await;
+    assert!(
+        reply.text.ends_with("The checksum is checked at the end."),
+        "{}",
+        reply.text
+    );
+    assert!(!reply.text.contains("broken"), "{}", reply.text);
+}
+
+#[tokio::test]
+async fn a_refused_refresh_is_one_plain_line() {
+    let w = world().await;
+    let s = slow_file().await;
+    download(&w, json!({ "links": [at(&s, "/slow.bin")] })).await;
+    pause_part_way(&w.core, "dl_1").await;
+    let other = TestServer::start(pattern_bytes(1024 * 1024), Mode::Normal).await;
+    let reply = refresh_link(&w, "dl_1", &at(&other, "/x.bin")).await;
+    assert!(reply.is_error);
+    assert_eq!(
+        reply.text,
+        "that link is a different file (1.0 MiB; the download is 4.0 MiB)."
+    );
+}
+
+#[tokio::test]
+async fn a_refresh_of_the_users_download_to_the_home_network_waits_for_them() {
+    let w = world_with(true).await;
+    let s = slow_file().await;
+    let mine = add(&w.core, &at(&s, "/slow.bin"), None, w.folder.path().into());
+    pause_part_way(&w.core, &mine).await;
+    let new = same_file().await;
+    let reply = refresh_link(&w, &mine, &at(&new, "/slow.bin")).await;
+    assert!(
+        reply
+            .text
+            .contains("· waiting for the user's OK (on the local network: 127.0.0.1)"),
+        "{}",
+        reply.text
+    );
+    // allow_download can't see the user's downloads: the user allows it in rustdm.
+    assert!(
+        reply
+            .text
+            .contains("Tell the user: they can allow it in rustdm."),
+        "{}",
+        reply.text
+    );
+    assert!(!reply.text.contains("allow_download"), "{}", reply.text);
+}
+
+#[tokio::test]
+async fn a_sha256_with_one_page_link_gets_the_pages_own_reason() {
+    let w = world().await;
+    let s = sites().await;
+    let page = download(&w, json!({ "links": [at(&s, "/page")] })).await;
+    let checked = download(
+        &w,
+        json!({ "links": [at(&s, "/page")], "sha256": sha_of_a_bin() }),
+    )
+    .await;
+    assert_eq!(checked.text, page.text);
+    assert!(!checked.text.contains("on its own"), "{}", checked.text);
 }

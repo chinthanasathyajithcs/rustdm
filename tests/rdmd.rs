@@ -116,6 +116,7 @@ async fn rdmd_shutdown_pauses_downloads_so_they_can_resume() {
             added_by: None,
             choice_id: None,
             page: None,
+            ..Default::default()
         })
         .await
         .expect("add");
@@ -167,6 +168,7 @@ async fn rdmd_finishes_an_interrupted_download_after_a_restart() {
             added_by: None,
             choice_id: None,
             page: None,
+            ..Default::default()
         })
         .await
         .expect("add");
