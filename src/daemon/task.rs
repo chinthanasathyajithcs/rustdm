@@ -486,6 +486,19 @@ impl TaskRecord {
                 }
             }
             Err(e) if cancelled => self.error_message = Some(e.to_string()),
+            // The file is whole but not the one asked for: it is kept, and
+            // retrying would only fetch the same bytes.
+            Err(Error::ChecksumMismatch { path }) => {
+                if let Some(name) = path.file_name() {
+                    self.filename = name.to_string_lossy().to_string();
+                }
+                let e = Error::ChecksumMismatch { path: path.clone() };
+                self.output = Some(path);
+                self.total_bytes = Some(self.downloaded_bytes);
+                self.status = DownloadStatus::Failed;
+                self.retry_at = None;
+                self.error_message = Some(e.to_string());
+            }
             // The site turned the cookies down at the first request: they are
             // no use any more, so they go, and the user is told what to do.
             Err(Error::LinkExpired { status }) if self.has_cookies && is_sign_in_status(status) => {

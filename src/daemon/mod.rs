@@ -3,6 +3,7 @@ mod cloud_links;
 pub mod core;
 pub mod defaults;
 pub mod fair_share;
+mod file_check;
 pub mod folder_check;
 mod hover_lookup;
 pub mod launch;

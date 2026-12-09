@@ -4,8 +4,8 @@
 use rustdm::daemon::queue_store::QueueStore;
 use rustdm::daemon::DaemonCore;
 use rustdm::ipc::protocol::{
-    AddDownloadParams, AddedBy, CancelDownloadParams, DownloadStatus, DownloadSummary,
-    LinkCheckParams, LinkKind, SetDefaultsParams, WaitReason, CODE_INVALID_PARAMS,
+    AddDownloadParams, AddedBy, CancelDownloadParams, ChecksumState, DownloadStatus,
+    DownloadSummary, LinkCheckParams, LinkKind, SetDefaultsParams, WaitReason, CODE_INVALID_PARAMS,
 };
 use rustdm::request_context::{ContextCookie, RequestContext};
 use rustdm::testing::{pattern_bytes, Mode, TestServer};
@@ -29,6 +29,27 @@ fn setup() -> Setup {
     }
 }
 
+fn setup_with(build: impl FnOnce(DaemonCore) -> DaemonCore) -> Setup {
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let core = build(DaemonCore::with_store(QueueStore::in_dir(data.path())).unwrap());
+    core.set_defaults(SetDefaultsParams {
+        folder: Some(folder.path().to_path_buf()),
+        ..SetDefaultsParams::default()
+    })
+    .unwrap();
+    Setup {
+        _data: data,
+        folder,
+        core,
+    }
+}
+
+/// Test servers run on 127.0.0.1, which an AI download would wait on.
+fn setup_allowing_local() -> Setup {
+    setup_with(DaemonCore::allowing_local_network)
+}
+
 fn add_params(url: &str, folder: Option<PathBuf>) -> AddDownloadParams {
     AddDownloadParams {
         url: url.to_string(),
@@ -42,6 +63,25 @@ fn add_params(url: &str, folder: Option<PathBuf>) -> AddDownloadParams {
         choice_id: None,
         page: None,
         ..Default::default()
+    }
+}
+
+async fn wait_until(
+    core: &DaemonCore,
+    id: &str,
+    done: impl Fn(&DownloadSummary) -> bool,
+) -> DownloadSummary {
+    let start = Instant::now();
+    loop {
+        let summary = core.get_status(id).unwrap();
+        if done(&summary) {
+            return summary;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "{id} never got there: {summary:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
 
@@ -552,4 +592,127 @@ async fn only_an_ai_download_takes_a_sha256() {
     };
     let err = s.core.add_download(params).unwrap_err();
     assert_eq!(err.code, CODE_INVALID_PARAMS);
+}
+
+const BODY_LEN: u64 = 64 * 1024;
+
+fn sha_of(bytes: &[u8]) -> String {
+    rustdm::tools::checksum::sha256_hex(bytes)
+}
+
+async fn checked_add(s: &Setup, url: &str, sha256: &str) -> DownloadSummary {
+    s.core
+        .add_download(ai_add(url, s.folder.path(), Some(sha256)))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_matching_file_ends_verified() {
+    let s = setup_allowing_local();
+    let body = pattern_bytes(BODY_LEN);
+    let server = TestServer::start(body.clone(), Mode::Normal).await;
+    let added = checked_add(&s, server.url().as_str(), &sha_of(&body)).await;
+    let done = wait_for(&s.core, &added.id, DownloadStatus::Completed).await;
+    assert_eq!(done.checksum, Some(ChecksumState::Verified));
+}
+
+#[tokio::test]
+async fn a_file_that_does_not_match_fails_and_is_kept() {
+    let s = setup_allowing_local();
+    let server = TestServer::start(pattern_bytes(BODY_LEN), Mode::Normal).await;
+    let added = checked_add(&s, server.url().as_str(), &"0".repeat(64)).await;
+    let failed = wait_for(&s.core, &added.id, DownloadStatus::Failed).await;
+    assert_eq!(failed.checksum, Some(ChecksumState::Mismatch));
+    let file = s.folder.path().join(&failed.filename);
+    assert_eq!(
+        failed.error_message.as_deref(),
+        Some(
+            format!(
+                "The file doesn't match the checksum you gave; it was kept at {} so you can look.",
+                file.display()
+            )
+            .as_str()
+        )
+    );
+    assert_eq!(std::fs::read(&file).unwrap().len() as u64, BODY_LEN);
+}
+
+#[tokio::test]
+async fn resume_after_a_mismatch_starts_a_new_copy() {
+    let s = setup_allowing_local();
+    let server = TestServer::start(pattern_bytes(BODY_LEN), Mode::Normal).await;
+    let added = checked_add(&s, server.url().as_str(), &"0".repeat(64)).await;
+    let first = wait_for(&s.core, &added.id, DownloadStatus::Failed).await;
+    let kept = s.folder.path().join(&first.filename);
+    s.core.resume_download(&added.id).unwrap();
+    let again = wait_for(&s.core, &added.id, DownloadStatus::Failed).await;
+    assert_ne!(again.filename, first.filename);
+    assert_eq!(again.checksum, Some(ChecksumState::Mismatch));
+    assert_eq!(std::fs::read(&kept).unwrap().len() as u64, BODY_LEN);
+    let copy = s.folder.path().join(&again.filename);
+    assert_eq!(std::fs::read(&copy).unwrap().len() as u64, BODY_LEN);
+}
+
+#[tokio::test]
+async fn pausing_while_checking_keeps_the_file_and_resume_only_hashes() {
+    let hold = std::sync::Arc::new(tokio::sync::Notify::new());
+    let s = setup_with(|core| core.allowing_local_network().with_check_hold(hold.clone()));
+    let body = pattern_bytes(BODY_LEN);
+    let server = TestServer::start(body.clone(), Mode::Normal).await;
+    let added = checked_add(&s, server.url().as_str(), &sha_of(&body)).await;
+    let checking = wait_until(&s.core, &added.id, |d| {
+        d.checksum == Some(ChecksumState::Checking)
+    })
+    .await;
+    assert_eq!(checking.step.as_deref(), Some("Checking the file…"));
+    s.core.pause_download(&added.id).unwrap();
+    let paused = wait_for(&s.core, &added.id, DownloadStatus::Paused).await;
+    let file = s.folder.path().join(&paused.filename);
+    assert_eq!(std::fs::read(&file).unwrap().len() as u64, BODY_LEN);
+    drop(server);
+    s.core.resume_download(&added.id).unwrap();
+    hold.notify_one();
+    let done = wait_for(&s.core, &added.id, DownloadStatus::Completed).await;
+    assert_eq!(done.checksum, Some(ChecksumState::Verified));
+    assert_eq!(done.filename, paused.filename);
+}
+
+#[tokio::test]
+async fn a_restart_while_checking_hashes_again() {
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let body = pattern_bytes(BODY_LEN);
+    let file = folder.path().join("done.bin");
+    std::fs::write(&file, &body).unwrap();
+    let saved = serde_json::json!({
+        "version": 1,
+        "next_id": 1,
+        "limits": { "max_active": 3, "max_bytes_per_sec": 0 },
+        "downloads": [{
+            "id": "dl_1",
+            "url": "http://127.0.0.1:9/done.bin",
+            "directory": folder.path(),
+            "requested_name": null,
+            "filename": "done.bin",
+            "output": file,
+            "connections": 8,
+            "status": "active",
+            "total_bytes": BODY_LEN,
+            "downloaded_bytes": BODY_LEN,
+            "error_message": null,
+            "added_by": "ai",
+            "sha256": sha_of(&body),
+            "checksum": "checking"
+        }]
+    });
+    std::fs::write(
+        data.path().join("queue.json"),
+        serde_json::to_vec(&saved).unwrap(),
+    )
+    .unwrap();
+    let core = DaemonCore::with_store(QueueStore::in_dir(data.path())).unwrap();
+    core.schedule();
+    let done = wait_for(&core, "dl_1", DownloadStatus::Completed).await;
+    assert_eq!(done.checksum, Some(ChecksumState::Verified));
+    assert_eq!(done.downloaded_bytes, BODY_LEN);
 }

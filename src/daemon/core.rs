@@ -216,6 +216,8 @@ pub struct DaemonCore {
     /// video, stopped by a call for another.
     pub(super) hover_running: Arc<Mutex<Option<crate::daemon::hover_lookup::RunningLookup>>>,
     pub(super) ai_rules: AiRuleSettings,
+    /// How a finished download is checked against its SHA-256.
+    pub(super) check: super::file_check::CheckSettings,
     /// Where Google Drive and Dropbox are.
     pub(super) cloud: crate::cloud::CloudHosts,
     /// Dashboards open now: connections that follow the progress.
@@ -324,6 +326,7 @@ impl DaemonCore {
             saved_answers: Arc::default(),
             hover_running: Arc::default(),
             ai_rules: AiRuleSettings::default(),
+            check: Default::default(),
             cloud: crate::cloud::CloudHosts::default(),
             dashboards: Arc::default(),
         };
@@ -688,6 +691,13 @@ impl DaemonCore {
                 | DownloadStatus::Failed
                 | DownloadStatus::Retrying
                 | DownloadStatus::Cancelled => {
+                    // The file it made doesn't match its SHA-256: that file stays
+                    // as it is and a new copy is downloaded next to it.
+                    if task.checksum == Some(ChecksumState::Mismatch) {
+                        task.output = None;
+                        task.downloaded_bytes = 0;
+                        task.checksum = None;
+                    }
                     task.requeue();
                     // Only `download.allow` ends a wait for the user's OK.
                     if task.wait_reason.is_some() {
@@ -934,7 +944,13 @@ impl DaemonCore {
 
         let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
         let resume_from = task.state_file().filter(|p| p.exists());
-        let progress = task.start_progress(resume_from.is_some());
+        // Stopped or restarted while its file was being checked: the file is
+        // whole, so only the check runs again.
+        let check_only = match (&task.checksum, &task.output) {
+            (Some(ChecksumState::Checking), Some(path)) if path.is_file() => Some(path.clone()),
+            _ => None,
+        };
+        let progress = task.start_progress(resume_from.is_some() || check_only.is_some());
 
         task.status = DownloadStatus::Active;
         task.running = true;
@@ -954,8 +970,15 @@ impl DaemonCore {
         let record = Arc::clone(task_lock);
         let fresh = resume_from.is_none();
         let video_cancel = cancel_rx.clone();
+        let check_cancel = cancel_rx.clone();
 
         tokio::spawn(async move {
+            if let Some(path) = check_only {
+                let whole = Ok(Outcome::Completed { path, steals: 0 });
+                let outcome = core.check_finished(&record, whole, cancel_rx).await;
+                core.finish_task(&record, outcome);
+                return;
+            }
             // A download that already has a video plan needs no link check.
             if core
                 .continue_video_plan(&record, video_cancel.clone())
@@ -1003,6 +1026,7 @@ impl DaemonCore {
                 .web_page_to_video(&record, outcome, video_cancel, fresh)
                 .await
             {
+                let outcome = core.check_finished(&record, outcome, check_cancel).await;
                 core.finish_task(&record, outcome);
             }
         });
