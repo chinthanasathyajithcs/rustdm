@@ -1,8 +1,9 @@
-// The "Download this video" bar and its card, drawn on the page inside one
-// closed shadow root (spec 8 and 9). The rules live in hover-logic.js; this
-// file only reads the DOM and draws. Text goes in with textContent only, clicks
-// count only when trusted, and nothing is posted to the page: the card talks
-// to the extension background over one runtime port.
+// The video button (the steel tile; pointing at it slides out ✕ and Download)
+// and its card, drawn on the page inside one closed shadow root (spec 8 and
+// 9). The rules live in hover-logic.js; this file only reads the DOM and
+// draws. Text goes in with textContent only, clicks count only when trusted,
+// and nothing is posted to the page: the card talks to the extension
+// background over one runtime port.
 'use strict';
 
 (() => {
@@ -17,10 +18,15 @@
   const LOOKING = 'Looking up the video…';
   const PROTECTED = "This video is protected and can't be saved.";
 
-  const memory = { dismissed: new WeakSet(), played: new WeakSet() };
+  const memory = H.createMemory();
+  const SVG = 'http://www.w3.org/2000/svg';
+  // The bar's corner, chosen once each time it shows for a video.
+  const CORNER_PROBE_PX = 24;
+  const LEAVE_MS = 160;
+  const CONTROL = 'button, [role="button"], a[href], input, select';
   const tracked = new Set();
   let bar = H.createBar();
-  let ui = null; // {host, layer, barEl, cardEl}
+  let ui = null; // {host, layer, barEl, cardEl, barFor, corner}
   let card = null; // {video, port, view, othersOpen}
   let ticker = null;
   let pointer = null;
@@ -40,6 +46,10 @@
   // The bar is off on this site (the ✕ menu's "Hide on"; the panel undoes it).
   let siteOff = false;
   let off = false;
+  // The pointer or the keyboard is on the bar: its slide-out is open.
+  let barHover = false;
+  let barFocus = false;
+  let leaveTimer = 0;
 
   const now = () => Date.now();
   const viewport = () => ({ width: document.documentElement.clientWidth || innerWidth, height: document.documentElement.clientHeight || innerHeight });
@@ -67,6 +77,37 @@
     const svg = document.importNode(template, true);
     svg.setAttribute('aria-hidden', 'true');
     return { svg, template };
+  }
+
+  // A small drawn icon (no font glyph), centred by its own box.
+  function drawn(paths, color) {
+    const svg = document.createElementNS(SVG, 'svg');
+    svg.setAttribute('viewBox', '0 0 10 10');
+    svg.setAttribute('width', '10');
+    svg.setAttribute('height', '10');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS(SVG, 'path');
+    path.setAttribute('d', paths);
+    for (const [name, value] of [['fill', 'none'], ['stroke', color], ['stroke-width', '1.6'], ['stroke-linecap', 'round'], ['stroke-linejoin', 'round']]) {
+      path.setAttribute(name, value);
+    }
+    svg.append(path);
+    return svg;
+  }
+  const cross = () => drawn('M2 2 8 8M8 2 2 8', 'currentColor');
+  const arrow = () => drawn('M5 1.5v7M2 5.5 5 8.5 8 5.5', 'currentColor');
+
+  // Download in chrome: a label trimmed to its letters and a drawn arrow, so
+  // both sit on one centre line.
+  function downloadButton(spoken) {
+    const go = el('button', 'go');
+    go.type = 'button';
+    if (spoken) {
+      go.title = spoken;
+      go.setAttribute('aria-label', spoken);
+    }
+    go.append(el('span', 'label', 'Download'), arrow());
+    return go;
   }
 
   // The bar and the card each draw the icon in one shadow root, so each copy
@@ -161,6 +202,28 @@
     if (bar.pending) recheck = setTimeout(onPointer, H.HOVER_DELAY_MS + 10);
   }
 
+  // What lies at one point of a video's corner, topmost first: the video
+  // itself, or `{interactive, rect}` for anything of the page above it.
+  function stackAt(video, x, y) {
+    return document
+      .elementsFromPoint(x, y)
+      .filter((node) => node !== ui?.host)
+      .map((node) => {
+        if (node === video) return video;
+        const control = node.closest?.(CONTROL);
+        return { interactive: Boolean(control), rect: (control ?? node).getBoundingClientRect() };
+      });
+  }
+
+  // The page's own control in the top-right (a YouTube preview's speaker)
+  // sends the bar to the top-left.
+  function cornerFor(video) {
+    const box = video.getBoundingClientRect();
+    const y = box.top + CORNER_PROBE_PX;
+    const busy = (x) => H.cornerBusy(stackAt(video, x, y), video, box);
+    return H.barCorner({ rightBusy: busy(box.right - CORNER_PROBE_PX), leftBusy: busy(box.left + CORNER_PROBE_PX) });
+  }
+
   // --- The lookup before the click (spec 1f) ------------------------------
 
   function noteRest(video, onBar) {
@@ -192,8 +255,8 @@
       stopForGood(); // the extension was updated or removed: this copy is left over
       return;
     }
-    // No answer leaves the bar saying "Download this video"; the entry says
-    // when to ask again.
+    // No answer leaves the list to rustdm's own lookup; the entry says when
+    // to ask again.
     const settle = (reply) => {
       if (peeked.get(video)?.page !== page) return;
       peeked.set(video, H.entryAfterPeek(page, reply, now()));
@@ -204,8 +267,9 @@
 
   // --- The bar ------------------------------------------------------------
 
+  // Every event carries the page address: the bar's memory is per video page.
   function dispatch(event) {
-    bar = H.barStep(bar, event, memory);
+    bar = H.barStep(bar, { page: location.href, ...event }, memory);
     draw();
   }
 
@@ -232,7 +296,7 @@
       });
     }
     shadow.append(layer);
-    ui = { host, layer, barEl: null, cardEl: null };
+    ui = { host, layer, barEl: null, cardEl: null, barFor: null, corner: 'right' };
     placeHost();
     return ui;
   }
@@ -243,28 +307,43 @@
     if (ui.host.parentNode !== parent) parent.append(ui.host);
   }
 
+  // The steel tile; pointing at it (or tabbing to it) slides out ✕ and
+  // Download. Download always shows the list first.
   function buildBar() {
     const root = el('div', 'bar');
-    const go = el('button', 'go');
-    go.type = 'button';
-    go.title = BAR_HINT;
-    go.setAttribute('aria-label', BAR_HINT);
-    go.append(el('span', 'label', H.BAR_TEXT));
-    onTrusted(go, 'click', () => toggleCard(bar.video, 'quick'));
-    const more = el('button', 'more', '▾');
-    more.type = 'button';
-    more.title = 'Choose a quality';
-    more.setAttribute('aria-label', 'Choose a quality');
-    onTrusted(more, 'click', () => toggleCard(bar.video, 'list'));
-    const close = el('button', 'x', '✕');
+    const reveal = el('span', 'reveal');
+    const go = downloadButton(BAR_HINT);
+    onTrusted(go, 'click', () => toggleCard(bar.video, 'list'));
+    const close = el('button', 'x');
     close.type = 'button';
     close.title = 'Hide';
     close.setAttribute('aria-label', 'Hide');
     close.setAttribute('aria-haspopup', 'menu');
     close.setAttribute('aria-expanded', 'false');
+    close.append(cross());
     onTrusted(close, 'click', () => toggleHideMenu(root, close));
-    root.append(crab(), go, el('span', 'sep'), more, close);
+    reveal.append(close, el('span', 'sep'), go);
+    root.append(reveal, crab());
+    root.addEventListener('pointerenter', () => setBarHover(true));
+    root.addEventListener('pointerleave', () => setBarHover(false));
+    root.addEventListener('focusin', () => setBarFocus(true));
+    root.addEventListener('focusout', (event) => setBarFocus(root.contains(event.relatedTarget)));
     return root;
+  }
+
+  function setBarHover(on) {
+    barHover = on;
+    showOpen();
+  }
+
+  function setBarFocus(on) {
+    barFocus = on;
+    showOpen();
+  }
+
+  function showOpen() {
+    const open = Boolean(card) || barHover || barFocus || Boolean(ui?.barEl?.querySelector('.menu'));
+    ui?.barEl?.classList.toggle('open', open);
   }
 
   // ✕ opens a small menu: hide for this video, or on this whole site.
@@ -273,6 +352,7 @@
     close.setAttribute('aria-expanded', String(!open));
     if (open) {
       open.remove();
+      showOpen();
       return;
     }
     const menu = el('div', 'menu');
@@ -298,9 +378,11 @@
       event.stopPropagation();
       menu.remove();
       close.setAttribute('aria-expanded', 'false');
+      showOpen();
       close.focus({ preventScroll: true });
     });
     root.append(menu);
+    showOpen();
     menu.querySelector('.item')?.focus({ preventScroll: true });
   }
 
@@ -320,30 +402,51 @@
 
   function draw() {
     if (!bar.video && !card) {
-      removeUi();
+      fadeOutBar(removeUi);
       return;
     }
     const { layer } = ensureUi();
     if (bar.video) {
-      ui.barEl ??= layer.appendChild(buildBar());
-      ui.barEl.classList.toggle('open', Boolean(card));
-      const label = ui.barEl.querySelector('.label');
-      const found = lookupOf(bar.video)?.found;
-      const text = H.barLabel(found);
-      if (label && label.textContent !== text) {
-        label.textContent = text;
-        const go = ui.barEl.querySelector('.go');
-        go.title = H.barSpoken(found);
-        go.setAttribute('aria-label', go.title);
+      clearTimeout(leaveTimer);
+      if (ui.barEl?.classList.contains('leaving') || (ui.barEl && ui.barFor !== bar.video)) dropBar();
+      if (!ui.barEl) {
+        ui.corner = cornerFor(bar.video);
+        ui.barFor = bar.video;
+        ui.barEl = layer.appendChild(buildBar());
+        ui.barEl.classList.toggle('left', ui.corner === 'left');
       }
+      showOpen();
       placeBar();
     } else if (ui.barEl) {
-      ui.barEl.remove();
-      ui.barEl = null;
+      fadeOutBar(() => {});
     }
     if (card) placeCard();
     ticker ??= setInterval(onTick, TICK_MS);
     followFrame ||= requestAnimationFrame(follow);
+  }
+
+  function dropBar() {
+    ui.barEl?.remove();
+    ui.barEl = null;
+    ui.barFor = null;
+    barHover = false;
+    barFocus = false;
+  }
+
+  // The bar fades out, then goes; `after` runs once it is gone.
+  function fadeOutBar(after) {
+    if (!ui?.barEl) {
+      after();
+      return;
+    }
+    if (ui.barEl.classList.contains('leaving')) return;
+    ui.barEl.classList.add('leaving');
+    clearTimeout(leaveTimer);
+    leaveTimer = setTimeout(() => {
+      if (!ui?.barEl?.classList.contains('leaving')) return;
+      dropBar();
+      if (!bar.video && !card) after();
+    }, LEAVE_MS);
   }
 
   // While shown, the bar and card move with the video in the same frame the
@@ -367,7 +470,7 @@
     if (!ui?.barEl || !bar.video) return;
     const box = ui.barEl.getBoundingClientRect();
     const size = { width: box.width, height: box.height };
-    const place = H.barPlacement(bar.video.getBoundingClientRect(), viewport(), size);
+    const place = H.barPlacement(bar.video.getBoundingClientRect(), viewport(), size, ui.corner);
     moveTo(ui.barEl, place.left, place.top);
   }
 
@@ -385,6 +488,9 @@
   }
 
   function removeUi() {
+    clearTimeout(leaveTimer);
+    barHover = false;
+    barFocus = false;
     clearInterval(ticker);
     ticker = null;
     cancelAnimationFrame(followFrame);
@@ -395,7 +501,8 @@
 
   // --- The card -----------------------------------------------------------
 
-  // `mode`: 'quick' downloads the default quality, 'list' shows the list.
+  // `mode` 'list': the card shows the quality list (or a plain file's info);
+  // nothing downloads before a pick.
   function toggleCard(video, mode) {
     if (!video) return;
     if (card?.video === video) {
@@ -525,10 +632,28 @@
       case 'note':
         body.append(messageLine('note', String(view.message ?? ''), bead('metal')));
         break;
+      case 'confirm':
+        body.append(confirmFor(view.file ?? {}));
+        break;
       default:
         body.append(messageLine('looking', LOOKING, dots()));
     }
     return body;
+  }
+
+  // A plain file has one quality: its name, type and size, and Download.
+  function confirmFor(file) {
+    const box = el('div', 'confirm');
+    const size = typeof file.size_bytes === 'number' ? H.formatBytes(file.size_bytes) : 'Size not known yet';
+    const meta = [file.container, size].filter(Boolean).join(' · ');
+    const go = downloadButton();
+    onTrusted(go, 'click', () => {
+      if (go.getAttribute('aria-disabled') === 'true') return;
+      go.setAttribute('aria-disabled', 'true');
+      send({ type: 'confirm' });
+    });
+    box.append(el('div', 'name', String(file.name ?? '')), go, el('div', 'meta', meta));
+    return box;
   }
 
   function footFor(view) {
@@ -570,9 +695,10 @@
     root.setAttribute('role', 'dialog');
     root.setAttribute('aria-label', 'rustdm');
     const head = el('div', 'head');
-    const close = el('button', 'x', '✕');
+    const close = el('button', 'x');
     close.type = 'button';
     close.setAttribute('aria-label', 'Close');
+    close.append(cross());
     onTrusted(close, 'click', closeCard);
     head.append(crab(), el('span', 'name', 'rustdm'), close);
     root.append(head, el('div', 'title', String(view.title ?? '')), bodyFor(view));
@@ -583,7 +709,7 @@
     else layer.append(root);
     ui.cardEl = root;
     draw();
-    const focusTarget = root.querySelector('.row.default') ?? root.querySelector('.row') ?? (hadFocus ? close : null);
+    const focusTarget = root.querySelector('.row.default') ?? root.querySelector('.row') ?? root.querySelector('.confirm .go') ?? (hadFocus ? close : null);
     focusTarget?.focus({ preventScroll: true });
   }
 
@@ -591,7 +717,7 @@
     if (!ui?.cardEl) return;
     const size = ui.cardEl.getBoundingClientRect();
     const anchor = ui.barEl?.getBoundingClientRect() ?? ui.cardEl.getBoundingClientRect();
-    const place = H.cardPlacement(anchor, viewport(), { width: size.width, height: size.height });
+    const place = H.cardPlacement(anchor, viewport(), { width: size.width, height: size.height }, ui.corner);
     moveTo(ui.cardEl, place.left, place.top);
   }
 

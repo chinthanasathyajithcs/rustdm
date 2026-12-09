@@ -106,3 +106,55 @@ test('the toolbar badge is grey when all is well, red for a problem', () => {
   assert.match(background, /const OK = '#4d4d4d';/);
   assert.doesNotMatch(background, /#1a7f37|GREEN/);
 });
+
+// The bar is a steel tile; pointing at it slides out ✕ and Download (the
+// "rustdm video button" mockup, option A).
+test('at rest the tile shows alone: the slide-out takes no room', () => {
+  assert.match(rule(metal.css, '.bar .reveal'), /max-width:\s*0/);
+  assert.match(rule(metal.css, '.bar .reveal'), /overflow:\s*hidden/);
+  assert.match(rule(metal.css, '.bar.open .reveal'), /max-width:\s*\d{3}px/);
+  assert.doesNotMatch(metal.css, /visibility:\s*hidden/, 'nothing keeps an empty slot');
+});
+
+test('the bar fades in, and the slide-out moves only when motion is welcome', () => {
+  assert.match(rule(metal.css, '.bar'), /animation:\s*rdm-in/);
+  assert.match(metal.css, /@keyframes rdm-in/);
+  assert.match(rule(metal.css, '.bar .reveal'), /transition:/);
+  const quiet = metal.css.slice(metal.css.indexOf('@media (prefers-reduced-motion: reduce)'));
+  assert.match(quiet, /\.bar \.reveal[^{]*\{[^}]*transition:\s*none/);
+});
+
+test('Download lights itself, not the bar around it', () => {
+  const go = rule(metal.css, '.bar .go');
+  assert.match(go, /position:\s*relative/);
+  assert.match(go, /overflow:\s*hidden/, 'the shine stays inside the button');
+  const lit = rule(metal.css, '.bar .go:hover');
+  assert.match(lit, /inset 0 0 7px/);
+  assert.match(lit, /0 0 0 1px/);
+  for (const shadow of lit.match(/box-shadow:([^;]*)/)[1].split(/,(?![^(]*\))/)) {
+    const outerBlur = !shadow.includes('inset') && /^0 0 [1-9]\d*px/.test(shadow.trim());
+    assert.ok(!outerBlur, `no glow outside the button: ${shadow}`);
+  }
+  assert.match(metal.css, /\.bar \.go::after/);
+  assert.match(metal.css, /@keyframes rdm-shine/);
+});
+
+test('the looking dots ripple', () => {
+  assert.match(rule(metal.css, '.dots span'), /animation:\s*rdm-dot/);
+  assert.match(metal.css, /@keyframes rdm-dot/);
+  assert.match(metal.css, /\.dots span:nth-child\(2\)\s*\{[^}]*animation-delay/);
+});
+
+test('the text, the arrow and the ✕ share one centre line', () => {
+  assert.match(rule(metal.css, '.bar .go .label'), /text-box:\s*trim-both cap alphabetic/);
+  assert.match(rule(metal.css, '.bar svg'), /display:\s*block/);
+});
+
+test('in the left corner the bar opens the other way', () => {
+  assert.match(rule(metal.css, '.bar.left'), /flex-direction:\s*row-reverse/);
+  assert.match(rule(metal.css, '.bar.left .reveal'), /flex-direction:\s*row-reverse/);
+});
+
+test('a plain file card has a Download button in chrome', () => {
+  assert.match(rule(metal.css, '.confirm .go'), /linear-gradient/);
+});

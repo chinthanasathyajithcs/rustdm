@@ -6,14 +6,14 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const source = readFileSync(new URL('../content/hover-logic.js', import.meta.url), 'utf8');
-const context = { WeakSet, URL };
+const context = { WeakMap, Set, URL };
 vm.runInNewContext(source, context);
 const h = context.rdmHover;
 
 const rect = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height });
 const viewport = { width: 1280, height: 720 };
 const BAR = { width: 180, height: 30 };
-const memory = () => ({ dismissed: new WeakSet(), played: new WeakSet() });
+const memory = () => h.createMemory();
 
 // A hover that shows the bar: the pointer is on the video, then still there HOVER_DELAY_MS later.
 const hoverAt = (video, now) => [
@@ -338,30 +338,60 @@ test('a peek reply becomes the video entry', () => {
   assert.deepEqual({ ...h.entryAfterPeek('p', { choices: [] }, 7000) }, { page: 'p', found: null, failedAt: 7000 });
 });
 
-test('the spoken bar label follows the shown text', () => {
-  const found = { choices: [{ id: '1080-mp4', label: '1080p', size_bytes: 52 * 1024 * 1024 }], default: 0 };
-  assert.equal(h.barSpoken(found), 'Download 1080p · 52.0 MiB with rustdm');
-  assert.equal(h.barSpoken(null), 'Download this video with rustdm');
+// YouTube keeps one <video> as it moves from video to video: the bar's
+// memory is per video page, not per element.
+test('the same player on a new video page shows on play again', () => {
+  const v = {};
+  const mem = memory();
+  let bar = steps([{ type: 'played', video: v, page: 'A', now: 0 }, { type: 'tick', now: 4000 }], mem);
+  bar = h.barStep(bar, { type: 'played', video: v, page: 'A', now: 5000 }, mem);
+  assert.equal(bar.video, null, 'once on page A');
+  bar = h.barStep(bar, { type: 'played', video: v, page: 'B', now: 6000 }, mem);
+  assert.equal(bar.video, v, 'again on page B');
 });
 
-const looked = (choice) => ({ title: 'A', choices: [choice, { id: 'audio-m4a', label: 'Audio only' }], default: 0 });
-
-test('bar label with size', () => {
-  const label = h.barLabel(looked({ id: '1080-mp4', label: '1080p', size_bytes: 52 * 1024 * 1024, size_is_estimate: false }));
-  assert.equal(label, 'Download 1080p · 52.0 MiB');
-  const guess = h.barLabel(looked({ id: '1080-mp4', label: '1080p', size_bytes: 52 * 1024 * 1024, size_is_estimate: true }));
-  assert.equal(guess, 'Download 1080p · ~52.0 MiB');
+test('hiding for this video lets the same player show on the next video', () => {
+  const v = {};
+  const mem = memory();
+  let bar = steps([...hoverAt(v, 0).map((e) => ({ ...e, page: 'A' })), { type: 'dismiss', video: v, page: 'A' }], mem);
+  assert.equal(bar.video, null);
+  for (const event of hoverAt(v, 10)) bar = h.barStep(bar, { ...event, page: 'A' }, mem);
+  assert.equal(bar.video, null, 'still hidden on page A');
+  for (const event of hoverAt(v, 20)) bar = h.barStep(bar, { ...event, page: 'B' }, mem);
+  assert.equal(bar.video, v, 'shown on page B');
 });
 
-test('bar label without size', () => {
-  assert.equal(h.barLabel(looked({ id: '720-mp4', label: '720p', size_bytes: null })), 'Download 720p');
-  assert.equal(h.barLabel(null), 'Download this video');
-  assert.equal(h.barLabel({ choices: [], default: 0 }), 'Download this video');
+// The page's own button in the top-right corner (a YouTube preview's
+// speaker) sends the bar to the top-left; both busy keeps the right.
+test('the bar takes the top-left corner only when the top-right is busy', () => {
+  assert.equal(h.barCorner({ rightBusy: false, leftBusy: false }), 'right');
+  assert.equal(h.barCorner({ rightBusy: false, leftBusy: true }), 'right');
+  assert.equal(h.barCorner({ rightBusy: true, leftBusy: false }), 'left');
+  assert.equal(h.barCorner({ rightBusy: true, leftBusy: true }), 'right');
 });
 
-test('audio only label', () => {
-  const answer = { choices: [{ id: 'audio-m4a', label: 'Audio only' }], default: 0 };
-  assert.equal(h.barLabel(answer), 'Download Audio only');
+test('in the left corner the bar sits inside the top-left, kept on the screen', () => {
+  assert.deepEqual({ ...h.barPlacement(rect(100, 200, 640, 360), viewport, BAR, 'left') }, { left: 108, top: 208 });
+  assert.deepEqual({ ...h.barPlacement(rect(-50, 200, 640, 360), viewport, BAR, 'left') }, { left: 0, top: 208 });
+  assert.deepEqual({ ...h.barPlacement(rect(1200, 200, 640, 360), viewport, BAR, 'left') }, { left: 1100, top: 208 });
+});
+
+test('in the left corner the card lines up with the bar on the left', () => {
+  const card = { width: 300, height: 400 };
+  assert.deepEqual({ ...h.cardPlacement(rect(108, 166, 180, 30), viewport, card, 'left') }, { left: 108, top: 200 });
+  assert.deepEqual({ ...h.cardPlacement(rect(1100, 166, 180, 30), viewport, card, 'left') }, { left: 980, top: 200 });
+});
+
+// A busy corner is one of the page's own small controls above the video.
+test('a corner is busy when a small control of the page sits over it', () => {
+  const video = { tag: 'VIDEO' };
+  const videoRect = rect(0, 0, 640, 360);
+  const control = (r) => ({ interactive: true, rect: r });
+  assert.equal(h.cornerBusy([video], video, videoRect), false, 'nothing over the video');
+  assert.equal(h.cornerBusy([control(rect(590, 8, 40, 40)), video], video, videoRect), true, 'a speaker button');
+  assert.equal(h.cornerBusy([control(rect(0, 0, 640, 360)), video], video, videoRect), false, 'a link over the whole preview');
+  assert.equal(h.cornerBusy([{ interactive: false, rect: rect(590, 8, 40, 40) }, video], video, videoRect), false, 'a plain overlay');
+  assert.equal(h.cornerBusy([video, control(rect(590, 8, 40, 40))], video, videoRect), false, 'under the video');
 });
 
 test('an answer from another page address is not used', () => {
