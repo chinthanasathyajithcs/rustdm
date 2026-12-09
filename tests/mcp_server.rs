@@ -568,7 +568,7 @@ async fn wait_done(core: &DaemonCore, id: &str) {
 }
 
 #[tokio::test]
-async fn there_are_exactly_nine_actions_and_none_opens_files() {
+async fn there_are_exactly_ten_actions_and_none_opens_files() {
     let w = world().await;
     let mut names: Vec<String> = w
         .claude
@@ -589,6 +589,7 @@ async fn there_are_exactly_nine_actions_and_none_opens_files() {
             "download",
             "list",
             "pause",
+            "refresh_link",
             "resume",
             "status",
             "wait"
@@ -1473,4 +1474,157 @@ async fn a_shared_folder_skips_files_already_there() {
     );
     assert!(reply.text.contains("f1.bin → started"), "{}", reply.text);
     assert_eq!(w.core.list_downloads().len(), 2);
+}
+
+const SLOW_LEN: u64 = 4 * 1024 * 1024;
+
+/// Pause `id` once part of it is saved and its size is known (progress
+/// moves only when telemetry ticks).
+async fn pause_part_way(core: &DaemonCore, id: &str) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        core.tick_telemetry();
+        let d = core.get_status(id).unwrap();
+        if d.downloaded_bytes > 0 && d.total_bytes.is_some() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{id} never started");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    core.pause_download(id).unwrap();
+    while core.get_status(id).unwrap().status != rustdm::ipc::protocol::DownloadStatus::Paused {
+        assert!(Instant::now() < deadline, "{id} never paused");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// The same 4 MiB as `slow_file`, served fast.
+async fn same_file() -> TestServer {
+    TestServer::start(pattern_bytes(SLOW_LEN), Mode::Normal).await
+}
+
+fn on_localhost(link: &str) -> String {
+    let mut url = url::Url::parse(link).unwrap();
+    url.set_host(Some("localhost")).unwrap();
+    url.to_string()
+}
+
+async fn refresh_link(w: &World, id: &str, link: &str) -> Reply {
+    call(&w.claude, "refresh_link", json!({ "id": id, "link": link })).await
+}
+
+#[tokio::test]
+async fn refreshing_an_ai_download_says_where_it_continues_from() {
+    let w = world().await;
+    let s = slow_file().await;
+    download(&w, json!({ "links": [at(&s, "/slow.bin")] })).await;
+    pause_part_way(&w.core, "dl_1").await;
+    let new = same_file().await;
+    let reply = refresh_link(&w, "dl_1", &at(&new, "/slow.bin")).await;
+    assert!(!reply.is_error, "{}", reply.text);
+    assert!(
+        reply
+            .text
+            .starts_with("dl_1 · slow.bin · 4.0 MiB · continuing from "),
+        "{}",
+        reply.text
+    );
+    assert!(reply.text.ends_with('%'), "{}", reply.text);
+    assert_eq!(reply.data["mirror"], false);
+    assert_eq!(reply.data["id"], "dl_1");
+}
+
+#[tokio::test]
+async fn refreshing_the_users_download_says_whose_it_is() {
+    let w = world().await;
+    let s = slow_file().await;
+    let mine = add(&w.core, &at(&s, "/slow.bin"), None, w.folder.path().into());
+    pause_part_way(&w.core, &mine).await;
+    let new = same_file().await;
+    let reply = refresh_link(&w, &mine, &at(&new, "/slow.bin")).await;
+    assert!(
+        reply
+            .text
+            .ends_with("It is the user's download: they can watch it in rustdm."),
+        "{}",
+        reply.text
+    );
+    let status = call(&w.claude, "status", json!({ "ids": [mine] })).await;
+    assert!(status.text.contains("not found"), "{}", status.text);
+}
+
+#[tokio::test]
+async fn a_mirror_refresh_carries_the_warning() {
+    let w = world().await;
+    let s = slow_file().await;
+    download(&w, json!({ "links": [at(&s, "/slow.bin")] })).await;
+    pause_part_way(&w.core, "dl_1").await;
+    let mirror = same_file().await;
+    let reply = refresh_link(&w, "dl_1", &on_localhost(&at(&mirror, "/slow.bin"))).await;
+    assert!(
+        reply.text.ends_with(
+            "The new link is on another site: if it isn't exactly the same file, the result will be broken."
+        ),
+        "{}",
+        reply.text
+    );
+    assert_eq!(reply.data["mirror"], true);
+}
+
+#[tokio::test]
+async fn a_mirror_refresh_of_a_checked_download_says_the_checksum_is_checked() {
+    let w = world().await;
+    let s = slow_file().await;
+    let sha = rustdm::tools::checksum::sha256_hex(&pattern_bytes(SLOW_LEN));
+    download(&w, json!({ "links": [at(&s, "/slow.bin")], "sha256": sha })).await;
+    pause_part_way(&w.core, "dl_1").await;
+    let mirror = same_file().await;
+    let reply = refresh_link(&w, "dl_1", &on_localhost(&at(&mirror, "/slow.bin"))).await;
+    assert!(
+        reply.text.ends_with("The checksum is checked at the end."),
+        "{}",
+        reply.text
+    );
+    assert!(!reply.text.contains("broken"), "{}", reply.text);
+}
+
+#[tokio::test]
+async fn a_refused_refresh_is_one_plain_line() {
+    let w = world().await;
+    let s = slow_file().await;
+    download(&w, json!({ "links": [at(&s, "/slow.bin")] })).await;
+    pause_part_way(&w.core, "dl_1").await;
+    let other = TestServer::start(pattern_bytes(1024 * 1024), Mode::Normal).await;
+    let reply = refresh_link(&w, "dl_1", &at(&other, "/x.bin")).await;
+    assert!(reply.is_error);
+    assert_eq!(
+        reply.text,
+        "that link is a different file (1.0 MiB; the download is 4.0 MiB)."
+    );
+}
+
+#[tokio::test]
+async fn a_refresh_of_the_users_download_to_the_home_network_waits_for_them() {
+    let w = world_with(true).await;
+    let s = slow_file().await;
+    let mine = add(&w.core, &at(&s, "/slow.bin"), None, w.folder.path().into());
+    pause_part_way(&w.core, &mine).await;
+    let new = same_file().await;
+    let reply = refresh_link(&w, &mine, &at(&new, "/slow.bin")).await;
+    assert!(
+        reply
+            .text
+            .contains("· waiting for the user's OK (on the local network: 127.0.0.1)"),
+        "{}",
+        reply.text
+    );
+    // allow_download can't see the user's downloads: the user allows it in rustdm.
+    assert!(
+        reply
+            .text
+            .contains("Tell the user: they can allow it in rustdm."),
+        "{}",
+        reply.text
+    );
+    assert!(!reply.text.contains("allow_download"), "{}", reply.text);
 }

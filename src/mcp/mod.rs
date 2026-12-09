@@ -11,6 +11,7 @@ pub mod folder;
 pub mod icon;
 pub mod install;
 pub mod link;
+mod refresh;
 pub mod tools;
 
 use crate::daemon::launch::{daemon_exe_path, spawn_detached};

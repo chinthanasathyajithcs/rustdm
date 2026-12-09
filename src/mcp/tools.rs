@@ -231,6 +231,18 @@ impl RustdmServer {
     }
 
     #[tool(
+        description = "Give a download a new link when its old one expired, and continue it from where it stopped. Works for the user's downloads too when the user gives you the id. The new link must be the same file."
+    )]
+    async fn refresh_link(
+        &self,
+        Parameters(p): Parameters<super::refresh::RefreshParams>,
+        peer: Peer<RoleServer>,
+    ) -> CallToolResult {
+        self.learn_app(&peer);
+        self.refresh(p).await
+    }
+
+    #[tool(
         description = "Progress of your downloads: state, percent, size, speed, time left, where the file is, and any error. Give ids, or leave them out for all of them.",
         annotations(read_only_hint = true)
     )]
