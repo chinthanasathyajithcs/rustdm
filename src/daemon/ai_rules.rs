@@ -26,9 +26,29 @@ const APP_NAME_CHARS: usize = 40;
 /// An AI app's name as it gave it over MCP, made safe to keep and show: no
 /// control characters, trimmed, the first 40 characters; nothing left is `None`.
 pub fn clean_app_name(raw: &str) -> Option<String> {
-    let kept: String = raw.chars().filter(|c| !c.is_control()).collect();
+    let kept: String = raw
+        .chars()
+        .filter(|c| !c.is_control() && !is_invisible(*c))
+        .collect();
     let name: String = kept.trim().chars().take(APP_NAME_CHARS).collect();
     (!name.is_empty()).then_some(name)
+}
+
+/// Unicode's invisible formatting marks: ones that flip the direction of the
+/// text after them, zero-width spaces and joiners, the byte-order mark and the
+/// soft hyphen. A name holding them could show as something else.
+fn is_invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{061C}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}'
+    )
 }
 
 /// How the log names an AI: `AI (codex)`, or `AI` when it gave no name.
@@ -197,6 +217,16 @@ mod tests {
     #[test]
     fn an_app_name_loses_control_characters() {
         assert_eq!(clean_app_name("a\u{7}b\n").as_deref(), Some("ab"));
+    }
+
+    #[test]
+    fn an_app_name_loses_invisible_characters_that_reorder_or_hide_text() {
+        // Right-to-left override, zero-width space and joiner, byte-order mark.
+        assert_eq!(
+            clean_app_name("Cl\u{202E}au\u{200B}de\u{200D}\u{FEFF}").as_deref(),
+            Some("Claude")
+        );
+        assert_eq!(clean_app_name("\u{2066}\u{200F}"), None);
     }
 
     #[test]

@@ -676,6 +676,10 @@ pub struct RefreshAnswer {
     pub mirror: bool,
     /// The download has a SHA-256 that is checked at the end.
     pub checked: bool,
+    /// The new link can't continue part-way, so the download starts again
+    /// from the beginning.
+    #[serde(default)]
+    pub starts_over: bool,
 }
 
 /// How the check of a finished file against the SHA-256 it came with went.

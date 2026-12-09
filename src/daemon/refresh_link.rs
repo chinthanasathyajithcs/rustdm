@@ -114,6 +114,8 @@ impl DaemonCore {
             None => Some(self.look_at(&new, size).await?),
         };
         let mirror = Url::parse(&old_url).map_or(true, |old| !same_site(&old, &new));
+        // The engine starts again from byte 0 on a link without ranges.
+        let starts_over = found.as_ref().is_some_and(|f| !f.ranges_supported);
         let answer = {
             let mut task = task_lock.lock().unwrap();
             // It may have been resumed while the link was looked at.
@@ -148,6 +150,7 @@ impl DaemonCore {
                 download: task.to_summary(),
                 mirror,
                 checked: task.sha256.is_some(),
+                starts_over,
             }
         };
         self.persist();
