@@ -526,6 +526,7 @@ pub(crate) mod test_support {
             step: None,
             added_by: None,
             wait_reason: None,
+            ..Default::default()
         }
     }
 
@@ -648,6 +649,7 @@ pub(crate) mod test_support {
             step: None,
             added_by: None,
             wait_reason: None,
+            ..Default::default()
         }]);
         app.apply_tick(TelemetryTick {
             id: "dl_1".to_string(),

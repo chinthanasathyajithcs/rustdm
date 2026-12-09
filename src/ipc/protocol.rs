@@ -628,10 +628,23 @@ pub struct SetDownloadSpeedParams {
     pub max_bytes_per_sec: u64,
 }
 
+/// `download.refresh_link`: give a stopped download a new link for the same file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct UpdateUrlParams {
+pub struct RefreshLinkParams {
     pub id: String,
     pub new_url: String,
+    /// The AI app asking, as it named itself over MCP.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_app: Option<String>,
+}
+
+/// How the check of a finished file against the SHA-256 it came with went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChecksumState {
+    Checking,
+    Verified,
+    Mismatch,
 }
 
 /// Daemon-wide queue limits.
@@ -702,9 +715,10 @@ pub struct SubscribeParams {
     pub id: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DownloadStatus {
+    #[default]
     Queued,
     Active,
     Pausing,
@@ -742,7 +756,7 @@ pub struct VideoSummary {
     pub size_is_estimate: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DownloadSummary {
     pub id: String,
     pub url: String,
@@ -771,6 +785,12 @@ pub struct DownloadSummary {
     /// Why a `waiting` download waits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_reason: Option<WaitReason>,
+    /// The check against the SHA-256 the download came with, if it had one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checksum: Option<ChecksumState>,
+    /// The AI app that added the download.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_app: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1412,6 +1432,7 @@ mod tests {
             step: None,
             added_by: None,
             wait_reason: None,
+            ..Default::default()
         };
         let value = serde_json::to_value(&summary).unwrap();
         assert!(value.get("added_by").is_none());

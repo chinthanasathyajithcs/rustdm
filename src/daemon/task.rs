@@ -8,7 +8,7 @@ use crate::error::{
     is_sign_in_status, link_status_message, sign_in_expired_message, web_page_with_cookies_message,
     Error,
 };
-use crate::ipc::protocol::{AddedBy, DownloadStatus, DownloadSummary, WaitReason};
+use crate::ipc::protocol::{AddedBy, ChecksumState, DownloadStatus, DownloadSummary, WaitReason};
 use crate::limiter::RateLimiter;
 use crate::request_context::RequestContext;
 use crate::state::{part_path, state_path};
@@ -120,6 +120,15 @@ pub struct TaskRecord {
     pub pieces_counter: Option<Arc<crate::pieces::PieceCounter>>,
     /// Bytes of a video's streams before the one `progress` counts. Not saved.
     pub progress_base: u64,
+    /// The SHA-256 an AI gave for the file, lower case.
+    pub sha256: Option<String>,
+    /// How the check of the finished file against `sha256` went.
+    pub checksum: Option<ChecksumState>,
+    /// The AI app that added the download, as it named itself.
+    pub ai_app: Option<String>,
+    /// The download once took a browser sign-in (never cleared): an AI may
+    /// not give it a new link.
+    pub signed_in: bool,
 }
 
 impl TaskRecord {
@@ -183,6 +192,10 @@ impl TaskRecord {
             added_by: None,
             page_title: None,
             wait_reason: None,
+            sha256: None,
+            checksum: None,
+            ai_app: None,
+            signed_in: false,
         }
     }
 
@@ -207,6 +220,10 @@ impl TaskRecord {
         rec.added_by = saved.added_by;
         rec.page_title = saved.page_title;
         rec.wait_reason = saved.wait_reason;
+        rec.sha256 = saved.sha256;
+        rec.checksum = saved.checksum;
+        rec.ai_app = saved.ai_app;
+        rec.signed_in = saved.signed_in || saved.has_cookies;
         rec.video = saved.video;
         (rec.quality, rec.quality_text) = read_saved_quality(&rec.id, saved.quality);
         // Nothing runs right after a restart; anything that was running waits in the queue.
@@ -241,6 +258,10 @@ impl TaskRecord {
             added_by: self.added_by,
             page_title: self.page_title.clone(),
             wait_reason: self.wait_reason.clone(),
+            sha256: self.sha256.clone(),
+            checksum: self.checksum,
+            ai_app: self.ai_app.clone(),
+            signed_in: self.signed_in,
         }
     }
 
@@ -248,6 +269,7 @@ impl TaskRecord {
     /// whether it holds cookies. The caller keeps the secret store in step.
     pub fn set_context(&mut self, ctx: &RequestContext, client: Option<reqwest::Client>) {
         self.has_cookies = !ctx.cookies.is_empty();
+        self.signed_in |= self.has_cookies;
         self.referer = ctx.referer.clone();
         self.user_agent = ctx.user_agent.clone();
         self.page_title = ctx.title.clone();
@@ -335,6 +357,8 @@ impl TaskRecord {
             step: self.step.clone(),
             added_by: self.added_by,
             wait_reason: self.wait_reason.clone(),
+            checksum: self.checksum,
+            ai_app: self.ai_app.clone(),
         }
     }
 

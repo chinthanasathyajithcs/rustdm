@@ -432,3 +432,63 @@ async fn a_browser_add_never_carries_on_an_ai_download_with_its_cookies() {
         Some(AddedBy::Ai)
     );
 }
+
+#[tokio::test]
+async fn an_ai_download_keeps_the_app_name() {
+    let s = setup();
+    let server = TestServer::start(pattern_bytes(4096), Mode::Normal).await;
+    let folder = Some(s.folder.path().to_path_buf());
+    let ai = s
+        .core
+        .add_download(AddDownloadParams {
+            added_by: Some(AddedBy::Ai),
+            ai_app: Some("codex\u{7}".to_string()),
+            ..add_params(server.url().as_str(), folder.clone())
+        })
+        .unwrap();
+    assert_eq!(ai.ai_app.as_deref(), Some("codex"));
+    let mine = s
+        .core
+        .add_download(AddDownloadParams {
+            ai_app: Some("codex".to_string()),
+            ..add_params(&format!("{}?mine", server.url()), folder)
+        })
+        .unwrap();
+    assert_eq!(mine.ai_app, None);
+}
+
+#[tokio::test]
+async fn an_old_queue_file_loads_without_the_new_fields() {
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("old.bin");
+    std::fs::write(&file, b"old").unwrap();
+    let old = serde_json::json!({
+        "version": 1,
+        "next_id": 1,
+        "limits": { "max_active": 3, "max_bytes_per_sec": 0 },
+        "downloads": [{
+            "id": "dl_1",
+            "url": "https://example.com/old.bin",
+            "directory": folder.path(),
+            "requested_name": null,
+            "filename": "old.bin",
+            "output": file,
+            "connections": 8,
+            "status": "completed",
+            "total_bytes": 3,
+            "downloaded_bytes": 3,
+            "error_message": null
+        }]
+    });
+    std::fs::write(
+        data.path().join("queue.json"),
+        serde_json::to_vec(&old).unwrap(),
+    )
+    .unwrap();
+    let core = DaemonCore::with_store(QueueStore::in_dir(data.path())).unwrap();
+    let loaded = core.get_status("dl_1").unwrap();
+    assert_eq!(loaded.status, DownloadStatus::Completed);
+    assert_eq!(loaded.checksum, None);
+    assert_eq!(loaded.ai_app, None);
+}

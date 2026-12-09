@@ -1310,3 +1310,29 @@ async fn a_folder_that_cannot_be_listed_adds_nothing_and_says_why() {
     );
     assert!(w.core.list_downloads().is_empty());
 }
+
+#[tokio::test]
+async fn the_app_name_reaches_rdmd() {
+    let w = world().await;
+    let (server_end, client_end) = tokio::io::duplex(64 * 1024);
+    let link = DaemonLink::new(w.endpoint.clone(), no_spawn());
+    tokio::spawn(async move {
+        let running = RustdmServer::new(link).serve(server_end).await.unwrap();
+        let _ = running.waiting().await;
+    });
+    let mut info = rmcp::model::ClientConfig::default();
+    info.client_info = rmcp::model::Implementation::new("test-app", "1.0");
+    let app = info.serve(client_end).await.unwrap();
+    let server = TestServer::start(pattern_bytes(4096), Mode::Normal).await;
+    let params = CallToolRequestParams::new("download".to_string()).with_arguments(
+        json!({ "links": [server.url().to_string()] })
+            .as_object()
+            .cloned()
+            .unwrap(),
+    );
+    let result = app.peer().call_tool(params).await.unwrap();
+    assert_ne!(result.is_error, Some(true), "{result:?}");
+    let added = w.core.list_downloads();
+    assert_eq!(added.len(), 1);
+    assert_eq!(added[0].ai_app.as_deref(), Some("test-app"));
+}

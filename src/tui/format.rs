@@ -216,6 +216,7 @@ mod tests {
             step: None,
             added_by: None,
             wait_reason: None,
+            ..Default::default()
         };
         let row = format_row(&summary);
         assert!(row.contains("25.0 MiB / 100.0 MiB (25%)"), "{row}");

@@ -294,6 +294,7 @@ impl RustdmServer {
                     added_by: Some(AddedBy::Ai),
                     choice_id: None,
                     page: None,
+                    ai_app: self.app_name(),
                     ..Default::default()
                 })),
             )

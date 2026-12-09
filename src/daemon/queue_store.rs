@@ -1,4 +1,6 @@
-use crate::ipc::protocol::{AddedBy, DaemonLimits, DownloadStatus, SavedDefaults, WaitReason};
+use crate::ipc::protocol::{
+    AddedBy, ChecksumState, DaemonLimits, DownloadStatus, SavedDefaults, WaitReason,
+};
 use crate::video::VideoPlan;
 use serde::{Deserialize, Serialize};
 use std::io;
@@ -22,7 +24,7 @@ pub struct QueueSnapshot {
     pub downloads: Vec<SavedDownload>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedDownload {
     pub id: String,
     pub url: String,
@@ -66,6 +68,19 @@ pub struct SavedDownload {
     /// Why a `waiting` download waits. Missing from older queue files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_reason: Option<WaitReason>,
+    /// The SHA-256 an AI gave, lower case. Missing from older queue files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    /// How the check against `sha256` went. Missing from older queue files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checksum: Option<ChecksumState>,
+    /// The AI app that added the download. Missing from older queue files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_app: Option<String>,
+    /// The download once took a browser sign-in. Missing from older queue files:
+    /// `has_cookies` stands in.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub signed_in: bool,
 }
 
 /// Reads and writes the queue file. Saves are serialized and atomic.
@@ -188,6 +203,7 @@ mod tests {
                 added_by: None,
                 page_title: None,
                 wait_reason: None,
+                ..Default::default()
             }],
         }
     }

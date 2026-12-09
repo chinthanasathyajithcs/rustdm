@@ -115,6 +115,8 @@ struct NewDownload {
     page: bool,
     /// An AI download that waits for the user's OK, and why.
     wait: Option<WaitReason>,
+    /// The AI app that added it, cleaned (AI downloads only).
+    ai_app: Option<String>,
 }
 
 /// How the AI rules apply on this machine (spec MCP1, section 4.3).
@@ -455,6 +457,12 @@ impl DaemonCore {
                             wanted_choice: params.choice_id,
                             page: params.page == Some(true),
                             wait,
+                            ai_app: match params.added_by {
+                                Some(AddedBy::Ai) => {
+                                    params.ai_app.as_deref().and_then(ai_rules::clean_app_name)
+                                }
+                                _ => None,
+                            },
                         },
                         context.as_ref(),
                     )
@@ -576,6 +584,10 @@ impl DaemonCore {
         task.added_by = new.added_by;
         task.wanted_choice = new.wanted_choice;
         task.lookup_next = new.page;
+        if task.added_by == Some(AddedBy::Ai) {
+            tracing::info!("{id} added by {}", ai_rules::who(new.ai_app.as_deref()));
+        }
+        task.ai_app = new.ai_app;
         if let Some(reason) = new.wait {
             task.status = DownloadStatus::Waiting;
             task.wait_reason = Some(reason);

@@ -811,6 +811,7 @@ fn saved_download(
         added_by: None,
         page_title: None,
         wait_reason: None,
+        ..Default::default()
     }
 }
 
