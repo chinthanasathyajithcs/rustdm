@@ -3,7 +3,9 @@
 //! rdmd restarts.
 
 use crate::ipc::client::{connect_or_spawn, ClientError, DaemonClient};
-use crate::ipc::protocol::{CODE_DOWNLOAD_NOT_FOUND, CODE_DUPLICATE_DOWNLOAD};
+use crate::ipc::protocol::{
+    Found, CODE_ALREADY_DOWNLOADED, CODE_DOWNLOAD_NOT_FOUND, CODE_DUPLICATE_DOWNLOAD,
+};
 use crate::ipc::transport::IpcEndpoint;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -28,6 +30,10 @@ pub enum McpFailure {
     NotFound,
     /// rdmd refused, with its reason.
     Refused(String),
+    /// The user already has the file (spec MCP2a, 6).
+    AlreadyHave(Found),
+    /// The link is being downloaded now, as this download.
+    AlreadyDownloading { id: String },
 }
 
 pub struct DaemonLink {
@@ -104,9 +110,17 @@ impl DaemonLink {
 fn failure(e: ClientError) -> McpFailure {
     match e {
         ClientError::Rpc(err) if err.code == CODE_DOWNLOAD_NOT_FOUND => McpFailure::NotFound,
-        // rdmd names the download it already has, which may be the user's: say less.
+        ClientError::Rpc(err) if err.code == CODE_ALREADY_DOWNLOADED => err
+            .data
+            .and_then(|data| serde_json::from_value(data).ok())
+            .map(McpFailure::AlreadyHave)
+            .unwrap_or(McpFailure::Refused(err.message)),
         ClientError::Rpc(err) if err.code == CODE_DUPLICATE_DOWNLOAD => {
-            McpFailure::Refused("This link is already being downloaded.".to_string())
+            let id = err.data.as_ref().and_then(|d| d["existing_id"].as_str());
+            match id {
+                Some(id) => McpFailure::AlreadyDownloading { id: id.to_string() },
+                None => McpFailure::Refused("This link is already being downloaded.".to_string()),
+            }
         }
         ClientError::Rpc(err) => McpFailure::Refused(err.message),
         other => McpFailure::Refused(other.to_string()),

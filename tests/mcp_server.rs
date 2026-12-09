@@ -758,20 +758,28 @@ async fn allow_download_starts_a_waiting_download_and_not_the_users() {
 }
 
 #[tokio::test]
-async fn a_link_the_user_already_downloads_does_not_reveal_their_download() {
+async fn asking_for_a_running_link_says_already_downloading() {
     let w = world().await;
     let s = slow_file().await;
     let link = at(&s, "/slow.bin");
     add(&w.core, &link, None, w.folder.path().into());
+    // Once the size is known there is a percent to give.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while w.core.get_status("dl_1").unwrap().total_bytes.is_none() {
+        assert!(Instant::now() < deadline, "the size never came");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let reply = download(&w, json!({ "links": [link] })).await;
+    assert!(!reply.is_error, "{}", reply.text);
     assert!(
-        reply
-            .text
-            .contains("This link is already being downloaded."),
+        reply.text.contains("→ already downloading as dl_1 ("),
         "{}",
         reply.text
     );
-    assert!(!reply.text.contains("dl_1"), "{}", reply.text);
+    assert!(reply.text.ends_with("%)"), "{}", reply.text);
+    assert_eq!(reply.data["results"][0]["result"], "already_downloading");
+    assert_eq!(reply.data["results"][0]["id"], "dl_1");
+    assert_eq!(w.core.list_downloads().len(), 1);
 }
 
 #[tokio::test]
@@ -1410,4 +1418,57 @@ async fn a_verified_download_says_so() {
         status.text
     );
     assert_eq!(status.data["downloads"][0]["checksum"], "verified");
+}
+
+#[tokio::test]
+async fn asking_twice_answers_already_have() {
+    let w = world().await;
+    let s = sites().await;
+    download(&w, json!({ "links": [at(&s, "/a.bin")] })).await;
+    wait_done(&w.core, "dl_1").await;
+    let reply = download(&w, json!({ "links": [at(&s, "/a.bin")] })).await;
+    assert!(!reply.is_error, "{}", reply.text);
+    let file = w.folder.path().join("a.bin");
+    assert!(
+        reply.text.ends_with(&format!(
+            "→ already downloaded: {} · 4.0 KiB",
+            file.display()
+        )),
+        "{}",
+        reply.text
+    );
+    let result = &reply.data["results"][0];
+    assert_eq!(result["result"], "already_have");
+    assert_eq!(result["path"], json!(file));
+    assert!(result.get("id").is_none(), "{result}");
+    assert_eq!(w.core.list_downloads().len(), 1);
+}
+
+#[tokio::test]
+async fn again_true_downloads_another_copy() {
+    let w = world().await;
+    let s = sites().await;
+    download(&w, json!({ "links": [at(&s, "/a.bin")] })).await;
+    wait_done(&w.core, "dl_1").await;
+    let reply = download(&w, json!({ "links": [at(&s, "/a.bin")], "again": true })).await;
+    assert!(reply.text.contains("dl_2"), "{}", reply.text);
+    wait_done(&w.core, "dl_2").await;
+}
+
+#[tokio::test]
+async fn a_shared_folder_skips_files_already_there() {
+    let s = sites().await;
+    let w = cloud_world(&s).await;
+    serve_flat_folder(&s, "Lectures", 2);
+    let one = json!({ "links": [drive_folder(0)], "files": ["f0.bin"] });
+    download(&w, one).await;
+    wait_done(&w.core, "dl_1").await;
+    let reply = download(&w, json!({ "links": [drive_folder(0)] })).await;
+    assert!(
+        reply.text.contains("f0.bin → already downloaded: "),
+        "{}",
+        reply.text
+    );
+    assert!(reply.text.contains("f1.bin → started"), "{}", reply.text);
+    assert_eq!(w.core.list_downloads().len(), 2);
 }
