@@ -341,6 +341,7 @@ async fn run(cli: Cli) -> CliResult {
                 added_by: None,
                 choice_id: None,
                 page: None,
+                ..Default::default()
             };
             add(&endpoint, params).await
         }

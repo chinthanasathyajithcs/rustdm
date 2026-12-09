@@ -67,6 +67,7 @@ fn add_params(
         added_by: None,
         choice_id: None,
         page: None,
+        ..Default::default()
     }
 }
 

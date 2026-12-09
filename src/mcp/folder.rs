@@ -183,6 +183,7 @@ impl RustdmServer {
             added_by: Some(AddedBy::Ai),
             choice_id: None,
             page: None,
+            ..Default::default()
         };
         let added: Result<DownloadSummary, McpFailure> =
             self.link.call("download.add", Some(json!(params))).await;

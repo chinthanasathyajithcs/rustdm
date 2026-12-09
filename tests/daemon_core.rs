@@ -88,6 +88,7 @@ async fn test_daemon_add_download_and_complete() {
         added_by: None,
         choice_id: None,
         page: None,
+        ..Default::default()
     };
     let add_req = RpcRequest::new(
         RpcId::Number(10),
@@ -161,6 +162,7 @@ async fn test_daemon_pause_and_resume() {
         added_by: None,
         choice_id: None,
         page: None,
+        ..Default::default()
     };
     let add_req = RpcRequest::new(
         RpcId::Number(20),
@@ -322,6 +324,7 @@ async fn test_daemon_telemetry_streaming() {
         added_by: None,
         choice_id: None,
         page: None,
+        ..Default::default()
     };
     let add_req = RpcRequest::new(
         RpcId::Number(41),
@@ -515,6 +518,7 @@ fn add_to(
         added_by: None,
         choice_id: None,
         page: None,
+        ..Default::default()
     })
 }
 
@@ -630,6 +634,7 @@ fn add_without_options(url: String) -> AddDownloadParams {
         added_by: None,
         choice_id: None,
         page: None,
+        ..Default::default()
     }
 }
 

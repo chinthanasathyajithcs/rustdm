@@ -44,6 +44,7 @@ async fn a_small_public_file_downloads() {
             added_by: None,
             choice_id: None,
             page: None,
+            ..Default::default()
         })
         .unwrap();
     let start = Instant::now();

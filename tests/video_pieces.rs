@@ -238,6 +238,7 @@ impl Setup {
                 added_by: None,
                 choice_id: None,
                 page: None,
+                ..Default::default()
             })
             .unwrap()
     }

@@ -155,6 +155,7 @@ fn add(core: &DaemonCore, url: &str, by: Option<AddedBy>, folder: PathBuf) -> St
         added_by: by,
         choice_id: None,
         page: None,
+        ..Default::default()
     })
     .unwrap()
     .id

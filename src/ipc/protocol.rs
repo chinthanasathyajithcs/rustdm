@@ -428,7 +428,7 @@ pub struct ShutdownResult {
     pub status: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AddDownloadParams {
     pub url: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -458,6 +458,15 @@ pub struct AddDownloadParams {
     /// The link is a web page: look it up as a video without checking the link first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<bool>,
+    /// The file's SHA-256 as the site publishes it; only for an AI download.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    /// Download even if the same link was already downloaded (AI downloads only).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub again: bool,
+    /// The AI app that added the download, as it named itself over MCP.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_app: Option<String>,
 }
 
 /// `video.look_up`: look a page or a playlist up for the browser, adding nothing.
@@ -1057,6 +1066,7 @@ mod tests {
             added_by: None,
             choice_id: None,
             page: None,
+            ..Default::default()
         };
         let req = RpcRequest::new(
             RpcId::String("req_01".to_string()),

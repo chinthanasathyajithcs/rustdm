@@ -79,6 +79,7 @@ async fn client_skips_telemetry_between_responses() {
             added_by: None,
             choice_id: None,
             page: None,
+            ..Default::default()
         })
         .await
         .expect("add");
@@ -186,6 +187,7 @@ async fn cancelled_download_stays_cancelled_after_the_engine_stops() {
             added_by: None,
             choice_id: None,
             page: None,
+            ..Default::default()
         })
         .await
         .expect("add");
