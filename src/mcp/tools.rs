@@ -69,7 +69,9 @@ impl RustdmServer {
         Self::tool_router().list_all()
     }
 
-    /// Note the connected app's name from the handshake (the same for the whole connection).
+    /// Note the connected app's name from the handshake (the same for the whole
+    /// connection). Every tool that acts calls it: a new connection may only
+    /// pause or allow downloads an earlier one added.
     pub(super) fn learn_app(&self, peer: &Peer<RoleServer>) {
         self.app
             .get_or_init(|| peer.peer_info().map(|info| info.client_info.name.clone()));
@@ -208,12 +210,22 @@ impl RustdmServer {
     }
 
     #[tool(description = "Pause your downloads; they keep what they have.")]
-    async fn pause(&self, Parameters(p): Parameters<IdList>) -> CallToolResult {
+    async fn pause(
+        &self,
+        Parameters(p): Parameters<IdList>,
+        peer: Peer<RoleServer>,
+    ) -> CallToolResult {
+        self.learn_app(&peer);
         self.act_on(&p.ids, "download.pause").await
     }
 
     #[tool(description = "Resume your paused or failed downloads.")]
-    async fn resume(&self, Parameters(p): Parameters<IdList>) -> CallToolResult {
+    async fn resume(
+        &self,
+        Parameters(p): Parameters<IdList>,
+        peer: Peer<RoleServer>,
+    ) -> CallToolResult {
+        self.learn_app(&peer);
         self.act_on(&p.ids, "download.resume").await
     }
 
@@ -221,7 +233,12 @@ impl RustdmServer {
         description = "Cancel your downloads and delete their unfinished parts. A finished file is never touched.",
         annotations(destructive_hint = true)
     )]
-    async fn cancel(&self, Parameters(p): Parameters<IdList>) -> CallToolResult {
+    async fn cancel(
+        &self,
+        Parameters(p): Parameters<IdList>,
+        peer: Peer<RoleServer>,
+    ) -> CallToolResult {
+        self.learn_app(&peer);
         self.act_on(&p.ids, "download.cancel").await
     }
 
@@ -231,7 +248,9 @@ impl RustdmServer {
     async fn allow_download(
         &self,
         Parameters(p): Parameters<super::control::IdParam>,
+        peer: Peer<RoleServer>,
     ) -> CallToolResult {
+        self.learn_app(&peer);
         self.allow(&p.id).await
     }
 

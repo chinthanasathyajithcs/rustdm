@@ -87,9 +87,11 @@ impl ConfirmDialog {
             .collect();
         let known: u64 = all.iter().filter_map(|d| d.total_bytes).sum();
         let size = if all.iter().all(|d| d.total_bytes.is_some()) {
-            format!("{} in total", format_bytes(known))
+            format!(" ({} in total)", format_bytes(known))
+        } else if all.iter().all(|d| d.total_bytes.is_none()) {
+            String::new()
         } else {
-            format!("{} known so far", format_bytes(known))
+            format!(" ({} known so far)", format_bytes(known))
         };
         let ids = all.iter().map(|d| d.id.clone()).collect();
         // The group shares one reason; say where it goes or comes from, as
@@ -101,7 +103,7 @@ impl ConfirmDialog {
         };
         Self::new(
             "Allow downloads",
-            format!("Allow all {} from this request{place}? ({size})", all.len()),
+            format!("Allow all {} from this request{place}?{size}", all.len()),
             vec![
                 choice('a', "All", Some(Action::AllowAll(ids))),
                 choice(
@@ -358,6 +360,15 @@ mod tests {
         assert_eq!(
             ConfirmDialog::allow(&d, &[&two]).question(),
             "Allow all 2 from this request from 192.168.1.5? (2.0 KiB in total)"
+        );
+    }
+
+    #[test]
+    fn no_known_size_leaves_the_size_out() {
+        let (d, two) = (waiting("dl_1", None), waiting("dl_2", None));
+        assert_eq!(
+            ConfirmDialog::allow(&d, &[&two]).question(),
+            "Allow all 2 from this request?"
         );
     }
 

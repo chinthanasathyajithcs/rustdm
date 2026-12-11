@@ -1741,3 +1741,53 @@ async fn allow_download_from_the_ai_is_logged_with_its_name() {
     );
     assert_eq!(newest.app.as_deref(), Some("test-app"));
 }
+
+#[tokio::test]
+async fn a_new_connection_that_only_allows_is_logged_with_its_name() {
+    let w = world().await;
+    w.core
+        .set_defaults(SetDefaultsParams {
+            ask_before_ai_downloads: Some(true),
+            ..SetDefaultsParams::default()
+        })
+        .unwrap();
+    let server = TestServer::start(pattern_bytes(4096), Mode::Normal).await;
+    let first = named_app(&w).await;
+    call_as(
+        &first,
+        "download",
+        json!({ "links": [server.url().to_string()] }),
+    )
+    .await;
+    // The app restarts: its next connection only allows.
+    let id = w.core.list_downloads()[0].id.clone();
+    let again = named_app(&w).await;
+    call_as(&again, "allow_download", json!({ "id": id })).await;
+    let newest = &w.core.activity_list().entries[0];
+    assert_eq!(newest.app.as_deref(), Some("test-app"));
+}
+
+#[tokio::test]
+async fn a_new_connection_that_only_pauses_is_logged_with_its_name() {
+    let w = world().await;
+    let slow = TestServer::start(
+        pattern_bytes(1024 * 1024),
+        Mode::Throttle {
+            bytes_per_sec: 64 * 1024,
+        },
+    )
+    .await;
+    let first = named_app(&w).await;
+    call_as(
+        &first,
+        "download",
+        json!({ "links": [slow.url().to_string()] }),
+    )
+    .await;
+    let id = w.core.list_downloads()[0].id.clone();
+    let again = named_app(&w).await;
+    call_as(&again, "pause", json!({ "ids": [id] })).await;
+    let newest = &w.core.activity_list().entries[0];
+    assert_eq!(newest.action, rustdm::ipc::protocol::ActivityAction::Paused);
+    assert_eq!(newest.app.as_deref(), Some("test-app"));
+}
