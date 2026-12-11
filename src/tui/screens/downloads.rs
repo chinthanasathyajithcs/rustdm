@@ -1,6 +1,6 @@
 //! The Downloads screen: the table of downloads, its toolbar and tabs.
 
-use crate::ipc::protocol::{DownloadStatus, QueuePosition};
+use crate::ipc::protocol::{DownloadStatus, DownloadSummary, QueuePosition};
 use crate::tui::action::Action;
 use crate::tui::dialogs::add::AddDialog;
 use crate::tui::dialogs::confirm::ConfirmDialog;
@@ -100,7 +100,8 @@ fn handle_key(app: &mut App, key: &KeyEvent) -> Option<Action> {
                 .filter(|d| d.status == DownloadStatus::Waiting)
             {
                 Some(d) => {
-                    let dialog = ConfirmDialog::allow(d);
+                    let siblings = waiting_siblings(&app.downloads, d);
+                    let dialog = ConfirmDialog::allow(d, &siblings);
                     app.dialogs.push(Dialog::Confirm(dialog));
                 }
                 None => open_quality_list(app),
@@ -348,6 +349,22 @@ fn render_tabs(frame: &mut Frame, app: &App, area: Rect) -> Vec<(Rect, Tab)> {
         frame.render_widget(Paragraph::new(tab_label(app, *tab)).style(style), *rect);
     }
     tabs
+}
+
+/// The other downloads waiting for the user's OK that came in the same AI
+/// request as `d`.
+fn waiting_siblings<'a>(
+    downloads: &'a [DownloadSummary],
+    d: &DownloadSummary,
+) -> Vec<&'a DownloadSummary> {
+    let Some(request) = &d.request else {
+        return Vec::new();
+    };
+    downloads
+        .iter()
+        .filter(|o| o.id != d.id && o.status == DownloadStatus::Waiting)
+        .filter(|o| o.request.as_ref() == Some(request))
+        .collect()
 }
 
 #[cfg(test)]
@@ -862,5 +879,32 @@ mod tests {
         let id = app.downloads[0].id.clone();
         let answer = crate::tui::screens::handle_event(&mut app, &key(KeyCode::Char('y')));
         assert_eq!(answer, Some(Action::Allow(id)));
+    }
+
+    #[test]
+    fn only_waiting_downloads_with_the_same_request_count() {
+        use crate::ipc::protocol::WaitReason;
+        let mut app = app_with(&[
+            DownloadStatus::Waiting,
+            DownloadStatus::Waiting,
+            DownloadStatus::Active,
+            DownloadStatus::Waiting,
+        ]);
+        for (d, request) in app.downloads.iter_mut().zip(["r1", "r1", "r1", "r2"]) {
+            d.request = Some(request.to_string());
+            d.wait_reason = Some(WaitReason::AskMe);
+        }
+        app.selected = Some("dl_1".to_string());
+        handle_event(&mut app, &key(KeyCode::Enter));
+        let Some(Dialog::Confirm(question)) = app.dialogs.last() else {
+            panic!("Enter did not ask");
+        };
+        assert!(
+            question
+                .question()
+                .starts_with("Allow all 2 from this request?"),
+            "{}",
+            question.question()
+        );
     }
 }

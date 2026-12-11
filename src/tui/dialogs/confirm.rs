@@ -4,6 +4,7 @@ use super::{dialog_area, draw_box, put, render_buttons, DialogResult, DialogTarg
 use crate::ipc::protocol::{DownloadSummary, WaitReason};
 use crate::tui::action::Action;
 use crate::tui::daemon_link::ActionError;
+use crate::tui::format::format_bytes;
 use crate::tui::theme;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::Rect;
@@ -51,8 +52,13 @@ impl ConfirmDialog {
         )
     }
 
-    /// "Allow this download into D:\Games?" for a download that waits for the user's OK.
-    pub fn allow(summary: &DownloadSummary) -> Self {
+    /// "Allow this download into D:\Games?" for a download that waits for the
+    /// user's OK; "Allow all 3 from this request?" when `siblings` (the other
+    /// waiting downloads of its AI request) are there too.
+    pub fn allow(summary: &DownloadSummary, siblings: &[&DownloadSummary]) -> Self {
+        if !siblings.is_empty() {
+            return Self::allow_all(summary, siblings);
+        }
         let question = match &summary.wait_reason {
             Some(WaitReason::OutsideFolder { folder }) => {
                 format!("Allow this download into {}?", folder.display())
@@ -71,6 +77,32 @@ impl ConfirmDialog {
             vec![
                 choice('y', "Allow", Some(Action::Allow(summary.id.clone()))),
                 choice('n', "Not now", None),
+            ],
+        )
+    }
+
+    fn allow_all(summary: &DownloadSummary, siblings: &[&DownloadSummary]) -> Self {
+        let all: Vec<&DownloadSummary> = std::iter::once(summary)
+            .chain(siblings.iter().copied())
+            .collect();
+        let known: u64 = all.iter().filter_map(|d| d.total_bytes).sum();
+        let size = if all.iter().all(|d| d.total_bytes.is_some()) {
+            format!("{} in total", format_bytes(known))
+        } else {
+            format!("{} known so far", format_bytes(known))
+        };
+        let ids = all.iter().map(|d| d.id.clone()).collect();
+        Self::new(
+            "Allow downloads",
+            format!("Allow all {} from this request? ({size})", all.len()),
+            vec![
+                choice('a', "All", Some(Action::AllowAll(ids))),
+                choice(
+                    'y',
+                    "Just this one",
+                    Some(Action::Allow(summary.id.clone())),
+                ),
+                choice('n', "Cancel", None),
             ],
         )
     }
@@ -229,16 +261,92 @@ mod tests {
         let mut d = crate::tui::state::test_support::summary("dl_4", DownloadStatus::Waiting);
         d.wait_reason = Some(WaitReason::AskMe);
         assert_eq!(
-            ConfirmDialog::allow(&d).question(),
+            ConfirmDialog::allow(&d, &[]).question(),
             format!("Allow dl_4 ({})?", d.filename)
         );
         d.wait_reason = Some(WaitReason::NewLink {
             host: "m.example".to_string(),
         });
         assert_eq!(
-            ConfirmDialog::allow(&d).question(),
+            ConfirmDialog::allow(&d, &[]).question(),
             "Allow the new link from m.example?"
         );
+    }
+
+    fn waiting(id: &str, size: Option<u64>) -> DownloadSummary {
+        let mut d = crate::tui::state::test_support::summary(id, DownloadStatus::Waiting);
+        d.wait_reason = Some(WaitReason::AskMe);
+        d.request = Some("r1".to_string());
+        d.total_bytes = size;
+        d
+    }
+
+    fn answer(dialog: &mut ConfirmDialog, c: char) -> DialogResult {
+        dialog.handle_event(&key(KeyCode::Char(c)))
+    }
+
+    #[test]
+    fn no_siblings_keeps_the_old_question() {
+        let d = waiting("dl_1", None);
+        let mut dialog = ConfirmDialog::allow(&d, &[]);
+        assert_eq!(dialog.question(), "Allow dl_1 (dl_1.bin)?");
+        assert!(matches!(
+            answer(&mut dialog, 'y'),
+            DialogResult::Submit(Action::Allow(id)) if id == "dl_1"
+        ));
+    }
+
+    #[test]
+    fn siblings_ask_allow_all_with_the_total() {
+        let mib = Some(1024 * 1024);
+        let (d, two, three) = (
+            waiting("dl_1", mib),
+            waiting("dl_2", mib),
+            waiting("dl_3", mib),
+        );
+        let dialog = ConfirmDialog::allow(&d, &[&two, &three]);
+        assert_eq!(
+            dialog.question(),
+            "Allow all 3 from this request? (3.0 MiB in total)"
+        );
+        let all = vec!["dl_1".to_string(), "dl_2".to_string(), "dl_3".to_string()];
+        assert!(matches!(
+            answer(&mut dialog.clone(), 'a'),
+            DialogResult::Submit(Action::AllowAll(ids)) if ids == all
+        ));
+        assert!(matches!(
+            answer(&mut dialog.clone(), 'y'),
+            DialogResult::Submit(Action::Allow(id)) if id == "dl_1"
+        ));
+        assert!(matches!(
+            answer(&mut dialog.clone(), 'n'),
+            DialogResult::Close
+        ));
+    }
+
+    #[test]
+    fn an_unknown_size_says_known_so_far() {
+        let mib = Some(1024 * 1024);
+        let (d, two, three) = (
+            waiting("dl_1", mib),
+            waiting("dl_2", mib),
+            waiting("dl_3", None),
+        );
+        let dialog = ConfirmDialog::allow(&d, &[&two, &three]);
+        assert_eq!(
+            dialog.question(),
+            "Allow all 3 from this request? (2.0 MiB known so far)"
+        );
+    }
+
+    #[test]
+    fn the_buttons_say_all_just_this_one_and_cancel() {
+        let (d, two) = (waiting("dl_1", None), waiting("dl_2", None));
+        let mut app = app_with(&[]);
+        app.dialogs
+            .push(Dialog::Confirm(ConfirmDialog::allow(&d, &[&two])));
+        let text = draw(&mut app);
+        assert!(text.contains("a All  y Just this one  n Cancel"), "{text}");
     }
 
     #[test]

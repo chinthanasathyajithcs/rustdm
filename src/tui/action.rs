@@ -18,6 +18,8 @@ pub enum Action {
     Pause(String),
     /// Start a download that waits for the user's OK.
     Allow(String),
+    /// Start every one of these waiting downloads (one AI request's).
+    AllowAll(Vec<String>),
     Resume(String),
     /// Stop a download for good; `delete_files` also removes its partial files.
     Cancel {
