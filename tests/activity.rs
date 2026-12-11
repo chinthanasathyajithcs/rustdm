@@ -315,3 +315,62 @@ async fn activity_list_is_newest_first_over_ipc() {
 fn ids_first(s: &Setup) -> String {
     log(s).last().unwrap().download_id.clone().unwrap()
 }
+
+#[tokio::test]
+async fn allowing_your_download_after_an_ai_home_network_link_logs_allowed_by_you() {
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    // The home-network rule on: the test servers' 127.0.0.1 counts as home.
+    let core = rustdm::daemon::DaemonCore::with_store(
+        rustdm::daemon::queue_store::QueueStore::in_dir(data.path()),
+    )
+    .unwrap();
+    core.set_defaults(rustdm::ipc::protocol::SetDefaultsParams {
+        folder: Some(folder.path().to_path_buf()),
+        ..Default::default()
+    })
+    .unwrap();
+    let old = slow_big().await;
+    let paused = paused_part_way(&core, yours(old.url().as_str(), None)).await;
+    let new = fast_big().await;
+    let answer = core
+        .refresh_link(refresh(&paused.id, new.url().as_str()))
+        .await
+        .unwrap();
+    assert!(matches!(
+        answer.download.wait_reason,
+        Some(WaitReason::LocalNetwork { .. })
+    ));
+    core.allow_by(by_you(&paused.id)).unwrap();
+    let newest = &core.activity_list().entries[0];
+    assert_eq!(newest.action, ActivityAction::Allowed);
+    assert_eq!(newest.app, None);
+}
+
+#[tokio::test]
+async fn an_ai_resume_that_leaves_a_download_waiting_is_not_logged() {
+    let s = setup();
+    set_ask_me(&s.core, true);
+    let server = small_file().await;
+    let added = s
+        .core
+        .add_download(ai(server.url().as_str(), None))
+        .unwrap();
+    let still = s.core.resume_by(by_ai(&added.id)).unwrap();
+    assert_eq!(still.status, DownloadStatus::Waiting);
+    assert_eq!(
+        actions(&s),
+        vec![ActivityAction::Waiting {
+            reason: WaitReason::AskMe
+        }]
+    );
+}
+
+#[tokio::test]
+async fn an_ai_pause_of_a_paused_download_is_not_logged() {
+    let s = setup();
+    let server = slow_big().await;
+    let paused = paused_part_way(&s.core, yours(server.url().as_str(), None)).await;
+    s.core.pause_by(by_ai(&paused.id)).unwrap();
+    assert!(log(&s).is_empty(), "{:?}", log(&s));
+}

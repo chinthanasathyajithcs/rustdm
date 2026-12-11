@@ -6,7 +6,7 @@ use super::ai_rules;
 use super::core::DaemonCore;
 use crate::ipc::protocol::{
     ActivityAction, ActivityEntry, ActivityList, AddedBy, CancelDownloadParams, ControlParams,
-    DownloadSummary, RpcError, WaitReason,
+    DownloadStatus, DownloadSummary, RpcError,
 };
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -87,19 +87,35 @@ impl DaemonCore {
     }
 
     pub fn pause_by(&self, p: ControlParams) -> Result<DownloadSummary, RpcError> {
+        let before = self.get_status(&p.id)?.status;
         let d = self.pause_download(&p.id)?;
-        if let Some(app) = ai_actor(p.by, p.ai_app.as_deref()) {
-            self.note(Some(app), ActivityAction::Paused, &d);
-        }
+        self.note_change(&p, before, ActivityAction::Paused, &d);
         Ok(d)
     }
 
     pub fn resume_by(&self, p: ControlParams) -> Result<DownloadSummary, RpcError> {
+        let before = self.get_status(&p.id)?.status;
         let d = self.resume_download(&p.id)?;
-        if let Some(app) = ai_actor(p.by, p.ai_app.as_deref()) {
-            self.note(Some(app), ActivityAction::Resumed, &d);
-        }
+        self.note_change(&p, before, ActivityAction::Resumed, &d);
         Ok(d)
+    }
+
+    /// An AI's pause or resume, when it changed something: one that leaves a
+    /// download as it was (still waiting for the user's OK, already paused)
+    /// would read as if it had worked.
+    fn note_change(
+        &self,
+        p: &ControlParams,
+        before: DownloadStatus,
+        action: ActivityAction,
+        d: &DownloadSummary,
+    ) {
+        if d.status == before {
+            return;
+        }
+        if let Some(app) = ai_actor(p.by, p.ai_app.as_deref()) {
+            self.note(Some(app), action, d);
+        }
     }
 
     pub fn cancel_by(&self, p: CancelDownloadParams) -> Result<DownloadSummary, RpcError> {
@@ -111,20 +127,15 @@ impl DaemonCore {
         Ok(d)
     }
 
-    /// The AI's OK is logged under its name; the user's OK only for a
-    /// download an AI added or gave a new link.
+    /// The AI's OK is logged under its name, the user's as theirs. Only an
+    /// AI's add or new link makes a download wait, so every OK is for one.
     pub fn allow_by(&self, p: ControlParams) -> Result<DownloadSummary, RpcError> {
-        let before = self.get_status(&p.id)?;
         let d = self.allow_download(&p.id)?;
-        match ai_actor(p.by, p.ai_app.as_deref()) {
-            Some(app) => self.note(Some(app), ActivityAction::Allowed, &d),
-            None if before.added_by == Some(AddedBy::Ai)
-                || matches!(before.wait_reason, Some(WaitReason::NewLink { .. })) =>
-            {
-                self.note(None, ActivityAction::Allowed, &d)
-            }
-            None => {}
-        }
+        self.note(
+            ai_actor(p.by, p.ai_app.as_deref()),
+            ActivityAction::Allowed,
+            &d,
+        );
         Ok(d)
     }
 }

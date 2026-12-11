@@ -49,6 +49,7 @@ const SETTINGS_KEYS: &[(&str, &str)] = &[
 ];
 
 const LOGS_KEYS: &[(&str, &str)] = &[
+    ("Tab", "AI activity / log"),
     ("↑/↓", "Scroll"),
     ("PgUp/PgDn", "Scroll a page"),
     ("G", "Newest line"),

@@ -274,24 +274,32 @@ async fn add_each(
     })
 }
 
-/// Allow each download in turn; one that fails doesn't stop the rest.
+/// Allow each download in turn; one that fails doesn't stop the rest. When
+/// some were allowed the box closes and a notice names the ones that weren't;
+/// when none was, the box stays with the reason.
 async fn allow_each(conn: &mut DaemonClient, ids: &[String]) -> Result<Outcome, ActionError> {
     let mut allowed = 0;
-    let mut first_error: Option<ActionError> = None;
+    let mut failed: Vec<(&String, ActionError)> = Vec::new();
     for id in ids {
         match conn.allow(id).await {
             Ok(_) => allowed += 1,
-            Err(e) => {
-                first_error.get_or_insert_with(|| e.into());
-            }
+            Err(e) => failed.push((id, e.into())),
         }
     }
-    match first_error {
-        Some(first) => Err(ActionError {
-            message: format!("Allowed {allowed} of {}: {}", ids.len(), first.message),
-            ..first
+    let Some((first_id, first)) = failed.first() else {
+        return Ok(message(format!("Allowed {allowed} downloads")));
+    };
+    let text = format!(
+        "Allowed {allowed} of {}; {first_id}: {}",
+        ids.len(),
+        first.message
+    );
+    match allowed {
+        0 => Err(ActionError {
+            message: text,
+            ..first.clone()
         }),
-        None => Ok(message(format!("Allowed {allowed} downloads"))),
+        _ => Ok(message(text)),
     }
 }
 
@@ -353,10 +361,21 @@ mod allow_all_tests {
         });
         let mut client = Some(DaemonClient::connect(&endpoint).await.unwrap());
         let ids = vec![one.clone(), two.clone(), three.clone()];
+        // Some were allowed: the box closes and a notice says what didn't go.
+        let done = perform(&mut client, &Action::AllowAll(ids.clone()))
+            .await
+            .expect("two were allowed");
+        assert!(
+            done.message.starts_with("Allowed 2 of 3"),
+            "{}",
+            done.message
+        );
+        assert!(done.message.contains(&two), "{}", done.message);
+        // None could be: the box stays with the reason.
         let err = perform(&mut client, &Action::AllowAll(ids))
             .await
-            .expect_err("one was no longer waiting");
-        assert!(err.message.starts_with("Allowed 2 of 3"), "{}", err.message);
+            .expect_err("none is waiting now");
+        assert!(err.message.starts_with("Allowed 0 of 3"), "{}", err.message);
         for id in [one, three] {
             assert_ne!(
                 core.get_status(&id).unwrap().status,

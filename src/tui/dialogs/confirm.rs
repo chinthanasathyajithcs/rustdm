@@ -92,9 +92,16 @@ impl ConfirmDialog {
             format!("{} known so far", format_bytes(known))
         };
         let ids = all.iter().map(|d| d.id.clone()).collect();
+        // The group shares one reason; say where it goes or comes from, as
+        // the one-download question does.
+        let place = match &summary.wait_reason {
+            Some(WaitReason::OutsideFolder { folder }) => format!(" into {}", folder.display()),
+            Some(WaitReason::LocalNetwork { host }) => format!(" from {host}"),
+            _ => String::new(),
+        };
         Self::new(
             "Allow downloads",
-            format!("Allow all {} from this request? ({size})", all.len()),
+            format!("Allow all {} from this request{place}? ({size})", all.len()),
             vec![
                 choice('a', "All", Some(Action::AllowAll(ids))),
                 choice(
@@ -322,6 +329,36 @@ mod tests {
             answer(&mut dialog.clone(), 'n'),
             DialogResult::Close
         ));
+    }
+
+    #[test]
+    fn a_group_outside_the_folder_names_the_folder() {
+        let into = |id: &str| DownloadSummary {
+            wait_reason: Some(WaitReason::OutsideFolder {
+                folder: r"D:\Games".into(),
+            }),
+            ..waiting(id, Some(1024))
+        };
+        let (d, two) = (into("dl_1"), into("dl_2"));
+        assert_eq!(
+            ConfirmDialog::allow(&d, &[&two]).question(),
+            r"Allow all 2 from this request into D:\Games? (2.0 KiB in total)"
+        );
+    }
+
+    #[test]
+    fn a_group_on_the_home_network_names_the_host() {
+        let from = |id: &str| DownloadSummary {
+            wait_reason: Some(WaitReason::LocalNetwork {
+                host: "192.168.1.5".into(),
+            }),
+            ..waiting(id, Some(1024))
+        };
+        let (d, two) = (from("dl_1"), from("dl_2"));
+        assert_eq!(
+            ConfirmDialog::allow(&d, &[&two]).question(),
+            "Allow all 2 from this request from 192.168.1.5? (2.0 KiB in total)"
+        );
     }
 
     #[test]

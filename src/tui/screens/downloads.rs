@@ -351,8 +351,9 @@ fn render_tabs(frame: &mut Frame, app: &App, area: Rect) -> Vec<(Rect, Tab)> {
     tabs
 }
 
-/// The other downloads waiting for the user's OK that came in the same AI
-/// request as `d`.
+/// The other downloads waiting for the user's OK for the same reason that
+/// came in the same AI request as `d`. One waiting for another reason (another
+/// folder, a home-network host) keeps its own question.
 fn waiting_siblings<'a>(
     downloads: &'a [DownloadSummary],
     d: &DownloadSummary,
@@ -363,7 +364,7 @@ fn waiting_siblings<'a>(
     downloads
         .iter()
         .filter(|o| o.id != d.id && o.status == DownloadStatus::Waiting)
-        .filter(|o| o.request.as_ref() == Some(request))
+        .filter(|o| o.request.as_ref() == Some(request) && o.wait_reason == d.wait_reason)
         .collect()
 }
 
@@ -906,5 +907,26 @@ mod tests {
             "{}",
             question.question()
         );
+    }
+
+    #[test]
+    fn a_sibling_waiting_for_another_reason_keeps_its_own_question() {
+        use crate::ipc::protocol::WaitReason;
+        let mut app = app_with(&[DownloadStatus::Waiting, DownloadStatus::Waiting]);
+        for d in app.downloads.iter_mut() {
+            d.request = Some("r1".to_string());
+        }
+        app.downloads[0].wait_reason = Some(WaitReason::OutsideFolder {
+            folder: PathBuf::from(r"D:\Games"),
+        });
+        app.downloads[1].wait_reason = Some(WaitReason::LocalNetwork {
+            host: "192.168.1.5".into(),
+        });
+        app.selected = Some("dl_1".to_string());
+        handle_event(&mut app, &key(KeyCode::Enter));
+        let Some(Dialog::Confirm(question)) = app.dialogs.last() else {
+            panic!("Enter did not ask");
+        };
+        assert_eq!(question.question(), r"Allow this download into D:\Games?");
     }
 }
