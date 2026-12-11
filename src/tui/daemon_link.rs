@@ -104,6 +104,10 @@ pub(crate) async fn refresh(
                     app.tools = tools;
                 }
             }
+            // The AI activity is polled only while Logs, which shows it, is open.
+            if app.screen == Screen::Logs {
+                app.activity = conn.activity_list().await.ok().map(|l| l.entries);
+            }
         }
         Err(e) => {
             app.connected = false;

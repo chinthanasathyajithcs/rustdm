@@ -2,6 +2,7 @@
 //! none of them talks to the daemon. This module owns what every screen
 //! shares: the global keys, the header, the footer and the Help overlay.
 
+pub mod activity;
 pub mod downloads;
 pub mod help;
 pub mod logs;

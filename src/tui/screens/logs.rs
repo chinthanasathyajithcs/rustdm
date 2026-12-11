@@ -2,6 +2,7 @@
 //! and below it the notices the footer has shown.
 
 use crate::tui::action::Action;
+use crate::tui::screens::activity::{activity_height, render_activity};
 use crate::tui::state::{App, Notice};
 use crate::tui::theme;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEventKind, MouseEventKind};
@@ -20,6 +21,14 @@ const NOTICE_ROWS: usize = 6;
 /// Lines the mouse wheel scrolls.
 const WHEEL_LINES: usize = 3;
 
+/// Which section of the Logs screen the keys scroll; Tab switches.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LogsFocus {
+    Activity,
+    #[default]
+    Log,
+}
+
 /// What the Logs screen shows. `scroll` counts lines up from the newest.
 #[derive(Clone, Debug, Default)]
 pub struct LogsState {
@@ -28,6 +37,11 @@ pub struct LogsState {
     pub error: Option<String>,
     /// Log lines the last frame had room for: one page.
     pub page: usize,
+    pub focus: LogsFocus,
+    /// AI activity rows scrolled past, from the newest.
+    pub activity_scroll: usize,
+    /// AI activity rows the last frame had room for.
+    pub activity_page: usize,
 }
 
 /// The last `max_bytes` of the file at `path` as lines, without the first
@@ -87,6 +101,19 @@ fn max_scroll(logs: &LogsState) -> usize {
 }
 
 pub fn handle_event(app: &mut App, event: &Event) -> Option<Action> {
+    if let Event::Key(key) = event {
+        if key.kind == KeyEventKind::Press && matches!(key.code, KeyCode::Tab | KeyCode::BackTab) {
+            app.logs.focus = match app.logs.focus {
+                LogsFocus::Log => LogsFocus::Activity,
+                LogsFocus::Activity => LogsFocus::Log,
+            };
+            return None;
+        }
+    }
+    if app.logs.focus == LogsFocus::Activity {
+        scroll_activity(app, event);
+        return None;
+    }
     let page = app.logs.page.max(1);
     let up = |logs: &mut LogsState, n: usize| logs.scroll = (logs.scroll + n).min(max_scroll(logs));
     let logs = &mut app.logs;
@@ -110,10 +137,42 @@ pub fn handle_event(app: &mut App, event: &Event) -> Option<Action> {
     None
 }
 
+/// Keys and the wheel move the AI activity list; down shows older entries.
+fn scroll_activity(app: &mut App, event: &Event) {
+    let total = app.activity.as_ref().map_or(0, Vec::len);
+    let page = app.logs.activity_page.max(1);
+    let max = total.saturating_sub(page);
+    let at = app.logs.activity_scroll;
+    let down = |n: usize| (at + n).min(max);
+    app.logs.activity_scroll = match event {
+        Event::Key(key) if key.kind == KeyEventKind::Press => match key.code {
+            KeyCode::Down | KeyCode::Char('j') => down(1),
+            KeyCode::Up | KeyCode::Char('k') => at.saturating_sub(1),
+            KeyCode::PageDown => down(page),
+            KeyCode::PageUp => at.saturating_sub(page),
+            KeyCode::Home => 0,
+            KeyCode::End | KeyCode::Char('G') => max,
+            _ => at,
+        },
+        Event::Mouse(mouse) => match mouse.kind {
+            MouseEventKind::ScrollDown => down(WHEEL_LINES),
+            MouseEventKind::ScrollUp => at.saturating_sub(WHEEL_LINES),
+            _ => at,
+        },
+        _ => at,
+    };
+}
+
 pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
     let notice_rows = app.history.len().clamp(1, NOTICE_ROWS) as u16;
-    let [log_area, notice_area] =
-        Layout::vertical([Constraint::Min(0), Constraint::Length(notice_rows + 2)]).areas(area);
+    let [activity_area, log_area, notice_area] = Layout::vertical([
+        Constraint::Length(activity_height(app)),
+        Constraint::Min(0),
+        Constraint::Length(notice_rows + 2),
+    ])
+    .areas(area);
+    let focus = app.logs.focus;
+    render_activity(frame, app, activity_area, focus == LogsFocus::Activity);
     render_log(frame, app, log_area);
     render_notices(frame, app, notice_area);
 }
@@ -349,5 +408,50 @@ mod tests {
             app.history.back().unwrap().text,
             format!("notice {}", NOTICE_HISTORY + 4)
         );
+    }
+
+    #[test]
+    fn tab_moves_focus_and_arrows_scroll_the_activity() {
+        use crate::ipc::protocol::{ActivityAction, ActivityEntry};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rdmd.log");
+        numbered_log(&path, 100);
+        let mut app = logs_app(&path);
+        app.activity = Some(
+            (0..30)
+                .map(|n| ActivityEntry {
+                    at_ms: n,
+                    app: Some("Claude".into()),
+                    action: ActivityAction::Added,
+                    download_id: None,
+                    name: format!("file{n:02}.bin"),
+                    size_bytes: None,
+                })
+                .collect(),
+        );
+        reload(&mut app);
+        draw(&mut app, 100, 40);
+        assert_eq!(
+            app.logs.focus,
+            LogsFocus::Log,
+            "the log keeps the keys at first"
+        );
+
+        screens::handle_event(&mut app, &key(KeyCode::Tab));
+        assert_eq!(app.logs.focus, LogsFocus::Activity);
+        screens::handle_event(&mut app, &key(KeyCode::Down));
+        screens::handle_event(&mut app, &key(KeyCode::Down));
+        assert_eq!(app.logs.activity_scroll, 2);
+        assert_eq!(app.logs.scroll, 0, "the log didn't move");
+        let text = draw(&mut app, 100, 40);
+        assert!(
+            !text.contains("file00.bin") && text.contains("file02.bin"),
+            "{text}"
+        );
+
+        screens::handle_event(&mut app, &key(KeyCode::Tab));
+        screens::handle_event(&mut app, &key(KeyCode::Up));
+        assert_eq!(app.logs.scroll, 1);
+        assert_eq!(app.logs.activity_scroll, 2);
     }
 }

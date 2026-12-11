@@ -195,6 +195,8 @@ pub struct App {
     pub logs: LogsState,
     /// rdmd's log file, as its `ping` reports it.
     pub log_path: Option<PathBuf>,
+    /// What AI apps did, newest first; fetched while the Logs screen is open.
+    pub activity: Option<Vec<crate::ipc::protocol::ActivityEntry>>,
     pub tab: Tab,
     pub selected: Option<String>,
     /// Ids of the downloads this dashboard added. The first time one of them
@@ -234,6 +236,7 @@ impl Default for App {
             settings: SettingsState::default(),
             logs: LogsState::default(),
             log_path: None,
+            activity: None,
             tab: Tab::All,
             selected: None,
             own_adds: HashSet::new(),
