@@ -37,7 +37,7 @@ pub fn clean_app_name(raw: &str) -> Option<String> {
 /// Unicode's invisible formatting marks: ones that flip the direction of the
 /// text after them, zero-width spaces and joiners, the byte-order mark and the
 /// soft hyphen. A name holding them could show as something else.
-fn is_invisible(c: char) -> bool {
+pub(crate) fn is_invisible(c: char) -> bool {
     matches!(
         c,
         '\u{00AD}'

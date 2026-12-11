@@ -535,6 +535,42 @@ pub enum WaitReason {
     NewLink { host: String },
 }
 
+/// One thing an AI app did, or the user's OK for an AI download (spec MCP2b, 6.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivityEntry {
+    /// Unix time in milliseconds.
+    pub at_ms: u64,
+    /// The AI app; `None` means the user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
+    pub action: ActivityAction,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download_id: Option<String>,
+    /// The download's file name; for a refusal, the link's last path part or its host.
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ActivityAction {
+    Added,
+    Waiting { reason: WaitReason },
+    Refused { reason: String },
+    Allowed,
+    Paused,
+    Resumed,
+    Cancelled,
+    NewLink { host: String, waiting: bool },
+}
+
+/// `activity.list`: the log, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivityList {
+    pub entries: Vec<ActivityEntry>,
+}
+
 /// `link.check`: what a link is, without adding a download.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkCheckParams {
