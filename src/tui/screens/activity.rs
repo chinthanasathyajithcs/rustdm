@@ -74,7 +74,16 @@ pub fn time_text(at_ms: u64, now_ms: u64, tz: &TimeZone) -> String {
 }
 
 pub fn badge_text(app: &str) -> String {
+    if is_claude(app) {
+        return "Claude".to_string();
+    }
     app.chars().take(BADGE_CHARS).collect()
+}
+
+/// Claude Code ("claude-code"), Claude Desktop ("claude-ai") and the like.
+fn is_claude(app: &str) -> bool {
+    let name = app.to_lowercase();
+    name == "claude" || name.starts_with("claude-") || name.starts_with("claude ")
 }
 
 fn now_ms() -> u64 {
@@ -357,5 +366,14 @@ mod tests {
             ..App::default()
         };
         assert!(draw(&mut app, 100).contains("rdmd isn't running."));
+    }
+
+    #[test]
+    fn claude_apps_show_as_claude() {
+        assert_eq!(badge_text("claude-code"), "Claude");
+        assert_eq!(badge_text("claude-ai"), "Claude");
+        assert_eq!(badge_text("Claude Desktop"), "Claude");
+        assert_eq!(badge_text("codex"), "codex");
+        assert_eq!(badge_text("claudette-helper"), "claudette-he");
     }
 }

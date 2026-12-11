@@ -6,7 +6,7 @@ mod common;
 use common::*;
 use rustdm::daemon::queue_store::QueueStore;
 use rustdm::daemon::DaemonCore;
-use rustdm::ipc::protocol::{DownloadStatus, SetDefaultsParams, WaitReason};
+use rustdm::ipc::protocol::{AddDownloadParams, DownloadStatus, SetDefaultsParams, WaitReason};
 use rustdm::testing::{pattern_bytes, Mode, TestServer};
 
 async fn small_file() -> TestServer {
@@ -243,4 +243,40 @@ async fn your_own_download_has_no_request_id() {
         .add_download(in_request(yours(server.url().as_str(), None)))
         .unwrap();
     assert_eq!(added.request, None);
+}
+
+// The size the AI app already checked, shown until rdmd learns the real one.
+
+#[tokio::test]
+async fn a_waiting_ai_download_shows_the_size_the_app_checked() {
+    let s = setup();
+    set_ask_me(&s.core, true);
+    let server = TestServer::start(pattern_bytes(4096), Mode::Normal).await;
+    let added = s
+        .core
+        .add_download(AddDownloadParams {
+            size_hint: Some(4096),
+            ..ai(server.url().as_str(), None)
+        })
+        .unwrap();
+    assert_eq!(added.status, DownloadStatus::Waiting);
+    assert_eq!(added.total_bytes, Some(4096));
+    assert_eq!(s.core.activity_list().entries[0].size_bytes, Some(4096));
+    let after = restarted(&s);
+    assert_eq!(after.get_status(&added.id).unwrap().total_bytes, Some(4096));
+}
+
+#[tokio::test]
+async fn the_real_size_wins_over_the_apps_guess() {
+    let s = setup();
+    let server = TestServer::start(pattern_bytes(4096), Mode::Normal).await;
+    let added = s
+        .core
+        .add_download(AddDownloadParams {
+            size_hint: Some(9),
+            ..ai(server.url().as_str(), None)
+        })
+        .unwrap();
+    let done = wait_for(&s.core, &added.id, DownloadStatus::Completed).await;
+    assert_eq!(done.total_bytes, Some(4096));
 }

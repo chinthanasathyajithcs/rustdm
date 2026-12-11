@@ -391,6 +391,7 @@ impl RustdmServer {
                     again,
                     ai_app: self.app_name(),
                     request: Some(request.to_string()),
+                    size_hint: size,
                 })),
             )
             .await;

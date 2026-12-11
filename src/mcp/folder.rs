@@ -191,6 +191,7 @@ impl RustdmServer {
             ai_app: self.app_name(),
             again,
             request: Some(request.to_string()),
+            size_hint: check.as_ref().and_then(|c| c.size_bytes),
             ..Default::default()
         };
         let added: Result<DownloadSummary, McpFailure> =

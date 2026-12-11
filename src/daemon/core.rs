@@ -119,6 +119,8 @@ struct NewDownload {
     ai_app: Option<String>,
     /// The AI request it came in with (AI downloads only).
     request: Option<String>,
+    /// The size the adding app checked, until the real one is known.
+    size_hint: Option<u64>,
     /// The file's SHA-256, lower case (AI downloads only).
     sha256: Option<String>,
 }
@@ -511,6 +513,7 @@ impl DaemonCore {
                             request: params
                                 .request
                                 .filter(|_| params.added_by == Some(AddedBy::Ai)),
+                            size_hint: params.size_hint,
                         },
                         context.as_ref(),
                     )
@@ -640,6 +643,7 @@ impl DaemonCore {
         }
         task.ai_app = new.ai_app;
         task.request = new.request;
+        task.size_hint = new.size_hint;
         task.sha256 = new.sha256;
         if let Some(reason) = new.wait {
             task.status = DownloadStatus::Waiting;

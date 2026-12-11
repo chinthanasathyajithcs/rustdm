@@ -490,6 +490,10 @@ pub struct AddDownloadParams {
     /// shares it, so they can be allowed together.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<String>,
+    /// The size the adding app already checked, shown until rdmd learns the
+    /// real one. Display only: the download never trusts it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_hint: Option<u64>,
 }
 
 /// `video.look_up`: look a page or a playlist up for the browser, adding nothing.

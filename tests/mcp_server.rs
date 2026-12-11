@@ -1791,3 +1791,28 @@ async fn a_new_connection_that_only_pauses_is_logged_with_its_name() {
     assert_eq!(newest.action, rustdm::ipc::protocol::ActivityAction::Paused);
     assert_eq!(newest.app.as_deref(), Some("test-app"));
 }
+
+#[tokio::test]
+async fn a_waiting_ai_download_carries_the_size_rdm_mcp_checked() {
+    let w = world().await;
+    w.core
+        .set_defaults(SetDefaultsParams {
+            ask_before_ai_downloads: Some(true),
+            ..SetDefaultsParams::default()
+        })
+        .unwrap();
+    let app = named_app(&w).await;
+    let server = TestServer::start(pattern_bytes(4096), Mode::Normal).await;
+    call_as(
+        &app,
+        "download",
+        json!({ "links": [server.url().to_string()] }),
+    )
+    .await;
+    let waiting = &w.core.list_downloads()[0];
+    assert_eq!(
+        waiting.status,
+        rustdm::ipc::protocol::DownloadStatus::Waiting
+    );
+    assert_eq!(waiting.total_bytes, Some(4096));
+}

@@ -80,6 +80,9 @@ pub struct SavedDownload {
     /// The AI request it came in with. Missing from older queue files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<String>,
+    /// The size the adding app checked. Missing from older queue files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_hint: Option<u64>,
     /// The download once took a browser sign-in. Missing from older queue files:
     /// `has_cookies` stands in.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
