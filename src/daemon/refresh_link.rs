@@ -161,6 +161,8 @@ impl DaemonCore {
         };
         self.persist();
         self.schedule();
+        let host = new.host_str().unwrap_or_default().to_string();
+        self.note_new_link(&answer.download, host, p.ai_app.as_deref());
         Ok(answer)
     }
 }

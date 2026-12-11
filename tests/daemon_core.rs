@@ -658,6 +658,8 @@ async fn add_without_a_destination_uses_the_default_folder() {
     core.cancel_download(CancelDownloadParams {
         id: summary.id,
         delete_partial: true,
+        by: None,
+        ai_app: None,
     })
     .unwrap();
 }
@@ -688,6 +690,8 @@ async fn add_takes_connections_and_speed_from_the_defaults() {
     core.cancel_download(CancelDownloadParams {
         id: summary.id,
         delete_partial: true,
+        by: None,
+        ai_app: None,
     })
     .unwrap();
 }
@@ -753,6 +757,8 @@ async fn an_active_download_that_gets_no_data_reports_a_stall_in_its_ticks() {
     core.cancel_download(CancelDownloadParams {
         id: summary.id,
         delete_partial: true,
+        by: None,
+        ai_app: None,
     })
     .unwrap();
 }
@@ -892,12 +898,16 @@ async fn a_choosing_download_takes_no_slot_and_waits_through_pause_and_resume() 
         .cancel_download(CancelDownloadParams {
             id: "dl_1".to_string(),
             delete_partial: false,
+            by: None,
+            ai_app: None,
         })
         .unwrap();
     assert_eq!(cancelled.status, DownloadStatus::Cancelled);
     core.cancel_download(CancelDownloadParams {
         id: "dl_2".to_string(),
         delete_partial: true,
+        by: None,
+        ai_app: None,
     })
     .unwrap();
 }

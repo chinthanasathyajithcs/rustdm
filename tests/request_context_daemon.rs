@@ -152,6 +152,8 @@ async fn cancelling_a_download_deletes_its_secret() {
     core.cancel_download(CancelDownloadParams {
         id: added.id.clone(),
         delete_partial: true,
+        by: None,
+        ai_app: None,
     })
     .unwrap();
 
@@ -524,6 +526,8 @@ fn assert_left_alone(
     core.cancel_download(CancelDownloadParams {
         id: other.id.clone(),
         delete_partial: true,
+        by: None,
+        ai_app: None,
     })
     .unwrap();
 }
@@ -579,6 +583,8 @@ async fn adding_with_another_file_name_or_folder_starts_a_new_download() {
     core.cancel_download(CancelDownloadParams {
         id: other.id,
         delete_partial: true,
+        by: None,
+        ai_app: None,
     })
     .unwrap();
 
@@ -605,6 +611,8 @@ async fn a_browser_add_without_a_folder_or_name_still_continues_the_paused_downl
     core.cancel_download(CancelDownloadParams {
         id: again.id,
         delete_partial: true,
+        by: None,
+        ai_app: None,
     })
     .unwrap();
 }
@@ -628,6 +636,8 @@ async fn adding_a_running_download_again_is_still_a_duplicate() {
     core.cancel_download(CancelDownloadParams {
         id: added.id,
         delete_partial: true,
+        by: None,
+        ai_app: None,
     })
     .unwrap();
 }
@@ -670,6 +680,8 @@ async fn cookies_that_have_already_expired_are_dropped_and_nothing_is_saved() {
     core.cancel_download(CancelDownloadParams {
         id: added.id,
         delete_partial: true,
+        by: None,
+        ai_app: None,
     })
     .unwrap();
 }
@@ -690,6 +702,8 @@ async fn a_download_without_context_never_touches_the_secret_store() {
     core.cancel_download(CancelDownloadParams {
         id: added.id,
         delete_partial: true,
+        by: None,
+        ai_app: None,
     })
     .unwrap();
 }
@@ -750,6 +764,8 @@ async fn cancelling_leaves_no_cookies_behind_even_after_a_restart() {
         .cancel_download(CancelDownloadParams {
             id: added.id.clone(),
             delete_partial: false,
+            by: None,
+            ai_app: None,
         })
         .unwrap();
     assert!(first.wait_until_settled(Duration::from_secs(15)).await);
@@ -787,6 +803,8 @@ async fn a_cancel_racing_a_continue_never_leaves_a_secret_for_a_cancelled_downlo
                 core.cancel_download(CancelDownloadParams {
                     id,
                     delete_partial: false,
+                    by: None,
+                    ai_app: None,
                 })
             })
         };
@@ -907,6 +925,8 @@ async fn after_a_restart_a_cancelled_download_that_is_resumed_keeps_its_referer_
         .cancel_download(CancelDownloadParams {
             id: added.id.clone(),
             delete_partial: false,
+            by: None,
+            ai_app: None,
         })
         .unwrap();
     assert!(first.wait_until_settled(Duration::from_secs(15)).await);
@@ -1021,6 +1041,8 @@ async fn continuing_a_stopped_download_keeps_its_added_by() {
     core.cancel_download(CancelDownloadParams {
         id: again.id,
         delete_partial: true,
+        by: None,
+        ai_app: None,
     })
     .unwrap();
 }

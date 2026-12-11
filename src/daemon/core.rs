@@ -224,6 +224,8 @@ pub struct DaemonCore {
     pub(super) cloud: crate::cloud::CloudHosts,
     /// Dashboards open now: connections that follow the progress.
     pub(super) dashboards: Arc<std::sync::atomic::AtomicUsize>,
+    /// What AI apps did (spec MCP2b, section 6).
+    pub(super) activity: Arc<Mutex<super::activity::ActivityLog>>,
 }
 
 impl Default for DaemonCore {
@@ -305,6 +307,10 @@ impl DaemonCore {
                 .ok()
         });
 
+        let activity = data_dir
+            .as_deref()
+            .map(super::activity::ActivityLog::open)
+            .unwrap_or_default();
         let (telemetry_tx, _) = broadcast::channel(1024);
         let core = Self {
             state: Arc::new(Mutex::new(DaemonState {
@@ -331,6 +337,7 @@ impl DaemonCore {
             check: Default::default(),
             cloud: crate::cloud::CloudHosts::default(),
             dashboards: Arc::default(),
+            activity: Arc::new(Mutex::new(activity)),
         };
         if restored_changes {
             core.persist();
@@ -434,7 +441,8 @@ impl DaemonCore {
             .unwrap_or_else(|| defaults.folder.clone());
         let wait = match params.added_by {
             Some(AddedBy::Ai) => self
-                .ai_wait(&params, &directory, &defaults.folder)?
+                .ai_wait(&params, &directory, &defaults.folder)
+                .inspect_err(|e| self.note_refused(&params.url, params.ai_app.as_deref(), e))?
                 .or(defaults
                     .ask_before_ai_downloads
                     .then_some(WaitReason::AskMe)),
@@ -513,6 +521,9 @@ impl DaemonCore {
         self.schedule();
         // After scheduling, so the summary shows a download that started.
         let summary = task.lock().unwrap().to_summary();
+        if summary.added_by == Some(AddedBy::Ai) {
+            self.note_added(&summary);
+        }
         Ok(summary)
     }
 

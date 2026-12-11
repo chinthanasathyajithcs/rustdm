@@ -466,6 +466,8 @@ async fn cancel_with_delete_removes_pieces_files() {
         .cancel_download(CancelDownloadParams {
             id: added.id.clone(),
             delete_partial: true,
+            by: None,
+            ai_app: None,
         })
         .unwrap();
     assert!(s.core.wait_until_settled(Duration::from_secs(10)).await);

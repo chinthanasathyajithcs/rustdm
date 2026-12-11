@@ -379,6 +379,8 @@ async fn cancel_then_resume_of_a_waiting_download_waits_again() {
     core.cancel_download(CancelDownloadParams {
         id: added.id.clone(),
         delete_partial: true,
+        by: None,
+        ai_app: None,
     })
     .unwrap();
     let back = core.resume_download(&added.id).unwrap();

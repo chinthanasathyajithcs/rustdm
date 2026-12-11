@@ -662,6 +662,23 @@ pub struct DownloadIdParam {
 pub struct CancelDownloadParams {
     pub id: String,
     pub delete_partial: bool,
+    /// `Some(Ai)` when an AI app asks (spec MCP2b, section 5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<AddedBy>,
+    /// The AI app asking, as it named itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_app: Option<String>,
+}
+
+/// `download.pause`, `download.resume` and `download.allow`: which download,
+/// and whether an AI app asks (spec MCP2b, section 5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ControlParams {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<AddedBy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_app: Option<String>,
 }
 
 /// Where `download.move` puts a download in the queue.
