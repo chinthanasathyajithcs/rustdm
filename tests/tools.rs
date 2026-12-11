@@ -150,15 +150,20 @@ async fn two_callers_at_once_fetch_only_once() {
     assert_eq!(a.unwrap().version, V1);
     assert_eq!(b.unwrap().version, V1);
     assert_eq!(world.api_calls(), 1);
+    // One fetch asks for byte 0 twice: the size probe and the first part. How many
+    // parts follow depends on timing (the Windows stand-in is megabytes), so only
+    // the requests that start at byte 0 show whether the file was fetched twice.
     let asset = format!("/{TEST_REPO}/releases/download/{V1}/{TEST_ASSET}");
-    let single_run_requests = world.requests_for(&asset).len();
-    assert!(single_run_requests > 0);
-
-    // The same download run alone makes as many requests, so nothing was fetched twice.
-    let alone = World::new().await;
-    publish_ytdlp(&alone.server, V1, &fake_program(V1));
-    ensure_now(&alone.store(), Tool::YtDlp).await.unwrap();
-    assert_eq!(alone.requests_for(&asset).len(), single_run_requests);
+    let from_the_start = world
+        .requests_for(&asset)
+        .into_iter()
+        .filter(|r| {
+            r.range
+                .as_deref()
+                .is_some_and(|range| range.starts_with("bytes=0-"))
+        })
+        .count();
+    assert_eq!(from_the_start, 2);
 }
 
 #[tokio::test]
