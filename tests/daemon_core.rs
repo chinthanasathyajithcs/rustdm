@@ -417,6 +417,7 @@ fn bad_defaults_are_rejected_with_the_field_named() {
             connections,
             max_bytes_per_sec: speed,
             show_claude_downloads: None,
+            ask_before_ai_downloads: None,
         }
     };
 
@@ -577,6 +578,7 @@ fn defaults_survive_a_daemon_restart() {
             connections: Some(3),
             max_bytes_per_sec: Some(1024 * 1024),
             show_claude_downloads: None,
+            ask_before_ai_downloads: None,
         })
         .unwrap()
     };
@@ -670,6 +672,7 @@ async fn add_takes_connections_and_speed_from_the_defaults() {
         connections: Some(3),
         max_bytes_per_sec: Some(64 * 1024),
         show_claude_downloads: None,
+        ask_before_ai_downloads: None,
     })
     .unwrap();
 

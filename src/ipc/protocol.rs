@@ -723,6 +723,9 @@ pub struct SavedDefaults {
     /// Open the dashboard when Claude starts a download. `None` means on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_claude_downloads: Option<bool>,
+    /// Ask-me: every AI download waits for the user's OK. `None` means off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask_before_ai_downloads: Option<bool>,
 }
 
 fn yes() -> bool {
@@ -738,6 +741,9 @@ pub struct DownloadDefaults {
     /// Open the dashboard when Claude starts a download.
     #[serde(default = "yes")]
     pub show_claude_downloads: bool,
+    /// Ask-me: every AI download waits for the user's OK.
+    #[serde(default)]
+    pub ask_before_ai_downloads: bool,
 }
 
 /// Fields left out keep their current value.
@@ -751,6 +757,8 @@ pub struct SetDefaultsParams {
     pub max_bytes_per_sec: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_claude_downloads: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask_before_ai_downloads: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

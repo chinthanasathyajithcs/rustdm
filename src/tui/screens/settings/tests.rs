@@ -63,6 +63,7 @@ fn settings_app() -> App {
             connections: 8,
             max_bytes_per_sec: 0,
             show_claude_downloads: true,
+            ask_before_ai_downloads: false,
         }),
         ..App::default()
     }
@@ -216,6 +217,7 @@ fn enter_edits_and_saves_one_field() {
             connections: None,
             max_bytes_per_sec: None,
             show_claude_downloads: None,
+            ask_before_ai_downloads: None,
         }))
     );
     app.apply_outcome(Ok(Default::default()));

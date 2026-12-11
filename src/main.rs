@@ -399,6 +399,7 @@ async fn run(cli: Cli) -> CliResult {
                 connections,
                 max_bytes_per_sec: speed,
                 show_claude_downloads,
+                ask_before_ai_downloads: None,
             };
             defaults(&endpoint, ask).await
         }
@@ -867,6 +868,7 @@ mod tests {
                 connections: 8,
                 max_bytes_per_sec: 0,
                 show_claude_downloads: true,
+                ask_before_ai_downloads: false,
             }),
             "Folder: /dl\nConnections: 8\nSpeed cap per download: unlimited\nShow Claude's downloads: on"
         );

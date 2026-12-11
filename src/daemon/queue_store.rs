@@ -291,6 +291,19 @@ mod tests {
     }
 
     #[test]
+    fn a_queue_file_without_ask_me_loads_it_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = QueueStore::in_dir(dir.path());
+        std::fs::write(
+            store.path(),
+            br#"{"version":1,"next_id":0,"limits":{"max_active":3,"max_bytes_per_sec":0},"defaults":{"max_bytes_per_sec":0},"downloads":[]}"#,
+        )
+        .unwrap();
+        let snapshot = store.load().unwrap().expect("loads");
+        assert_eq!(snapshot.defaults.ask_before_ai_downloads, None);
+    }
+
+    #[test]
     fn an_old_queue_file_without_added_by_loads() {
         let dir = tempfile::tempdir().unwrap();
         let store = QueueStore::in_dir(dir.path());

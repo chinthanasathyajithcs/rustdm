@@ -24,6 +24,7 @@ pub fn resolve(saved: &SavedDefaults) -> DownloadDefaults {
         connections: saved.connections.unwrap_or(DEFAULT_CONNECTIONS),
         max_bytes_per_sec: saved.max_bytes_per_sec,
         show_claude_downloads: saved.show_claude_downloads.unwrap_or(true),
+        ask_before_ai_downloads: saved.ask_before_ai_downloads.unwrap_or(false),
     }
 }
 
@@ -56,6 +57,9 @@ pub fn updated(
         connections: params.connections.or(saved.connections),
         max_bytes_per_sec: params.max_bytes_per_sec.unwrap_or(saved.max_bytes_per_sec),
         show_claude_downloads: params.show_claude_downloads.or(saved.show_claude_downloads),
+        ask_before_ai_downloads: params
+            .ask_before_ai_downloads
+            .or(saved.ask_before_ai_downloads),
     })
 }
 
@@ -65,5 +69,41 @@ pub fn check_folder(params: &SetDefaultsParams) -> Result<(), RpcError> {
     match &params.folder {
         Some(folder) => folder_check::check_folder(folder).map_err(|e| field_error("folder", e)),
         None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn any_speed(_: u64) -> Result<(), RpcError> {
+        Ok(())
+    }
+
+    fn ask_me(value: Option<bool>) -> SetDefaultsParams {
+        SetDefaultsParams {
+            ask_before_ai_downloads: value,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn ask_me_is_off_when_never_set() {
+        assert!(!resolve(&SavedDefaults::default()).ask_before_ai_downloads);
+    }
+
+    #[test]
+    fn ask_me_turns_on_and_off() {
+        let on = updated(&SavedDefaults::default(), ask_me(Some(true)), any_speed).unwrap();
+        assert!(resolve(&on).ask_before_ai_downloads);
+        let off = updated(&on, ask_me(Some(false)), any_speed).unwrap();
+        assert!(!resolve(&off).ask_before_ai_downloads);
+    }
+
+    #[test]
+    fn leaving_ask_me_out_keeps_it() {
+        let on = updated(&SavedDefaults::default(), ask_me(Some(true)), any_speed).unwrap();
+        let kept = updated(&on, ask_me(None), any_speed).unwrap();
+        assert!(resolve(&kept).ask_before_ai_downloads);
     }
 }

@@ -506,6 +506,7 @@ mod tests {
                 connections: 3,
                 max_bytes_per_sec: 0,
                 show_claude_downloads: true,
+                ask_before_ai_downloads: false,
             }),
             ..App::default()
         };
