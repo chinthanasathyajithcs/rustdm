@@ -116,6 +116,7 @@ impl DaemonCore {
         let mirror = Url::parse(&old_url).map_or(true, |old| !same_site(&old, &new));
         // The engine starts again from byte 0 on a link without ranges.
         let starts_over = found.as_ref().is_some_and(|f| !f.ranges_supported);
+        let ask_me = self.get_defaults().ask_before_ai_downloads;
         let answer = {
             let mut task = task_lock.lock().unwrap();
             // It may have been resumed while the link was looked at.
@@ -134,6 +135,11 @@ impl DaemonCore {
             if let Some(host) = local {
                 task.status = DownloadStatus::Waiting;
                 task.wait_reason = Some(WaitReason::LocalNetwork { host });
+            } else if ask_me {
+                task.status = DownloadStatus::Waiting;
+                task.wait_reason = Some(WaitReason::NewLink {
+                    host: new.host_str().unwrap_or_default().to_string(),
+                });
             }
             let who = ai_rules::who(
                 p.ai_app

@@ -60,7 +60,10 @@ impl ConfirmDialog {
             Some(WaitReason::LocalNetwork { host }) => {
                 format!("Allow this download from {host}?")
             }
-            None => format!("Allow {} ({})?", summary.id, summary.filename),
+            Some(WaitReason::NewLink { host }) => format!("Allow the new link from {host}?"),
+            Some(WaitReason::AskMe) | None => {
+                format!("Allow {} ({})?", summary.id, summary.filename)
+            }
         };
         Self::new(
             "Allow download",
@@ -219,6 +222,23 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(110, 30)).unwrap();
         terminal.draw(|f| render(f, app)).unwrap();
         screen_text(&terminal)
+    }
+
+    #[test]
+    fn ask_me_and_a_new_link_ask_their_own_question() {
+        let mut d = crate::tui::state::test_support::summary("dl_4", DownloadStatus::Waiting);
+        d.wait_reason = Some(WaitReason::AskMe);
+        assert_eq!(
+            ConfirmDialog::allow(&d).question(),
+            format!("Allow dl_4 ({})?", d.filename)
+        );
+        d.wait_reason = Some(WaitReason::NewLink {
+            host: "m.example".to_string(),
+        });
+        assert_eq!(
+            ConfirmDialog::allow(&d).question(),
+            "Allow the new link from m.example?"
+        );
     }
 
     #[test]

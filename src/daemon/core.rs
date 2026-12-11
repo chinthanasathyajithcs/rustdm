@@ -431,7 +431,11 @@ impl DaemonCore {
             .clone()
             .unwrap_or_else(|| defaults.folder.clone());
         let wait = match params.added_by {
-            Some(AddedBy::Ai) => self.ai_wait(&params, &directory, &defaults.folder)?,
+            Some(AddedBy::Ai) => self
+                .ai_wait(&params, &directory, &defaults.folder)?
+                .or(defaults
+                    .ask_before_ai_downloads
+                    .then_some(WaitReason::AskMe)),
             _ => None,
         };
         match &wait {

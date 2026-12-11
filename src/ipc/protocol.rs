@@ -525,6 +525,10 @@ pub enum WaitReason {
     OutsideFolder { folder: PathBuf },
     /// An AI download's link points at this computer or the home network.
     LocalNetwork { host: String },
+    /// Ask-me is on: every AI download waits.
+    AskMe,
+    /// Ask-me is on and an AI gave this download a new link on `host`.
+    NewLink { host: String },
 }
 
 /// `link.check`: what a link is, without adding a download.
