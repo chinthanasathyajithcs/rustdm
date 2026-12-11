@@ -53,6 +53,7 @@ fn refresh_text(done: &RefreshAnswer) -> String {
         (DownloadStatus::Waiting, Some(reason)) => {
             format!("waiting for the user's OK ({})", answers::wait_text(reason))
         }
+        _ if done.starts_over => "starting over: the new link can't continue part-way".to_string(),
         _ => format!("continuing from {}%", answers::view(d).percent.unwrap_or(0)),
     };
     let mut lines = vec![format!(
@@ -104,7 +105,26 @@ mod tests {
             },
             mirror: false,
             checked: false,
+            starts_over: false,
         }
+    }
+
+    #[test]
+    fn a_link_that_cannot_continue_part_way_says_it_starts_over() {
+        let mut done = waiting(Some(AddedBy::Ai));
+        done.download.status = DownloadStatus::Queued;
+        done.download.wait_reason = None;
+        done.download.downloaded_bytes = 1024;
+        done.starts_over = true;
+        assert_eq!(
+            refresh_text(&done),
+            "dl_40 · big.iso · 2.0 KiB · starting over: the new link can't continue part-way"
+        );
+        done.starts_over = false;
+        assert_eq!(
+            refresh_text(&done),
+            "dl_40 · big.iso · 2.0 KiB · continuing from 50%"
+        );
     }
 
     #[test]

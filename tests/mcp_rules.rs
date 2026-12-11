@@ -936,6 +936,91 @@ async fn a_different_size_is_refused() {
 }
 
 #[tokio::test]
+async fn a_mirror_without_ranges_says_it_starts_over() {
+    let s = setup_allowing_local();
+    let old = slow_big().await;
+    let paused = paused_part_way(&s, old.url().join("/big.iso").unwrap().as_str()).await;
+    let mirror = TestServer::start(pattern_bytes(BIG), Mode::IgnoreRange).await;
+    let link = on_localhost(&mirror.url().join("/big.iso").unwrap());
+    let answer = s
+        .core
+        .refresh_link(refresh(&paused.id, &link))
+        .await
+        .unwrap();
+    assert!(answer.starts_over);
+    let done = wait_for(&s.core, &paused.id, DownloadStatus::Completed).await;
+    let file = s.folder.path().join(&done.filename);
+    assert_eq!(std::fs::read(&file).unwrap(), pattern_bytes(BIG));
+}
+
+#[tokio::test]
+async fn a_ranged_link_does_not_start_over() {
+    let s = setup_allowing_local();
+    let old = slow_big().await;
+    let paused = paused_part_way(&s, old.url().join("/big.iso").unwrap().as_str()).await;
+    let new = fast_big(BIG).await;
+    let link = new.url().join("/big.iso").unwrap().to_string();
+    let answer = s
+        .core
+        .refresh_link(refresh(&paused.id, &link))
+        .await
+        .unwrap();
+    assert!(!answer.starts_over);
+}
+
+/// A server that holds its one answer (a file of `BIG` bytes, with ranges)
+/// until `release` is notified; `asked` is notified when the request is in.
+async fn held_server(
+    asked: std::sync::Arc<tokio::sync::Notify>,
+    release: std::sync::Arc<tokio::sync::Notify>,
+) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let link = format!(
+        "http://localhost:{}/big.iso",
+        listener.local_addr().unwrap().port()
+    );
+    tokio::spawn(async move {
+        let (mut conn, _) = listener.accept().await.unwrap();
+        let mut request = [0u8; 4096];
+        let _ = conn.read(&mut request).await;
+        asked.notify_one();
+        release.notified().await;
+        let answer = format!(
+            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-0/{BIG}\r\nContent-Length: 1\r\nAccept-Ranges: bytes\r\nContent-Type: application/octet-stream\r\n\r\nx"
+        );
+        let _ = conn.write_all(answer.as_bytes()).await;
+    });
+    link
+}
+
+#[tokio::test]
+async fn a_download_resumed_while_the_new_link_is_looked_at_keeps_its_link() {
+    let s = setup_allowing_local();
+    let old = slow_big().await;
+    let old_link = old.url().join("/big.iso").unwrap().to_string();
+    let paused = paused_part_way(&s, &old_link).await;
+    let asked = std::sync::Arc::new(tokio::sync::Notify::new());
+    let release = std::sync::Arc::new(tokio::sync::Notify::new());
+    let link = held_server(asked.clone(), release.clone()).await;
+
+    let (refreshed, _) = tokio::join!(s.core.refresh_link(refresh(&paused.id, &link)), async {
+        asked.notified().await;
+        s.core.resume_download(&paused.id).unwrap();
+        release.notify_one();
+    });
+
+    let err = refreshed.unwrap_err();
+    assert_eq!(err.code, CODE_REFRESH_REFUSED);
+    assert!(
+        err.message.contains("only a paused or failed download"),
+        "{}",
+        err.message
+    );
+    assert_eq!(s.core.get_status(&paused.id).unwrap().url, old_link);
+}
+
+#[tokio::test]
 async fn refresh_refuses_a_running_download() {
     let s = setup_allowing_local();
     let old = slow_big().await;

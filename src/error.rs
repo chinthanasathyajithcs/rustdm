@@ -21,7 +21,7 @@ pub enum Error {
     #[error("The file doesn't match the checksum you gave; it was kept at {} so you can look.", .path.display())]
     ChecksumMismatch { path: std::path::PathBuf },
     /// The finished file could not be read to check its SHA-256.
-    #[error("Couldn't check the file: {0}")]
+    #[error("Couldn't check the file: {0}.")]
     CheckFailed(String),
     #[error("protocol error: {0}")]
     Protocol(String),
@@ -109,6 +109,14 @@ impl Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_that_could_not_be_checked_is_one_full_sentence() {
+        assert_eq!(
+            Error::CheckFailed("access denied".to_string()).to_string(),
+            "Couldn't check the file: access denied."
+        );
+    }
 
     #[test]
     fn only_network_and_server_errors_are_transient() {
