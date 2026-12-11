@@ -1642,3 +1642,102 @@ async fn a_sha256_with_one_page_link_gets_the_pages_own_reason() {
     assert_eq!(checked.text, page.text);
     assert!(!checked.text.contains("on its own"), "{}", checked.text);
 }
+
+// MCP2b: the request id and who acted (spec MCP2b, sections 4.6 and 5).
+
+/// `rdm mcp` in front of `w`'s rdmd, used by an app that calls itself "test-app".
+async fn named_app(w: &World) -> RunningService<RoleClient, rmcp::model::ClientConfig> {
+    let (server_end, client_end) = tokio::io::duplex(64 * 1024);
+    let link = DaemonLink::new(w.endpoint.clone(), no_spawn());
+    tokio::spawn(async move {
+        let running = RustdmServer::new(link)
+            .with_opener(Arc::new(|| Ok(())))
+            .serve(server_end)
+            .await
+            .unwrap();
+        let _ = running.waiting().await;
+    });
+    let mut info = rmcp::model::ClientConfig::default();
+    info.client_info = rmcp::model::Implementation::new("test-app", "1.0");
+    info.serve(client_end).await.unwrap()
+}
+
+async fn call_as(
+    app: &RunningService<RoleClient, rmcp::model::ClientConfig>,
+    tool: &str,
+    args: Value,
+) {
+    let params = CallToolRequestParams::new(tool.to_string())
+        .with_arguments(args.as_object().cloned().unwrap_or_default());
+    let result = app.peer().call_tool(params).await.unwrap();
+    assert_ne!(result.is_error, Some(true), "{result:?}");
+}
+
+#[tokio::test]
+async fn links_in_one_call_share_one_request_id() {
+    let w = world().await;
+    let s = sites().await;
+    download(&w, json!({ "links": [at(&s, "/a.bin"), at(&s, "/b.bin")] })).await;
+    let other = TestServer::start(pattern_bytes(1024), Mode::Normal).await;
+    download(&w, json!({ "links": [other.url().to_string()] })).await;
+    let requests: Vec<_> = w
+        .core
+        .list_downloads()
+        .into_iter()
+        .map(|d| d.request.expect("an AI download has a request id"))
+        .collect();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[0], requests[1]);
+    assert_ne!(requests[1], requests[2]);
+}
+
+#[tokio::test]
+async fn pause_from_the_ai_is_logged_with_its_name() {
+    let w = world().await;
+    let app = named_app(&w).await;
+    let slow = TestServer::start(
+        pattern_bytes(1024 * 1024),
+        Mode::Throttle {
+            bytes_per_sec: 64 * 1024,
+        },
+    )
+    .await;
+    call_as(
+        &app,
+        "download",
+        json!({ "links": [slow.url().to_string()] }),
+    )
+    .await;
+    let id = w.core.list_downloads()[0].id.clone();
+    call_as(&app, "pause", json!({ "ids": [id] })).await;
+    let newest = &w.core.activity_list().entries[0];
+    assert_eq!(newest.action, rustdm::ipc::protocol::ActivityAction::Paused);
+    assert_eq!(newest.app.as_deref(), Some("test-app"));
+}
+
+#[tokio::test]
+async fn allow_download_from_the_ai_is_logged_with_its_name() {
+    let w = world().await;
+    w.core
+        .set_defaults(SetDefaultsParams {
+            ask_before_ai_downloads: Some(true),
+            ..SetDefaultsParams::default()
+        })
+        .unwrap();
+    let app = named_app(&w).await;
+    let server = TestServer::start(pattern_bytes(4096), Mode::Normal).await;
+    call_as(
+        &app,
+        "download",
+        json!({ "links": [server.url().to_string()] }),
+    )
+    .await;
+    let id = w.core.list_downloads()[0].id.clone();
+    call_as(&app, "allow_download", json!({ "id": id })).await;
+    let newest = &w.core.activity_list().entries[0];
+    assert_eq!(
+        newest.action,
+        rustdm::ipc::protocol::ActivityAction::Allowed
+    );
+    assert_eq!(newest.app.as_deref(), Some("test-app"));
+}

@@ -112,8 +112,10 @@ impl RustdmServer {
         self.each_id(ids, |id| async move {
             self.ai_download(&id).await?;
             let params = match method {
-                "download.cancel" => json!({ "id": id, "delete_partial": true }),
-                _ => json!({ "id": id }),
+                "download.cancel" => {
+                    json!({ "id": id, "delete_partial": true, "by": "ai", "ai_app": self.app_name() })
+                }
+                _ => json!({ "id": id, "by": "ai", "ai_app": self.app_name() }),
             };
             self.link.call(method, Some(params)).await
         })
@@ -124,7 +126,10 @@ impl RustdmServer {
         let result: Result<DownloadSummary, McpFailure> = async {
             self.ai_download(id).await?;
             self.link
-                .call("download.allow", Some(json!({ "id": id })))
+                .call(
+                    "download.allow",
+                    Some(json!({ "id": id, "by": "ai", "ai_app": self.app_name() })),
+                )
                 .await
         }
         .await;

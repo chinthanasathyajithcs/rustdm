@@ -226,7 +226,7 @@ impl RustdmServer {
     }
 
     #[tool(
-        description = "Start a download that is waiting for the user's OK. Call it only after the user has agreed in this chat; the user's client asks them to confirm."
+        description = "Start a download that is waiting for the user's OK. Call it only after the user has agreed in this chat; the user's client asks them to confirm. The user may have asked to approve every AI download."
     )]
     async fn allow_download(
         &self,
@@ -300,5 +300,20 @@ impl ServerHandler for RustdmServer {
                 me
             })
             .with_instructions(INSTRUCTIONS)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RustdmServer;
+
+    #[test]
+    fn allow_download_says_the_user_may_approve_every_ai_download() {
+        let allow = RustdmServer::tool_list()
+            .into_iter()
+            .find(|t| t.name == "allow_download")
+            .unwrap();
+        let text = allow.description.unwrap_or_default();
+        assert!(text.contains("approve every AI download"), "{text}");
     }
 }
