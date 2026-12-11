@@ -117,6 +117,10 @@ struct NewDownload {
     wait: Option<WaitReason>,
     /// The AI app that added it, cleaned (AI downloads only).
     ai_app: Option<String>,
+    /// The AI request it came in with (AI downloads only).
+    request: Option<String>,
+    /// The size the adding app checked, until the real one is known.
+    size_hint: Option<u64>,
     /// The file's SHA-256, lower case (AI downloads only).
     sha256: Option<String>,
 }
@@ -222,6 +226,8 @@ pub struct DaemonCore {
     pub(super) cloud: crate::cloud::CloudHosts,
     /// Dashboards open now: connections that follow the progress.
     pub(super) dashboards: Arc<std::sync::atomic::AtomicUsize>,
+    /// What AI apps did (spec MCP2b, section 6).
+    pub(super) activity: Arc<Mutex<super::activity::ActivityLog>>,
 }
 
 impl Default for DaemonCore {
@@ -303,6 +309,10 @@ impl DaemonCore {
                 .ok()
         });
 
+        let activity = data_dir
+            .as_deref()
+            .map(super::activity::ActivityLog::open)
+            .unwrap_or_default();
         let (telemetry_tx, _) = broadcast::channel(1024);
         let core = Self {
             state: Arc::new(Mutex::new(DaemonState {
@@ -329,6 +339,7 @@ impl DaemonCore {
             check: Default::default(),
             cloud: crate::cloud::CloudHosts::default(),
             dashboards: Arc::default(),
+            activity: Arc::new(Mutex::new(activity)),
         };
         if restored_changes {
             core.persist();
@@ -431,7 +442,12 @@ impl DaemonCore {
             .clone()
             .unwrap_or_else(|| defaults.folder.clone());
         let wait = match params.added_by {
-            Some(AddedBy::Ai) => self.ai_wait(&params, &directory, &defaults.folder)?,
+            Some(AddedBy::Ai) => self
+                .ai_wait(&params, &directory, &defaults.folder)
+                .inspect_err(|e| self.note_refused(&params.url, params.ai_app.as_deref(), e))?
+                .or(defaults
+                    .ask_before_ai_downloads
+                    .then_some(WaitReason::AskMe)),
             _ => None,
         };
         match &wait {
@@ -494,6 +510,10 @@ impl DaemonCore {
                                 }
                                 _ => None,
                             },
+                            request: params
+                                .request
+                                .filter(|_| params.added_by == Some(AddedBy::Ai)),
+                            size_hint: params.size_hint,
                         },
                         context.as_ref(),
                     )
@@ -504,6 +524,9 @@ impl DaemonCore {
         self.schedule();
         // After scheduling, so the summary shows a download that started.
         let summary = task.lock().unwrap().to_summary();
+        if summary.added_by == Some(AddedBy::Ai) {
+            self.note_added(&summary);
+        }
         Ok(summary)
     }
 
@@ -619,6 +642,8 @@ impl DaemonCore {
             tracing::info!("{id} added by {}", ai_rules::who(new.ai_app.as_deref()));
         }
         task.ai_app = new.ai_app;
+        task.request = new.request;
+        task.size_hint = new.size_hint;
         task.sha256 = new.sha256;
         if let Some(reason) = new.wait {
             task.status = DownloadStatus::Waiting;

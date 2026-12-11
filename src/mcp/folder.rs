@@ -140,9 +140,10 @@ impl RustdmServer {
             base.join(name)
         };
         let checks = check_all(&self.link, &files).await;
+        let request = super::download::request_id();
         let mut results = Vec::new();
         for (file, check) in files.iter().zip(checks) {
-            match self.add_file(file, check, &folder, p.again).await {
+            match self.add_file(file, check, &folder, p.again, &request).await {
                 Ok(added) => results.push((*file, added)),
                 Err(failure) => return failed(&failure),
             }
@@ -165,6 +166,7 @@ impl RustdmServer {
         check: Option<Result<LinkCheck, McpFailure>>,
         folder: &Path,
         again: bool,
+        request: &str,
     ) -> Result<Added, McpFailure> {
         let check = match check {
             // Not reached in time: added all the same, its size not known yet.
@@ -188,6 +190,8 @@ impl RustdmServer {
             page: None,
             ai_app: self.app_name(),
             again,
+            request: Some(request.to_string()),
+            size_hint: check.as_ref().and_then(|c| c.size_bytes),
             ..Default::default()
         };
         let added: Result<DownloadSummary, McpFailure> =

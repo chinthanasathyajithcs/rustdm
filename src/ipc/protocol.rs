@@ -486,6 +486,14 @@ pub struct AddDownloadParams {
     /// The AI app that added the download, as it named itself over MCP.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai_app: Option<String>,
+    /// The AI request this download came in with: every link of one call
+    /// shares it, so they can be allowed together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
+    /// The size the adding app already checked, shown until rdmd learns the
+    /// real one. Display only: the download never trusts it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_hint: Option<u64>,
 }
 
 /// `video.look_up`: look a page or a playlist up for the browser, adding nothing.
@@ -525,6 +533,46 @@ pub enum WaitReason {
     OutsideFolder { folder: PathBuf },
     /// An AI download's link points at this computer or the home network.
     LocalNetwork { host: String },
+    /// Ask-me is on: every AI download waits.
+    AskMe,
+    /// Ask-me is on and an AI gave this download a new link on `host`.
+    NewLink { host: String },
+}
+
+/// One thing an AI app did, or the user's OK for an AI download (spec MCP2b, 6.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivityEntry {
+    /// Unix time in milliseconds.
+    pub at_ms: u64,
+    /// The AI app; `None` means the user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
+    pub action: ActivityAction,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download_id: Option<String>,
+    /// The download's file name; for a refusal, the link's last path part or its host.
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ActivityAction {
+    Added,
+    Waiting { reason: WaitReason },
+    Refused { reason: String },
+    Allowed,
+    Paused,
+    Resumed,
+    Cancelled,
+    NewLink { host: String, waiting: bool },
+}
+
+/// `activity.list`: the log, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivityList {
+    pub entries: Vec<ActivityEntry>,
 }
 
 /// `link.check`: what a link is, without adding a download.
@@ -618,6 +666,23 @@ pub struct DownloadIdParam {
 pub struct CancelDownloadParams {
     pub id: String,
     pub delete_partial: bool,
+    /// `Some(Ai)` when an AI app asks (spec MCP2b, section 5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<AddedBy>,
+    /// The AI app asking, as it named itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_app: Option<String>,
+}
+
+/// `download.pause`, `download.resume` and `download.allow`: which download,
+/// and whether an AI app asks (spec MCP2b, section 5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ControlParams {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<AddedBy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_app: Option<String>,
 }
 
 /// Where `download.move` puts a download in the queue.
@@ -723,6 +788,9 @@ pub struct SavedDefaults {
     /// Open the dashboard when Claude starts a download. `None` means on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_claude_downloads: Option<bool>,
+    /// Ask-me: every AI download waits for the user's OK. `None` means off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask_before_ai_downloads: Option<bool>,
 }
 
 fn yes() -> bool {
@@ -738,6 +806,9 @@ pub struct DownloadDefaults {
     /// Open the dashboard when Claude starts a download.
     #[serde(default = "yes")]
     pub show_claude_downloads: bool,
+    /// Ask-me: every AI download waits for the user's OK.
+    #[serde(default)]
+    pub ask_before_ai_downloads: bool,
 }
 
 /// Fields left out keep their current value.
@@ -751,6 +822,8 @@ pub struct SetDefaultsParams {
     pub max_bytes_per_sec: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_claude_downloads: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask_before_ai_downloads: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -835,6 +908,9 @@ pub struct DownloadSummary {
     /// The AI app that added the download.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai_app: Option<String>,
+    /// The AI request it came in with (AI downloads only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

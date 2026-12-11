@@ -430,6 +430,8 @@ async fn cancel_during_the_lookup_stops_yt_dlp_and_removes_the_cookies_file() {
         .cancel_download(CancelDownloadParams {
             id: added.id.clone(),
             delete_partial: false,
+            by: None,
+            ai_app: None,
         })
         .unwrap();
     let settled = s.core.wait_until_settled(Duration::from_secs(1)).await;
@@ -694,6 +696,8 @@ async fn a_cancelled_choice_comes_back_without_a_new_lookup_or_link_check() {
         .cancel_download(CancelDownloadParams {
             id: added.id.clone(),
             delete_partial: false,
+            by: None,
+            ai_app: None,
         })
         .unwrap();
     let requests = s.pages.requests().len();

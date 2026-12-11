@@ -77,6 +77,12 @@ pub struct SavedDownload {
     /// The AI app that added the download. Missing from older queue files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai_app: Option<String>,
+    /// The AI request it came in with. Missing from older queue files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
+    /// The size the adding app checked. Missing from older queue files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_hint: Option<u64>,
     /// The download once took a browser sign-in. Missing from older queue files:
     /// `has_cookies` stands in.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -288,6 +294,19 @@ mod tests {
         .unwrap();
         let snapshot = store.load().unwrap().expect("loads");
         assert_eq!(snapshot.defaults, SavedDefaults::default());
+    }
+
+    #[test]
+    fn a_queue_file_without_ask_me_loads_it_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = QueueStore::in_dir(dir.path());
+        std::fs::write(
+            store.path(),
+            br#"{"version":1,"next_id":0,"limits":{"max_active":3,"max_bytes_per_sec":0},"defaults":{"max_bytes_per_sec":0},"downloads":[]}"#,
+        )
+        .unwrap();
+        let snapshot = store.load().unwrap().expect("loads");
+        assert_eq!(snapshot.defaults.ask_before_ai_downloads, None);
     }
 
     #[test]

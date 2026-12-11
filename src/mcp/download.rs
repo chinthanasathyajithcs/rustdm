@@ -107,6 +107,12 @@ impl LinkResult {
     }
 }
 
+/// One id for every link of one `download` call, so the user can allow them
+/// together (spec MCP2b, 4.6).
+pub(super) fn request_id() -> String {
+    format!("{:016x}", fastrand::u64(..))
+}
+
 fn is_folder(link: &str) -> bool {
     let what = Url::parse(link).ok().and_then(|url| recognise(&url));
     matches!(what, Some(CloudLink::DriveFolder { .. }))
@@ -243,6 +249,7 @@ impl RustdmServer {
             (_, name) => base.join(folder_name(name)),
         };
 
+        let request = request_id();
         let mut results = Vec::new();
         for link in &links {
             let result = self
@@ -252,6 +259,7 @@ impl RustdmServer {
                     sha256.as_deref(),
                     p.again,
                     &folder,
+                    &request,
                 )
                 .await;
             match result {
@@ -319,6 +327,7 @@ impl RustdmServer {
         sha256: Option<&str>,
         again: bool,
         folder: &std::path::Path,
+        request: &str,
     ) -> Result<LinkResult, McpFailure> {
         let url = match Url::parse(link) {
             Ok(url) if matches!(url.scheme(), "http" | "https") => url,
@@ -381,6 +390,8 @@ impl RustdmServer {
                     sha256: sha256.map(str::to_string),
                     again,
                     ai_app: self.app_name(),
+                    request: Some(request.to_string()),
+                    size_hint: size,
                 })),
             )
             .await;
@@ -429,5 +440,18 @@ impl RustdmServer {
             video: None,
             path: None,
         })
+    }
+}
+
+#[cfg(test)]
+mod request_id_tests {
+    use super::request_id;
+
+    #[test]
+    fn request_id_is_16_hex_characters() {
+        let id = request_id();
+        assert_eq!(id.len(), 16);
+        assert!(id.chars().all(|c| c.is_ascii_hexdigit()), "{id}");
+        assert_ne!(id, request_id());
     }
 }

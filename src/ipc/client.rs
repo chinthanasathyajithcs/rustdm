@@ -145,6 +145,11 @@ impl DaemonClient {
         self.call("link.check", Some(params)).await
     }
 
+    /// What AI apps did, newest first.
+    pub async fn activity_list(&mut self) -> Result<ActivityList, ClientError> {
+        self.call("activity.list", None).await
+    }
+
     /// Start a download that waits for the user's OK.
     pub async fn allow(&mut self, id: &str) -> Result<DownloadSummary, ClientError> {
         self.call("download.allow", Some(id_param(id)?)).await
@@ -163,6 +168,8 @@ impl DaemonClient {
         let params = CancelDownloadParams {
             id: id.to_string(),
             delete_partial,
+            by: None,
+            ai_app: None,
         };
         self.call("download.cancel", Some(serde_json::to_value(params)?))
             .await

@@ -61,6 +61,10 @@ pub fn wait_text(reason: &WaitReason) -> String {
             format!("outside the download folder: {}", folder.display())
         }
         WaitReason::LocalNetwork { host } => format!("on the local network: {host}"),
+        WaitReason::AskMe => "the user asked to approve every AI download".to_string(),
+        WaitReason::NewLink { host } => {
+            format!("the user asked to approve every new link: {host}")
+        }
     }
 }
 
@@ -320,6 +324,25 @@ mod duplicate_tests {
         assert_eq!(
             already_have_line(&found(None)),
             "already downloaded: /dl/talk.mp4 · 2.0 KiB"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ask_me_and_a_new_link_tell_the_ai_why_they_wait() {
+        assert_eq!(
+            wait_text(&WaitReason::AskMe),
+            "the user asked to approve every AI download"
+        );
+        assert_eq!(
+            wait_text(&WaitReason::NewLink {
+                host: "m.example".to_string()
+            }),
+            "the user asked to approve every new link: m.example"
         );
     }
 }

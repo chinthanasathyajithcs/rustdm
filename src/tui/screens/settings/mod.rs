@@ -47,6 +47,8 @@ pub enum SettingsField {
     Deno,
     /// Open the dashboard when Claude starts a download; Enter turns it on or off.
     ShowClaudeDownloads,
+    /// Ask-me: every AI download waits for the user's OK; Enter turns it on or off.
+    AskBeforeAiDownloads,
     /// Whether Claude is set up to use rustdm; these rows take `i`, `u` and `x`.
     ClaudeDesktop,
     ClaudeCode,
@@ -69,7 +71,7 @@ const GROUPS: [(&str, Group); 4] = [
 ];
 
 impl SettingsField {
-    pub const ALL: [SettingsField; 11] = [
+    pub const ALL: [SettingsField; 12] = [
         SettingsField::MaxActive,
         SettingsField::TotalSpeed,
         SettingsField::Folder,
@@ -79,6 +81,7 @@ impl SettingsField {
         SettingsField::Ffmpeg,
         SettingsField::Deno,
         SettingsField::ShowClaudeDownloads,
+        SettingsField::AskBeforeAiDownloads,
         SettingsField::ClaudeDesktop,
         SettingsField::ClaudeCode,
     ];
@@ -94,6 +97,7 @@ impl SettingsField {
             SettingsField::Ffmpeg => "ffmpeg",
             SettingsField::Deno => "deno",
             SettingsField::ShowClaudeDownloads => "Show Claude's downloads",
+            SettingsField::AskBeforeAiDownloads => "Ask before AI downloads",
             SettingsField::ClaudeDesktop => "Claude Desktop",
             SettingsField::ClaudeCode => "Claude Code",
         }
@@ -109,6 +113,7 @@ impl SettingsField {
             | SettingsField::Ffmpeg
             | SettingsField::Deno
             | SettingsField::ShowClaudeDownloads
+            | SettingsField::AskBeforeAiDownloads
             | SettingsField::ClaudeDesktop
             | SettingsField::ClaudeCode => String::new(),
         }
@@ -126,6 +131,7 @@ impl SettingsField {
             }
             SettingsField::YtDlp | SettingsField::Ffmpeg | SettingsField::Deno => Group::Tools,
             SettingsField::ShowClaudeDownloads
+            | SettingsField::AskBeforeAiDownloads
             | SettingsField::ClaudeDesktop
             | SettingsField::ClaudeCode => Group::Claude,
         }
@@ -140,11 +146,17 @@ impl SettingsField {
         }
     }
 
-    /// Rows that are not values to type: the tools and Claude.
+    /// Rows that are not values to type: the tools, Claude and the switches.
     fn is_editable(self) -> bool {
-        self.tool().is_none()
-            && self.claude().is_none()
-            && self != SettingsField::ShowClaudeDownloads
+        self.tool().is_none() && self.claude().is_none() && !self.is_switch()
+    }
+
+    /// Rows that Enter turns on or off.
+    fn is_switch(self) -> bool {
+        matches!(
+            self,
+            SettingsField::ShowClaudeDownloads | SettingsField::AskBeforeAiDownloads
+        )
     }
 
     /// The tool this row is about, for the three tool rows.
@@ -216,6 +228,7 @@ fn current_value(app: &App, field: SettingsField) -> Option<String> {
         SettingsField::Speed => defaults.map(|d| format_speed_cap(d.max_bytes_per_sec)),
         SettingsField::YtDlp | SettingsField::Ffmpeg | SettingsField::Deno => None,
         SettingsField::ShowClaudeDownloads => defaults.map(|d| on_off(d.show_claude_downloads)),
+        SettingsField::AskBeforeAiDownloads => defaults.map(|d| on_off(d.ask_before_ai_downloads)),
         SettingsField::ClaudeDesktop | SettingsField::ClaudeCode => {
             field.claude().map(|which| claude_value(app, which))
         }
@@ -227,13 +240,22 @@ fn on_off(on: bool) -> String {
 }
 
 /// Enter on "Show Claude's downloads": save the other way round.
-fn toggle_show_claude_downloads(app: &mut App) -> Option<Action> {
-    let now = app.defaults.as_ref()?.show_claude_downloads;
+/// Enter on a switch row: save it the other way round.
+fn toggle_switch(app: &mut App) -> Option<Action> {
+    let defaults = app.defaults.as_ref()?;
+    let params = match app.settings.selected {
+        SettingsField::ShowClaudeDownloads => SetDefaultsParams {
+            show_claude_downloads: Some(!defaults.show_claude_downloads),
+            ..Default::default()
+        },
+        SettingsField::AskBeforeAiDownloads => SetDefaultsParams {
+            ask_before_ai_downloads: Some(!defaults.ask_before_ai_downloads),
+            ..Default::default()
+        },
+        _ => return None,
+    };
     app.settings.pending = true;
-    Some(Action::SetDefaults(SetDefaultsParams {
-        show_claude_downloads: Some(!now),
-        ..Default::default()
-    }))
+    Some(Action::SetDefaults(params))
 }
 
 /// Keys, pastes and clicks on the Settings screen. While a field is being
@@ -283,9 +305,7 @@ fn on_key(app: &mut App, key: &KeyEvent) -> Option<Action> {
     match key.code {
         KeyCode::Up | KeyCode::Char('k') => select(app, -1),
         KeyCode::Down | KeyCode::Char('j') => select(app, 1),
-        KeyCode::Enter if app.settings.selected == SettingsField::ShowClaudeDownloads => {
-            return toggle_show_claude_downloads(app)
-        }
+        KeyCode::Enter if app.settings.selected.is_switch() => return toggle_switch(app),
         KeyCode::Enter => start_editing(app),
         KeyCode::Char(c @ ('i' | 'u' | 'x')) if app.settings.selected.claude().is_some() => {
             let which = app.settings.selected.claude()?;
@@ -363,6 +383,7 @@ fn parse_field(field: SettingsField, text: &str) -> Result<Action, String> {
             return Err("Tools are updated with u, not edited".to_string())
         }
         SettingsField::ShowClaudeDownloads
+        | SettingsField::AskBeforeAiDownloads
         | SettingsField::ClaudeDesktop
         | SettingsField::ClaudeCode => {
             return Err("Claude's rows take a key, not typing".to_string())
@@ -419,12 +440,13 @@ fn render_field_block(
     if let Some(which) = field.claude() {
         render_claude_notes(frame, app, which, selected, inner, y);
     }
-    if selected && field == SettingsField::ShowClaudeDownloads {
+    if selected && field.is_switch() {
         let indent = Span::raw(" ".repeat((INDENT + LABEL_WIDTH) as usize));
-        let hint = Span::styled(
-            "Enter Turn on or off · opens rdm when Claude downloads",
-            theme::DIM,
-        );
+        let what = match field {
+            SettingsField::AskBeforeAiDownloads => "every AI download waits for your OK",
+            _ => "opens rdm when Claude downloads",
+        };
+        let hint = Span::styled(format!("Enter Turn on or off · {what}"), theme::DIM);
         put_line(frame, inner, y, Line::from(vec![indent, hint]));
     }
     if selected && app.settings.is_editing() {

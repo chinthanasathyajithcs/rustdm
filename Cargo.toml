@@ -34,6 +34,7 @@ aes = "0.8"
 cbc = { version = "0.1", features = ["alloc"] }
 clap = { version = "4.5", features = ["derive"] }
 fastrand = "2.3"
+jiff = { version = "1.0.3", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform"] }
 percent-encoding = "2.3"
 ratatui = "0.30.2"
 # The MCP server Claude talks to (`rdm mcp`).

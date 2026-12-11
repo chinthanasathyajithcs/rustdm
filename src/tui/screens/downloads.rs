@@ -1,6 +1,6 @@
 //! The Downloads screen: the table of downloads, its toolbar and tabs.
 
-use crate::ipc::protocol::{DownloadStatus, QueuePosition};
+use crate::ipc::protocol::{DownloadStatus, DownloadSummary, QueuePosition};
 use crate::tui::action::Action;
 use crate::tui::dialogs::add::AddDialog;
 use crate::tui::dialogs::confirm::ConfirmDialog;
@@ -100,7 +100,8 @@ fn handle_key(app: &mut App, key: &KeyEvent) -> Option<Action> {
                 .filter(|d| d.status == DownloadStatus::Waiting)
             {
                 Some(d) => {
-                    let dialog = ConfirmDialog::allow(d);
+                    let siblings = waiting_siblings(&app.downloads, d);
+                    let dialog = ConfirmDialog::allow(d, &siblings);
                     app.dialogs.push(Dialog::Confirm(dialog));
                 }
                 None => open_quality_list(app),
@@ -350,6 +351,23 @@ fn render_tabs(frame: &mut Frame, app: &App, area: Rect) -> Vec<(Rect, Tab)> {
     tabs
 }
 
+/// The other downloads waiting for the user's OK for the same reason that
+/// came in the same AI request as `d`. One waiting for another reason (another
+/// folder, a home-network host) keeps its own question.
+fn waiting_siblings<'a>(
+    downloads: &'a [DownloadSummary],
+    d: &DownloadSummary,
+) -> Vec<&'a DownloadSummary> {
+    let Some(request) = &d.request else {
+        return Vec::new();
+    };
+    downloads
+        .iter()
+        .filter(|o| o.id != d.id && o.status == DownloadStatus::Waiting)
+        .filter(|o| o.request.as_ref() == Some(request) && o.wait_reason == d.wait_reason)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -506,6 +524,7 @@ mod tests {
                 connections: 3,
                 max_bytes_per_sec: 0,
                 show_claude_downloads: true,
+                ask_before_ai_downloads: false,
             }),
             ..App::default()
         };
@@ -861,5 +880,53 @@ mod tests {
         let id = app.downloads[0].id.clone();
         let answer = crate::tui::screens::handle_event(&mut app, &key(KeyCode::Char('y')));
         assert_eq!(answer, Some(Action::Allow(id)));
+    }
+
+    #[test]
+    fn only_waiting_downloads_with_the_same_request_count() {
+        use crate::ipc::protocol::WaitReason;
+        let mut app = app_with(&[
+            DownloadStatus::Waiting,
+            DownloadStatus::Waiting,
+            DownloadStatus::Active,
+            DownloadStatus::Waiting,
+        ]);
+        for (d, request) in app.downloads.iter_mut().zip(["r1", "r1", "r1", "r2"]) {
+            d.request = Some(request.to_string());
+            d.wait_reason = Some(WaitReason::AskMe);
+        }
+        app.selected = Some("dl_1".to_string());
+        handle_event(&mut app, &key(KeyCode::Enter));
+        let Some(Dialog::Confirm(question)) = app.dialogs.last() else {
+            panic!("Enter did not ask");
+        };
+        assert!(
+            question
+                .question()
+                .starts_with("Allow all 2 from this request?"),
+            "{}",
+            question.question()
+        );
+    }
+
+    #[test]
+    fn a_sibling_waiting_for_another_reason_keeps_its_own_question() {
+        use crate::ipc::protocol::WaitReason;
+        let mut app = app_with(&[DownloadStatus::Waiting, DownloadStatus::Waiting]);
+        for d in app.downloads.iter_mut() {
+            d.request = Some("r1".to_string());
+        }
+        app.downloads[0].wait_reason = Some(WaitReason::OutsideFolder {
+            folder: PathBuf::from(r"D:\Games"),
+        });
+        app.downloads[1].wait_reason = Some(WaitReason::LocalNetwork {
+            host: "192.168.1.5".into(),
+        });
+        app.selected = Some("dl_1".to_string());
+        handle_event(&mut app, &key(KeyCode::Enter));
+        let Some(Dialog::Confirm(question)) = app.dialogs.last() else {
+            panic!("Enter did not ask");
+        };
+        assert_eq!(question.question(), r"Allow this download into D:\Games?");
     }
 }

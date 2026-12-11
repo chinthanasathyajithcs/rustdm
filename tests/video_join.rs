@@ -336,6 +336,8 @@ async fn the_row_shows_how_far_the_join_is() {
         .cancel_download(CancelDownloadParams {
             id: added.id.clone(),
             delete_partial: true,
+            by: None,
+            ai_app: None,
         })
         .unwrap();
 

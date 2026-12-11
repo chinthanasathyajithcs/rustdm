@@ -2,6 +2,7 @@
 //! and below it the notices the footer has shown.
 
 use crate::tui::action::Action;
+use crate::tui::screens::activity::{activity_height, render_activity};
 use crate::tui::state::{App, Notice};
 use crate::tui::theme;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEventKind, MouseEventKind};
@@ -20,6 +21,14 @@ const NOTICE_ROWS: usize = 6;
 /// Lines the mouse wheel scrolls.
 const WHEEL_LINES: usize = 3;
 
+/// Which section of the Logs screen the keys scroll; Tab switches.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LogsFocus {
+    Activity,
+    #[default]
+    Log,
+}
+
 /// What the Logs screen shows. `scroll` counts lines up from the newest.
 #[derive(Clone, Debug, Default)]
 pub struct LogsState {
@@ -28,6 +37,11 @@ pub struct LogsState {
     pub error: Option<String>,
     /// Log lines the last frame had room for: one page.
     pub page: usize,
+    pub focus: LogsFocus,
+    /// AI activity rows scrolled past, from the newest.
+    pub activity_scroll: usize,
+    /// AI activity rows the last frame had room for.
+    pub activity_page: usize,
 }
 
 /// The last `max_bytes` of the file at `path` as lines, without the first
@@ -87,6 +101,19 @@ fn max_scroll(logs: &LogsState) -> usize {
 }
 
 pub fn handle_event(app: &mut App, event: &Event) -> Option<Action> {
+    if let Event::Key(key) = event {
+        if key.kind == KeyEventKind::Press && matches!(key.code, KeyCode::Tab | KeyCode::BackTab) {
+            app.logs.focus = match app.logs.focus {
+                LogsFocus::Log => LogsFocus::Activity,
+                LogsFocus::Activity => LogsFocus::Log,
+            };
+            return None;
+        }
+    }
+    if app.logs.focus == LogsFocus::Activity {
+        scroll_activity(app, event);
+        return None;
+    }
     let page = app.logs.page.max(1);
     let up = |logs: &mut LogsState, n: usize| logs.scroll = (logs.scroll + n).min(max_scroll(logs));
     let logs = &mut app.logs;
@@ -110,15 +137,47 @@ pub fn handle_event(app: &mut App, event: &Event) -> Option<Action> {
     None
 }
 
+/// Keys and the wheel move the AI activity list; down shows older entries.
+fn scroll_activity(app: &mut App, event: &Event) {
+    let total = app.activity.as_ref().map_or(0, Vec::len);
+    let page = app.logs.activity_page.max(1);
+    let max = total.saturating_sub(page);
+    let at = app.logs.activity_scroll;
+    let down = |n: usize| (at + n).min(max);
+    app.logs.activity_scroll = match event {
+        Event::Key(key) if key.kind == KeyEventKind::Press => match key.code {
+            KeyCode::Down | KeyCode::Char('j') => down(1),
+            KeyCode::Up | KeyCode::Char('k') => at.saturating_sub(1),
+            KeyCode::PageDown => down(page),
+            KeyCode::PageUp => at.saturating_sub(page),
+            KeyCode::Home | KeyCode::Char('G') => 0,
+            KeyCode::End => max,
+            _ => at,
+        },
+        Event::Mouse(mouse) => match mouse.kind {
+            MouseEventKind::ScrollDown => down(WHEEL_LINES),
+            MouseEventKind::ScrollUp => at.saturating_sub(WHEEL_LINES),
+            _ => at,
+        },
+        _ => at,
+    };
+}
+
 pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
     let notice_rows = app.history.len().clamp(1, NOTICE_ROWS) as u16;
-    let [log_area, notice_area] =
-        Layout::vertical([Constraint::Min(0), Constraint::Length(notice_rows + 2)]).areas(area);
-    render_log(frame, app, log_area);
+    let [activity_area, log_area, notice_area] = Layout::vertical([
+        Constraint::Length(activity_height(app)),
+        Constraint::Min(0),
+        Constraint::Length(notice_rows + 2),
+    ])
+    .areas(area);
+    let focus = app.logs.focus;
+    render_activity(frame, app, activity_area, focus == LogsFocus::Activity);
+    render_log(frame, app, log_area, focus == LogsFocus::Log);
     render_notices(frame, app, notice_area);
 }
 
-fn render_log(frame: &mut Frame, app: &mut App, area: Rect) {
+fn render_log(frame: &mut Frame, app: &mut App, area: Rect, focused: bool) {
     let mut title = match &app.log_path {
         Some(path) => format!(" Log: {} ", path.display()),
         None => " Log ".to_string(),
@@ -126,7 +185,14 @@ fn render_log(frame: &mut Frame, app: &mut App, area: Rect) {
     if app.logs.scroll > 0 {
         title.push_str(&format!("· {} lines up · G newest ", app.logs.scroll));
     }
-    let block = Block::new().borders(Borders::ALL).title(title);
+    let title_style = if focused {
+        theme::CURRENT
+    } else {
+        theme::MUTED
+    };
+    let block = Block::new()
+        .borders(Borders::ALL)
+        .title(ratatui::text::Span::styled(title, title_style));
     let inner = block.inner(area);
     frame.render_widget(block, area);
     app.logs.page = inner.height as usize;
@@ -348,6 +414,126 @@ mod tests {
         assert_eq!(
             app.history.back().unwrap().text,
             format!("notice {}", NOTICE_HISTORY + 4)
+        );
+    }
+
+    #[test]
+    fn tab_moves_focus_and_arrows_scroll_the_activity() {
+        use crate::ipc::protocol::{ActivityAction, ActivityEntry};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rdmd.log");
+        numbered_log(&path, 100);
+        let mut app = logs_app(&path);
+        app.activity = Some(
+            (0..30)
+                .map(|n| ActivityEntry {
+                    at_ms: n,
+                    app: Some("Claude".into()),
+                    action: ActivityAction::Added,
+                    download_id: None,
+                    name: format!("file{n:02}.bin"),
+                    size_bytes: None,
+                })
+                .collect(),
+        );
+        reload(&mut app);
+        draw(&mut app, 100, 40);
+        assert_eq!(
+            app.logs.focus,
+            LogsFocus::Log,
+            "the log keeps the keys at first"
+        );
+
+        screens::handle_event(&mut app, &key(KeyCode::Tab));
+        assert_eq!(app.logs.focus, LogsFocus::Activity);
+        screens::handle_event(&mut app, &key(KeyCode::Down));
+        screens::handle_event(&mut app, &key(KeyCode::Down));
+        assert_eq!(app.logs.activity_scroll, 2);
+        assert_eq!(app.logs.scroll, 0, "the log didn't move");
+        let text = draw(&mut app, 100, 40);
+        assert!(
+            !text.contains("file00.bin") && text.contains("file02.bin"),
+            "{text}"
+        );
+
+        screens::handle_event(&mut app, &key(KeyCode::Tab));
+        screens::handle_event(&mut app, &key(KeyCode::Up));
+        assert_eq!(app.logs.scroll, 1);
+        assert_eq!(app.logs.activity_scroll, 2);
+    }
+
+    /// The style of the first cell of `title` on screen.
+    fn title_style(terminal: &Terminal<TestBackend>, title: &str) -> ratatui::style::Style {
+        let buffer = terminal.backend().buffer();
+        for y in 0..buffer.area.height {
+            let row: String = (0..buffer.area.width)
+                .map(|x| buffer[(x, y)].symbol().to_string())
+                .collect();
+            if let Some(at) = row.find(title) {
+                let x = row[..at].chars().count() as u16;
+                return buffer[(x, y)].style();
+            }
+        }
+        panic!("no {title} on screen");
+    }
+
+    #[test]
+    fn the_section_with_the_keys_has_the_bright_title() {
+        let mut app = App {
+            connected: true,
+            screen: Screen::Logs,
+            activity: Some(Vec::new()),
+            ..App::default()
+        };
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal.draw(|f| screens::render(f, &mut app)).unwrap();
+        assert_eq!(title_style(&terminal, " Log ").fg, theme::CURRENT.fg);
+        assert_ne!(title_style(&terminal, "AI activity").fg, theme::CURRENT.fg);
+        screens::handle_event(&mut app, &key(KeyCode::Tab));
+        terminal.draw(|f| screens::render(f, &mut app)).unwrap();
+        assert_eq!(title_style(&terminal, "AI activity").fg, theme::CURRENT.fg);
+        assert_ne!(title_style(&terminal, " Log ").fg, theme::CURRENT.fg);
+    }
+
+    #[test]
+    fn g_in_the_activity_goes_back_to_the_newest() {
+        let mut app = App {
+            connected: true,
+            screen: Screen::Logs,
+            activity: Some(
+                (0..30)
+                    .map(|n| crate::ipc::protocol::ActivityEntry {
+                        at_ms: n,
+                        app: None,
+                        action: crate::ipc::protocol::ActivityAction::Allowed,
+                        download_id: None,
+                        name: format!("f{n}"),
+                        size_bytes: None,
+                    })
+                    .collect(),
+            ),
+            ..App::default()
+        };
+        draw(&mut app, 100, 40);
+        screens::handle_event(&mut app, &key(KeyCode::Tab));
+        screens::handle_event(&mut app, &key(KeyCode::PageDown));
+        assert!(app.logs.activity_scroll > 0);
+        screens::handle_event(&mut app, &key(KeyCode::Char('G')));
+        assert_eq!(app.logs.activity_scroll, 0);
+    }
+
+    #[test]
+    fn help_lists_tab_for_the_ai_activity() {
+        let mut app = App {
+            connected: true,
+            screen: Screen::Logs,
+            help_open: true,
+            ..App::default()
+        };
+        let text = draw(&mut app, 120, 40);
+        assert!(
+            text.contains("Tab") && text.contains("AI activity / log"),
+            "{text}"
         );
     }
 }

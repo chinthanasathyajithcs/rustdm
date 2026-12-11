@@ -63,6 +63,7 @@ fn settings_app() -> App {
             connections: 8,
             max_bytes_per_sec: 0,
             show_claude_downloads: true,
+            ask_before_ai_downloads: false,
         }),
         ..App::default()
     }
@@ -216,6 +217,7 @@ fn enter_edits_and_saves_one_field() {
             connections: None,
             max_bytes_per_sec: None,
             show_claude_downloads: None,
+            ask_before_ai_downloads: None,
         }))
     );
     app.apply_outcome(Ok(Default::default()));
@@ -468,4 +470,40 @@ fn enter_turns_showing_claudes_downloads_on_or_off() {
         }))
     );
     assert!(!app.settings.is_editing());
+}
+
+#[test]
+fn the_ask_me_row_shows_off_by_default() {
+    let mut app = settings_app();
+    app.settings.selected = SettingsField::AskBeforeAiDownloads;
+    let text = draw(&mut app);
+    let row = text
+        .lines()
+        .find(|l| l.contains("Ask before AI downloads"))
+        .unwrap_or_else(|| panic!("no Ask-me row in {text}"));
+    assert!(row.contains("Ask before AI downloads   Off"), "{row}");
+    assert!(text.contains("Enter Turn on or off"), "{text}");
+}
+
+#[test]
+fn enter_on_the_ask_me_row_turns_it_on() {
+    let mut app = settings_app();
+    app.settings.selected = SettingsField::AskBeforeAiDownloads;
+    assert_eq!(
+        send(&mut app, key(KeyCode::Enter)),
+        Some(Action::SetDefaults(SetDefaultsParams {
+            ask_before_ai_downloads: Some(true),
+            ..SetDefaultsParams::default()
+        }))
+    );
+    assert!(!app.settings.is_editing());
+}
+
+#[test]
+fn the_ask_me_row_follows_show_claude_downloads_in_order() {
+    let at = |f| SettingsField::ALL.iter().position(|x| *x == f).unwrap();
+    assert_eq!(
+        at(SettingsField::AskBeforeAiDownloads),
+        at(SettingsField::ShowClaudeDownloads) + 1
+    );
 }

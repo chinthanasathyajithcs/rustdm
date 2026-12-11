@@ -1,3 +1,5 @@
+pub mod activity;
+mod activity_notes;
 pub mod ai_rules;
 mod cloud_links;
 pub mod core;

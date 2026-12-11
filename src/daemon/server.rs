@@ -154,6 +154,7 @@ impl DaemonCore {
                 respond(id, parse_params(params).and_then(|p| self.set_limits(p)))
             }
             "daemon.get_defaults" => respond(id, Ok(self.get_defaults())),
+            "activity.list" => respond(id, Ok(self.activity_list())),
             "daemon.set_defaults" => {
                 respond(id, parse_params(params).and_then(|p| self.set_defaults(p)))
             }
@@ -164,20 +165,17 @@ impl DaemonCore {
             ),
             "download.allow" => respond(
                 id,
-                parse_params::<DownloadIdParam>(params).and_then(|p| self.allow_download(&p.id)),
+                parse_params::<ControlParams>(params).and_then(|p| self.allow_by(p)),
             ),
             "download.pause" => respond(
                 id,
-                parse_params::<DownloadIdParam>(params).and_then(|p| self.pause_download(&p.id)),
+                parse_params::<ControlParams>(params).and_then(|p| self.pause_by(p)),
             ),
             "download.resume" => respond(
                 id,
-                parse_params::<DownloadIdParam>(params).and_then(|p| self.resume_download(&p.id)),
+                parse_params::<ControlParams>(params).and_then(|p| self.resume_by(p)),
             ),
-            "download.cancel" => respond(
-                id,
-                parse_params(params).and_then(|p| self.cancel_download(p)),
-            ),
+            "download.cancel" => respond(id, parse_params(params).and_then(|p| self.cancel_by(p))),
             "download.remove" => respond(
                 id,
                 parse_params::<DownloadIdParam>(params).and_then(|p| self.remove_download(&p.id)),

@@ -43,6 +43,8 @@ pub fn waiting_text(d: &DownloadSummary) -> String {
     let why = match &d.wait_reason {
         Some(WaitReason::OutsideFolder { folder }) => folder.display().to_string(),
         Some(WaitReason::LocalNetwork { .. }) => "local network".to_string(),
+        Some(WaitReason::AskMe) => "you asked to approve AI downloads".to_string(),
+        Some(WaitReason::NewLink { host }) => format!("new link from AI: {host}"),
         None => "Enter".to_string(),
     };
     format!("Waiting for your OK ({why})")
@@ -188,6 +190,24 @@ mod tests {
         let summary = crate::tui::state::test_support::summary("dl_1", DownloadStatus::Choosing);
         let row = format_row(&summary);
         assert!(row.contains("choose "), "{row}");
+    }
+
+    #[test]
+    fn ask_me_and_a_new_link_say_why_they_wait() {
+        use crate::ipc::protocol::WaitReason;
+        let mut d = crate::tui::state::test_support::summary("dl_1", DownloadStatus::Waiting);
+        d.wait_reason = Some(WaitReason::AskMe);
+        assert_eq!(
+            waiting_text(&d),
+            "Waiting for your OK (you asked to approve AI downloads)"
+        );
+        d.wait_reason = Some(WaitReason::NewLink {
+            host: "m.example".to_string(),
+        });
+        assert_eq!(
+            waiting_text(&d),
+            "Waiting for your OK (new link from AI: m.example)"
+        );
     }
 
     #[test]

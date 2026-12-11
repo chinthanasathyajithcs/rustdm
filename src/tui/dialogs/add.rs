@@ -426,6 +426,7 @@ mod tests {
             connections: 4,
             max_bytes_per_sec: 512 * 1024,
             show_claude_downloads: true,
+            ask_before_ai_downloads: false,
         }
     }
 

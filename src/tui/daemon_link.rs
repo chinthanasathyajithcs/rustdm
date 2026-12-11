@@ -104,6 +104,10 @@ pub(crate) async fn refresh(
                     app.tools = tools;
                 }
             }
+            // The AI activity is polled only while Logs, which shows it, is open.
+            if app.screen == Screen::Logs {
+                app.activity = conn.activity_list().await.ok().map(|l| l.entries);
+            }
         }
         Err(e) => {
             app.connected = false;
@@ -142,6 +146,7 @@ pub(crate) async fn perform(
     };
     let summary = match action {
         Action::Add(downloads) => return add_each(conn, downloads).await,
+        Action::AllowAll(ids) => return allow_each(conn, ids).await,
         Action::ChooseQuality(params) => {
             let s = conn.choose_quality(params.clone()).await?;
             return Ok(Outcome {
@@ -269,6 +274,35 @@ async fn add_each(
     })
 }
 
+/// Allow each download in turn; one that fails doesn't stop the rest. When
+/// some were allowed the box closes and a notice names the ones that weren't;
+/// when none was, the box stays with the reason.
+async fn allow_each(conn: &mut DaemonClient, ids: &[String]) -> Result<Outcome, ActionError> {
+    let mut allowed = 0;
+    let mut failed: Vec<(&String, ActionError)> = Vec::new();
+    for id in ids {
+        match conn.allow(id).await {
+            Ok(_) => allowed += 1,
+            Err(e) => failed.push((id, e.into())),
+        }
+    }
+    let Some((first_id, first)) = failed.first() else {
+        return Ok(message(format!("Allowed {allowed} downloads")));
+    };
+    let text = format!(
+        "Allowed {allowed} of {}; {first_id}: {}",
+        ids.len(),
+        first.message
+    );
+    match allowed {
+        0 => Err(ActionError {
+            message: text,
+            ..first.clone()
+        }),
+        _ => Ok(message(text)),
+    }
+}
+
 fn message(text: String) -> Outcome {
     Outcome {
         message: text,
@@ -286,5 +320,67 @@ fn position_word(position: QueuePosition) -> &'static str {
         QueuePosition::Up => "up",
         QueuePosition::Down => "down",
         QueuePosition::Bottom => "to the bottom",
+    }
+}
+
+#[cfg(test)]
+mod allow_all_tests {
+    use super::*;
+    use crate::daemon::server::DaemonServer;
+    use crate::daemon::DaemonCore;
+    use crate::ipc::protocol::{AddedBy, SetDefaultsParams};
+    use crate::ipc::transport::IpcEndpoint;
+    use crate::testing::{pattern_bytes, Mode, TestServer};
+
+    #[tokio::test]
+    async fn allow_all_goes_on_after_one_fails() {
+        let folder = tempfile::tempdir().unwrap();
+        let core = DaemonCore::new().allowing_local_network();
+        core.set_defaults(SetDefaultsParams {
+            folder: Some(folder.path().to_path_buf()),
+            ask_before_ai_downloads: Some(true),
+            ..SetDefaultsParams::default()
+        })
+        .unwrap();
+        let server = TestServer::start(pattern_bytes(4096), Mode::Normal).await;
+        let add = |path: &str| AddDownloadParams {
+            url: server.url().join(path).unwrap().to_string(),
+            added_by: Some(AddedBy::Ai),
+            ..Default::default()
+        };
+        let one = core.add_download(add("/1.bin")).unwrap().id;
+        let two = core.add_download(add("/2.bin")).unwrap().id;
+        let three = core.add_download(add("/3.bin")).unwrap().id;
+        core.allow_download(&two).unwrap();
+        let endpoint = IpcEndpoint::test_endpoint(&format!("allow_all_{}", std::process::id()));
+        let daemon = DaemonServer::bind_with_core(&endpoint, core.clone())
+            .await
+            .unwrap();
+        tokio::spawn(async move {
+            let _ = daemon.run().await;
+        });
+        let mut client = Some(DaemonClient::connect(&endpoint).await.unwrap());
+        let ids = vec![one.clone(), two.clone(), three.clone()];
+        // Some were allowed: the box closes and a notice says what didn't go.
+        let done = perform(&mut client, &Action::AllowAll(ids.clone()))
+            .await
+            .expect("two were allowed");
+        assert!(
+            done.message.starts_with("Allowed 2 of 3"),
+            "{}",
+            done.message
+        );
+        assert!(done.message.contains(&two), "{}", done.message);
+        // None could be: the box stays with the reason.
+        let err = perform(&mut client, &Action::AllowAll(ids))
+            .await
+            .expect_err("none is waiting now");
+        assert!(err.message.starts_with("Allowed 0 of 3"), "{}", err.message);
+        for id in [one, three] {
+            assert_ne!(
+                core.get_status(&id).unwrap().status,
+                crate::ipc::protocol::DownloadStatus::Waiting
+            );
+        }
     }
 }

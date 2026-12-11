@@ -417,6 +417,7 @@ fn bad_defaults_are_rejected_with_the_field_named() {
             connections,
             max_bytes_per_sec: speed,
             show_claude_downloads: None,
+            ask_before_ai_downloads: None,
         }
     };
 
@@ -577,6 +578,7 @@ fn defaults_survive_a_daemon_restart() {
             connections: Some(3),
             max_bytes_per_sec: Some(1024 * 1024),
             show_claude_downloads: None,
+            ask_before_ai_downloads: None,
         })
         .unwrap()
     };
@@ -656,6 +658,8 @@ async fn add_without_a_destination_uses_the_default_folder() {
     core.cancel_download(CancelDownloadParams {
         id: summary.id,
         delete_partial: true,
+        by: None,
+        ai_app: None,
     })
     .unwrap();
 }
@@ -670,6 +674,7 @@ async fn add_takes_connections_and_speed_from_the_defaults() {
         connections: Some(3),
         max_bytes_per_sec: Some(64 * 1024),
         show_claude_downloads: None,
+        ask_before_ai_downloads: None,
     })
     .unwrap();
 
@@ -685,6 +690,8 @@ async fn add_takes_connections_and_speed_from_the_defaults() {
     core.cancel_download(CancelDownloadParams {
         id: summary.id,
         delete_partial: true,
+        by: None,
+        ai_app: None,
     })
     .unwrap();
 }
@@ -750,6 +757,8 @@ async fn an_active_download_that_gets_no_data_reports_a_stall_in_its_ticks() {
     core.cancel_download(CancelDownloadParams {
         id: summary.id,
         delete_partial: true,
+        by: None,
+        ai_app: None,
     })
     .unwrap();
 }
@@ -889,12 +898,16 @@ async fn a_choosing_download_takes_no_slot_and_waits_through_pause_and_resume() 
         .cancel_download(CancelDownloadParams {
             id: "dl_1".to_string(),
             delete_partial: false,
+            by: None,
+            ai_app: None,
         })
         .unwrap();
     assert_eq!(cancelled.status, DownloadStatus::Cancelled);
     core.cancel_download(CancelDownloadParams {
         id: "dl_2".to_string(),
         delete_partial: true,
+        by: None,
+        ai_app: None,
     })
     .unwrap();
 }
