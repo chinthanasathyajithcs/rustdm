@@ -486,6 +486,10 @@ pub struct AddDownloadParams {
     /// The AI app that added the download, as it named itself over MCP.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai_app: Option<String>,
+    /// The AI request this download came in with: every link of one call
+    /// shares it, so they can be allowed together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
 }
 
 /// `video.look_up`: look a page or a playlist up for the browser, adding nothing.
@@ -847,6 +851,9 @@ pub struct DownloadSummary {
     /// The AI app that added the download.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai_app: Option<String>,
+    /// The AI request it came in with (AI downloads only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

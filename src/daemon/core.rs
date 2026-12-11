@@ -117,6 +117,8 @@ struct NewDownload {
     wait: Option<WaitReason>,
     /// The AI app that added it, cleaned (AI downloads only).
     ai_app: Option<String>,
+    /// The AI request it came in with (AI downloads only).
+    request: Option<String>,
     /// The file's SHA-256, lower case (AI downloads only).
     sha256: Option<String>,
 }
@@ -498,6 +500,9 @@ impl DaemonCore {
                                 }
                                 _ => None,
                             },
+                            request: params
+                                .request
+                                .filter(|_| params.added_by == Some(AddedBy::Ai)),
                         },
                         context.as_ref(),
                     )
@@ -623,6 +628,7 @@ impl DaemonCore {
             tracing::info!("{id} added by {}", ai_rules::who(new.ai_app.as_deref()));
         }
         task.ai_app = new.ai_app;
+        task.request = new.request;
         task.sha256 = new.sha256;
         if let Some(reason) = new.wait {
             task.status = DownloadStatus::Waiting;

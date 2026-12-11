@@ -126,6 +126,8 @@ pub struct TaskRecord {
     pub checksum: Option<ChecksumState>,
     /// The AI app that added the download, as it named itself.
     pub ai_app: Option<String>,
+    /// The AI request it came in with.
+    pub request: Option<String>,
     /// The download once took a browser sign-in (never cleared): an AI may
     /// not give it a new link.
     pub signed_in: bool,
@@ -195,6 +197,7 @@ impl TaskRecord {
             sha256: None,
             checksum: None,
             ai_app: None,
+            request: None,
             signed_in: false,
         }
     }
@@ -223,6 +226,7 @@ impl TaskRecord {
         rec.sha256 = saved.sha256;
         rec.checksum = saved.checksum;
         rec.ai_app = saved.ai_app;
+        rec.request = saved.request;
         rec.signed_in = saved.signed_in || saved.has_cookies;
         rec.video = saved.video;
         (rec.quality, rec.quality_text) = read_saved_quality(&rec.id, saved.quality);
@@ -261,6 +265,7 @@ impl TaskRecord {
             sha256: self.sha256.clone(),
             checksum: self.checksum,
             ai_app: self.ai_app.clone(),
+            request: self.request.clone(),
             signed_in: self.signed_in,
         }
     }
@@ -370,6 +375,7 @@ impl TaskRecord {
             wait_reason: self.wait_reason.clone(),
             checksum: self.checksum,
             ai_app: self.ai_app.clone(),
+            request: self.request.clone(),
         }
     }
 

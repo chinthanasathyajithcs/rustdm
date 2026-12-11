@@ -381,6 +381,7 @@ impl RustdmServer {
                     sha256: sha256.map(str::to_string),
                     again,
                     ai_app: self.app_name(),
+                    request: None,
                 })),
             )
             .await;

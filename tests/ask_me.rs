@@ -194,3 +194,53 @@ async fn a_users_own_download_waits_after_a_new_link_too() {
         Some(WaitReason::NewLink { .. })
     ));
 }
+
+// The request id (spec MCP2b, 4.6).
+
+fn in_request(
+    params: rustdm::ipc::protocol::AddDownloadParams,
+) -> rustdm::ipc::protocol::AddDownloadParams {
+    rustdm::ipc::protocol::AddDownloadParams {
+        request: Some("r1".to_string()),
+        ..params
+    }
+}
+
+#[tokio::test]
+async fn an_ai_download_keeps_its_request_id() {
+    let s = setup();
+    set_ask_me(&s.core, true);
+    let server = small_file().await;
+    let added = s
+        .core
+        .add_download(in_request(ai(server.url().as_str(), None)))
+        .unwrap();
+    assert_eq!(added.request.as_deref(), Some("r1"));
+}
+
+#[tokio::test]
+async fn the_request_id_survives_a_restart() {
+    let s = setup();
+    set_ask_me(&s.core, true);
+    let server = small_file().await;
+    let added = s
+        .core
+        .add_download(in_request(ai(server.url().as_str(), None)))
+        .unwrap();
+    let again = restarted(&s);
+    assert_eq!(
+        again.get_status(&added.id).unwrap().request.as_deref(),
+        Some("r1")
+    );
+}
+
+#[tokio::test]
+async fn your_own_download_has_no_request_id() {
+    let s = setup();
+    let server = small_file().await;
+    let added = s
+        .core
+        .add_download(in_request(yours(server.url().as_str(), None)))
+        .unwrap();
+    assert_eq!(added.request, None);
+}
