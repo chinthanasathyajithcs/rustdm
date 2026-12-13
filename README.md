@@ -20,7 +20,15 @@
 
 <br>
 
-rustdm is a download manager for Windows. It splits big files across many connections, picks up where it left off, catches downloads and videos from Chrome and Edge, and lets your AI apps download for you. No ads, no telemetry, and when something goes wrong it says what happened in plain words.
+<h3 align="center">Big downloads shouldn't fail at 97%.</h3>
+
+<p align="center">
+rustdm splits large files across up to 16 connections, and if your Wi-Fi drops or your PC restarts,
+it picks up where it stopped instead of starting over. It works with your AI apps too: paste a link
+into Claude, Codex, Cursor or Antigravity, and rustdm takes it from there.
+</p>
+
+<p align="center"><sub>Free, open source, and no tracking.</sub></p>
 
 <p align="center">
   <img src="docs/images/dashboard.png" width="92%" alt="The rustdm dashboard: a list of downloads with their progress, and the selected download's segment map and connections">
