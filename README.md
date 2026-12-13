@@ -18,8 +18,6 @@
   <a href="#build-from-source"><b>Build</b></a>
 </p>
 
-<br>
-
 <h3 align="center">Fast, lightweight downloads, built for you and your AI.</h3>
 
 <p align="center">
