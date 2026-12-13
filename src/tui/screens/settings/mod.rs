@@ -45,6 +45,8 @@ pub enum SettingsField {
     AskWhereToSave,
     /// New downloads go into a folder for their type; Enter turns it on or off.
     SortByType,
+    /// rustdm itself: `u` updates it, `b` goes back to the version before.
+    Rustdm,
     /// The helper tools; these rows are not edited, they take `u` and `b`.
     YtDlp,
     Ffmpeg,
@@ -78,7 +80,7 @@ const GROUPS: [(&str, Group); 4] = [
 ];
 
 impl SettingsField {
-    pub const ALL: [SettingsField; 17] = [
+    pub const ALL: [SettingsField; 18] = [
         SettingsField::MaxActive,
         SettingsField::TotalSpeed,
         SettingsField::Folder,
@@ -86,6 +88,7 @@ impl SettingsField {
         SettingsField::Speed,
         SettingsField::AskWhereToSave,
         SettingsField::SortByType,
+        SettingsField::Rustdm,
         SettingsField::YtDlp,
         SettingsField::Ffmpeg,
         SettingsField::Deno,
@@ -107,6 +110,7 @@ impl SettingsField {
             SettingsField::Speed => "Speed cap per download",
             SettingsField::AskWhereToSave => "Ask where to save",
             SettingsField::SortByType => "Sort by file type",
+            SettingsField::Rustdm => "rustdm",
             SettingsField::YtDlp => "yt-dlp",
             SettingsField::Ffmpeg => "ffmpeg",
             SettingsField::Deno => "deno",
@@ -126,7 +130,8 @@ impl SettingsField {
             SettingsField::Connections => format!("1 to {MAX_CONNECTIONS}"),
             SettingsField::Folder => "A full path; created when a download needs it".into(),
             SettingsField::TotalSpeed | SettingsField::Speed => SPEED_HINT.into(),
-            SettingsField::YtDlp
+            SettingsField::Rustdm
+            | SettingsField::YtDlp
             | SettingsField::Ffmpeg
             | SettingsField::Deno
             | SettingsField::AskWhereToSave
@@ -153,7 +158,10 @@ impl SettingsField {
             | SettingsField::Speed
             | SettingsField::AskWhereToSave
             | SettingsField::SortByType => Group::NewDownloads,
-            SettingsField::YtDlp | SettingsField::Ffmpeg | SettingsField::Deno => Group::Tools,
+            SettingsField::Rustdm
+            | SettingsField::YtDlp
+            | SettingsField::Ffmpeg
+            | SettingsField::Deno => Group::Tools,
             SettingsField::ShowClaudeDownloads
             | SettingsField::AskBeforeAiDownloads
             | SettingsField::ClaudeDesktop
@@ -178,7 +186,10 @@ impl SettingsField {
 
     /// Rows that are not values to type: the tools, Claude and the switches.
     fn is_editable(self) -> bool {
-        self.tool().is_none() && self.claude().is_none() && !self.is_switch()
+        self.tool().is_none()
+            && self.claude().is_none()
+            && !self.is_switch()
+            && self != SettingsField::Rustdm
     }
 
     /// Rows that Enter turns on or off.
@@ -260,6 +271,7 @@ fn current_value(app: &App, field: SettingsField) -> Option<String> {
         SettingsField::Connections => defaults.map(|d| d.connections.to_string()),
         SettingsField::Speed => defaults.map(|d| format_speed_cap(d.max_bytes_per_sec)),
         SettingsField::YtDlp | SettingsField::Ffmpeg | SettingsField::Deno => None,
+        SettingsField::Rustdm => Some(rustdm_value(app)),
         SettingsField::ShowClaudeDownloads => defaults.map(|d| on_off(d.show_claude_downloads)),
         SettingsField::AskBeforeAiDownloads => defaults.map(|d| on_off(d.ask_before_ai_downloads)),
         SettingsField::AskWhereToSave => defaults.map(|d| on_off(d.ask_where_to_save)),
@@ -269,6 +281,14 @@ fn current_value(app: &App, field: SettingsField) -> Option<String> {
         | SettingsField::Codex
         | SettingsField::Cursor
         | SettingsField::Antigravity => field.claude().map(|which| claude_value(app, which)),
+    }
+}
+
+/// "0.1.0", or "0.1.0 · 0.2.0 is out".
+fn rustdm_value(app: &App) -> String {
+    match &app.newer_rustdm {
+        Some(newer) => format!("{} · {} is out", crate::VERSION, newer.version),
+        None => crate::VERSION.to_string(),
     }
 }
 
@@ -356,6 +376,9 @@ fn on_key(app: &mut App, key: &KeyEvent) -> Option<Action> {
             let which = app.settings.selected.claude()?;
             return claude_key(app, which, c);
         }
+        KeyCode::Char(c @ ('u' | 'b')) if app.settings.selected == SettingsField::Rustdm => {
+            return Some(Action::UpdateRustdm(c == 'b'));
+        }
         KeyCode::Char('u') => return app.settings.selected.tool().map(Action::UpdateTool),
         KeyCode::Char('b') => return app.settings.selected.tool().map(Action::RollbackTool),
         _ => {}
@@ -424,9 +447,10 @@ fn parse_field(field: SettingsField, text: &str) -> Result<Action, String> {
             max_bytes_per_sec: Some(parse_speed(text)?),
             ..Default::default()
         }),
-        SettingsField::YtDlp | SettingsField::Ffmpeg | SettingsField::Deno => {
-            return Err("Tools are updated with u, not edited".to_string())
-        }
+        SettingsField::Rustdm
+        | SettingsField::YtDlp
+        | SettingsField::Ffmpeg
+        | SettingsField::Deno => return Err("Tools are updated with u, not edited".to_string()),
         SettingsField::AskWhereToSave | SettingsField::SortByType => {
             return Err("Enter turns this on or off".to_string())
         }
@@ -534,6 +558,11 @@ fn render_field_block(
     }
     if let Some(which) = field.claude() {
         render_claude_notes(frame, app, which, selected, rows);
+    }
+    if selected && field == SettingsField::Rustdm {
+        let indent = Span::raw(" ".repeat((INDENT + LABEL_WIDTH) as usize));
+        let hint = Span::styled("u Update · b Go back to the version before", theme::DIM);
+        put_line(frame, rows, Line::from(vec![indent, hint]));
     }
     if selected && field.is_switch() {
         let indent = Span::raw(" ".repeat((INDENT + LABEL_WIDTH) as usize));

@@ -42,6 +42,13 @@ async fn main() -> ExitCode {
         .unwrap_or_else(default_data_dir);
     init_logging(&data_dir);
     rustdm::tray::start_beside_daemon(&endpoint);
+    // The daily update check, for the usual daemon only (never a test's).
+    if endpoint == IpcEndpoint::default_endpoint() {
+        tokio::spawn(rustdm::update::keep_checking(
+            data_dir.clone(),
+            rustdm::update::Sources::github(),
+        ));
+    }
 
     match run_daemon(
         &endpoint,

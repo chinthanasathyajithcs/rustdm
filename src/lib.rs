@@ -29,6 +29,7 @@ pub mod tools;
 pub mod tray;
 pub mod tui;
 pub mod units;
+pub mod update;
 pub mod video;
 pub mod worker;
 pub mod writer;

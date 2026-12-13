@@ -97,7 +97,7 @@ fn the_screen_shows_both_groups_with_their_values() {
 #[test]
 fn u_and_b_dispatch_tool_actions_and_enter_is_ignored_on_tools() {
     let mut app = settings_app();
-    for _ in 0..7 {
+    for _ in 0..8 {
         send(&mut app, key(KeyCode::Down));
     }
     assert_eq!(app.settings.selected, SettingsField::YtDlp);
@@ -165,7 +165,7 @@ fn tool_row_shows_version_previous_state_and_failure_note() {
         },
     ];
 
-    for _ in 0..9 {
+    for _ in 0..10 {
         send(&mut app, key(KeyCode::Down));
     }
     assert_eq!(app.settings.selected, SettingsField::Deno);
@@ -555,4 +555,31 @@ fn the_list_scrolls_so_the_selected_row_shows_at_80_by_24() {
     app.settings.selected = SettingsField::MaxActive;
     terminal.draw(|f| screens::render(f, &mut app)).unwrap();
     assert!(screen_text(&terminal).contains("Downloads at once"));
+}
+
+#[test]
+fn the_rustdm_row_shows_a_newer_version_and_u_and_b_update_or_go_back() {
+    let mut app = settings_app();
+    app.newer_rustdm = Some(crate::update::Release {
+        version: "9.0.0".into(),
+        notes: String::new(),
+        setup_url: String::new(),
+        sum_url: String::new(),
+    });
+    app.settings.selected = SettingsField::Rustdm;
+    let text = draw(&mut app);
+    assert!(
+        text.contains(&format!("{} · 9.0.0 is out", crate::VERSION)),
+        "{text}"
+    );
+    assert!(text.contains("u Update · b Go back"), "{text}");
+    assert_eq!(
+        send(&mut app, key(KeyCode::Char('u'))),
+        Some(Action::UpdateRustdm(false))
+    );
+    assert_eq!(
+        send(&mut app, key(KeyCode::Char('b'))),
+        Some(Action::UpdateRustdm(true))
+    );
+    assert_eq!(send(&mut app, key(KeyCode::Enter)), None);
 }

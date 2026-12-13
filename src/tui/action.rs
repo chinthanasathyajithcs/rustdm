@@ -41,6 +41,8 @@ pub enum Action {
     UpdateTool(ToolName),
     /// Go back to a helper tool's previous version.
     RollbackTool(ToolName),
+    /// Update rustdm itself, or (`true`) go back to the version before.
+    UpdateRustdm(bool),
     /// Stop rdmd, which pauses active downloads until it starts again.
     StopDaemon,
     Remove(String),
