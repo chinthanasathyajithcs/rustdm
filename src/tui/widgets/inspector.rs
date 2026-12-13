@@ -38,7 +38,11 @@ pub fn render_inspector(frame: &mut Frame, app: &App, area: Rect) {
         .border_style(theme::PANEL);
     // On the bottom border, where no long name can push it out.
     let block = if d.added_by == Some(AddedBy::Ai) {
-        block.title_bottom(Span::styled(" Added by Claude ", theme::AI_BADGE))
+        let app = d.ai_app.as_deref().map_or_else(
+            || "AI".to_string(),
+            crate::tui::screens::activity::badge_text,
+        );
+        block.title_bottom(Span::styled(format!(" Added by {app} "), theme::AI_BADGE))
     } else {
         block
     };
@@ -244,6 +248,7 @@ mod tests {
         ] {
             let mut app = sample_app();
             app.downloads[0].added_by = added_by;
+            app.downloads[0].ai_app = Some("claude-code".into());
             // A name as long as they come must not push it out.
             app.downloads[0].filename = "x".repeat(200);
             let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
@@ -252,6 +257,25 @@ mod tests {
                 .unwrap();
             let text = screen_text(&terminal);
             assert_eq!(text.contains("Added by Claude"), shown, "{text}");
+        }
+    }
+
+    #[test]
+    fn the_details_name_the_app_that_added_the_download() {
+        use crate::ipc::protocol::AddedBy;
+        for (ai_app, shown) in [
+            (Some("codex-mcp-client"), "Added by Codex"),
+            (None, "Added by AI"),
+        ] {
+            let mut app = sample_app();
+            app.downloads[0].added_by = Some(AddedBy::Ai);
+            app.downloads[0].ai_app = ai_app.map(str::to_string);
+            let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+            terminal
+                .draw(|f| crate::tui::screens::render(f, &mut app))
+                .unwrap();
+            let text = screen_text(&terminal);
+            assert!(text.contains(shown), "{text}");
         }
     }
 

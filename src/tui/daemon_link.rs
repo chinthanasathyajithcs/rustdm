@@ -4,7 +4,7 @@
 use crate::ipc::client::{ClientError, DaemonClient};
 use crate::ipc::protocol::{AddDownloadParams, DownloadSummary, QueuePosition, TelemetryTick};
 use crate::ipc::transport::IpcEndpoint;
-use crate::mcp::install::ClaudeApp;
+use crate::mcp::install::AiApp;
 use crate::tools::display::tool_label;
 use crate::tui::action::Action;
 use crate::tui::action::ClaudeOp;
@@ -210,22 +210,25 @@ pub(crate) async fn perform(
     Ok(changed(&summary))
 }
 
-/// Set Claude Desktop or Claude Code up for this rdm, or remove rustdm from it.
-fn claude_setup(which: ClaudeApp, op: ClaudeOp) -> String {
+/// Set an AI app up for this rdm, or remove rustdm from it.
+fn claude_setup(which: AiApp, op: ClaudeOp) -> String {
+    use crate::mcp::apps;
     use crate::mcp::install::{self, Places, RealClaudeCli};
     let places = Places::from_env();
     let lines = match (which, op, install::this_rdm()) {
         (_, ClaudeOp::SetUp, Err(e)) => vec![format!("Couldn't find this rdm: {e}")],
-        (ClaudeApp::Desktop, ClaudeOp::SetUp, Ok(exe)) => {
+        (AiApp::Desktop, ClaudeOp::SetUp, Ok(exe)) => {
             install::install_desktop(&places, &exe, &|file| {
                 install::open_in_claude(&places, file)
             })
         }
-        (ClaudeApp::Code, ClaudeOp::SetUp, Ok(exe)) => {
+        (AiApp::Code, ClaudeOp::SetUp, Ok(exe)) => {
             install::install_code(&places, &RealClaudeCli, &exe)
         }
-        (ClaudeApp::Desktop, ClaudeOp::Remove, _) => install::uninstall_desktop(&places),
-        (ClaudeApp::Code, ClaudeOp::Remove, _) => install::uninstall_code(&places, &RealClaudeCli),
+        (AiApp::Desktop, ClaudeOp::Remove, _) => install::uninstall_desktop(&places),
+        (AiApp::Code, ClaudeOp::Remove, _) => install::uninstall_code(&places, &RealClaudeCli),
+        (app, ClaudeOp::SetUp, Ok(exe)) => apps::install(&places, app, &exe),
+        (app, ClaudeOp::Remove, _) => apps::uninstall(&places, app),
     };
     lines.join(" ")
 }

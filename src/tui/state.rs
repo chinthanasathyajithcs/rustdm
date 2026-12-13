@@ -499,7 +499,7 @@ pub fn claude_notice(reports: &[crate::mcp::install::PlaceReport]) -> Option<&'s
         .iter()
         .any(|r| matches!(r.state, PlaceState::Stale { .. }))
         .then_some(
-            "Claude's rustdm setup points to an old rdm. Fix it in Settings (s), under Claude.",
+            "An AI app's rustdm setup points to an old rdm. Fix it in Settings (s), under AI apps.",
         )
 }
 

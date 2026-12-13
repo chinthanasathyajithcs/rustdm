@@ -3,7 +3,7 @@ use crate::ipc::protocol::{
     DaemonLimits, DownloadDefaults, SetDefaultsParams, SetLimitsParams, CODE_INVALID_PARAMS,
 };
 use crate::ipc::protocol::{ToolInfo, ToolPhase};
-use crate::mcp::install::{ClaudeApp, PlaceReport, PlaceState};
+use crate::mcp::install::{AiApp, PlaceReport, PlaceState};
 use crate::tools::release::now_unix;
 use crate::tui::action::{Action, ClaudeOp};
 use crate::tui::daemon_link::ActionError;
@@ -380,12 +380,12 @@ fn claude_app(states: [PlaceState; 2]) -> App {
     App {
         claude: vec![
             PlaceReport {
-                app: ClaudeApp::Desktop,
+                app: AiApp::Desktop,
                 file: None,
                 state: desktop,
             },
             PlaceReport {
-                app: ClaudeApp::Code,
+                app: AiApp::Code,
                 file: None,
                 state: code,
             },
@@ -417,7 +417,7 @@ fn the_claude_rows_say_where_rustdm_is_set_up() {
 #[test]
 fn the_claude_keys_set_up_update_and_remove() {
     let mut app = claude_app([PlaceState::NotSetUp, PlaceState::SetUp]);
-    let set_up = Some(Action::Claude(ClaudeApp::Desktop, ClaudeOp::SetUp));
+    let set_up = Some(Action::Claude(AiApp::Desktop, ClaudeOp::SetUp));
     assert_eq!(send(&mut app, key(KeyCode::Char('i'))), set_up);
     assert_eq!(
         send(&mut app, key(KeyCode::Char('x'))),
@@ -430,7 +430,7 @@ fn the_claude_keys_set_up_update_and_remove() {
     app.settings.selected = SettingsField::ClaudeCode;
     assert_eq!(
         send(&mut app, key(KeyCode::Char('x'))),
-        Some(Action::Claude(ClaudeApp::Code, ClaudeOp::Remove))
+        Some(Action::Claude(AiApp::Code, ClaudeOp::Remove))
     );
     assert_eq!(
         send(&mut app, key(KeyCode::Char('u'))),
@@ -450,7 +450,7 @@ fn an_out_of_date_setup_gives_a_notice_at_start() {
     ]);
     assert!(claude_notice(&app.claude)
         .unwrap()
-        .starts_with("Claude's rustdm setup points to an old rdm."));
+        .starts_with("An AI app's rustdm setup points to an old rdm."));
     let app = claude_app([PlaceState::SetUp, PlaceState::NotSetUp]);
     assert_eq!(claude_notice(&app.claude), None);
 }
@@ -506,4 +506,50 @@ fn the_ask_me_row_follows_show_claude_downloads_in_order() {
         at(SettingsField::AskBeforeAiDownloads),
         at(SettingsField::ShowClaudeDownloads) + 1
     );
+}
+
+#[test]
+fn every_ai_app_has_a_row_and_an_app_not_installed_takes_no_keys() {
+    let mut app = claude_app([PlaceState::SetUp, PlaceState::SetUp]);
+    app.claude.push(PlaceReport {
+        app: AiApp::Codex,
+        file: None,
+        state: PlaceState::NotSetUp,
+    });
+    app.claude.push(PlaceReport {
+        app: AiApp::Cursor,
+        file: None,
+        state: PlaceState::NotInstalled,
+    });
+    app.settings.selected = SettingsField::Codex;
+    let text = draw(&mut app);
+    assert!(text.contains("AI apps"), "{text}");
+    assert!(text.contains("Not on this computer"), "{text}");
+    assert_eq!(
+        send(&mut app, key(KeyCode::Char('i'))),
+        Some(Action::Claude(AiApp::Codex, ClaudeOp::SetUp))
+    );
+    app.settings.selected = SettingsField::Cursor;
+    assert_eq!(send(&mut app, key(KeyCode::Char('i'))), None);
+}
+
+#[test]
+fn the_list_scrolls_so_the_selected_row_shows_at_80_by_24() {
+    let mut app = claude_app([PlaceState::SetUp, PlaceState::SetUp]);
+    app.settings.selected = SettingsField::Antigravity;
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    terminal.draw(|f| screens::render(f, &mut app)).unwrap();
+    let text = screen_text(&terminal);
+    assert!(text.contains("Antigravity"), "{text}");
+    let row = app
+        .hits
+        .settings
+        .iter()
+        .find(|(_, f)| *f == SettingsField::Antigravity)
+        .expect("the selected row is shown and clickable");
+    assert!(row.0.y < 24);
+
+    app.settings.selected = SettingsField::MaxActive;
+    terminal.draw(|f| screens::render(f, &mut app)).unwrap();
+    assert!(screen_text(&terminal).contains("Downloads at once"));
 }
