@@ -50,7 +50,7 @@ rustdm is a download manager for Windows. It splits big files across many connec
 ## Let your AI apps download
 
 <p align="center">
-  <img src="docs/images/how-ai-apps-work.png" width="100%" alt="1: paste a link into your AI app. 2: rustdm downloads it over many connections. 3: your AI app tells you when it's done.">
+  <img src="docs/images/how-ai-apps-work.png" width="100%" alt="1: ask your AI app to download 12 PDFs into a new folder called Rust course. 2: rustdm downloads them. 3: your AI app tells you all 12 are in Downloads\Rust course.">
 </p>
 
 Run `rdm mcp install` once (the setup can do it for you), restart your AI app, and ask it to download a link. Your AI app gets rustdm's speed and resume, and you keep control:
