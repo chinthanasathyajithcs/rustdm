@@ -46,7 +46,7 @@ jobs:
       - name: Run tests
         run: cargo test --features testing
 
-      # A build to try by hand: rdm.exe needs rdmd.exe and rdm-nmhost.exe in the same folder.
+      # A build to try by hand: rdm.exe needs rdmd.exe, rdm-nmhost.exe and rdm-tray.exe in the same folder.
       - name: Build Windows programs
         if: matrix.os == 'windows-latest'
         run: cargo build --release --bins
@@ -60,6 +60,7 @@ jobs:
             target/release/rdm.exe
             target/release/rdmd.exe
             target/release/rdm-nmhost.exe
+            target/release/rdm-tray.exe
           if-no-files-found: error
           retention-days: 14
 

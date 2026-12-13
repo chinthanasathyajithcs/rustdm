@@ -41,6 +41,7 @@ async fn main() -> ExitCode {
         .or_else(|| std::env::var_os(DATA_DIR_ENV).map(PathBuf::from))
         .unwrap_or_else(default_data_dir);
     init_logging(&data_dir);
+    rustdm::tray::start_beside_daemon(&endpoint);
 
     match run_daemon(
         &endpoint,

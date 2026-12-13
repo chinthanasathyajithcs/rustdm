@@ -21,6 +21,10 @@ name = "rdm-nmhost"
 path = "src/bin/rdm-nmhost.rs"
 
 [[bin]]
+name = "rdm-tray"
+path = "src/bin/rdm-tray.rs"
+
+[[bin]]
 name = "rdm-test-tool"
 path = "src/bin/rdm-test-tool.rs"
 required-features = ["testing"]

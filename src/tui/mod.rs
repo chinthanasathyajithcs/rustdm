@@ -27,7 +27,7 @@ use ratatui::crossterm::event::{
 };
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{
-    disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
+    disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen, SetTitle,
 };
 use ratatui::prelude::CrosstermBackend;
 use ratatui::Terminal;
@@ -113,10 +113,14 @@ fn restore_window(prefs_path: &std::path::Path) {
     }
 }
 
+/// The dashboard window's title; the tray finds an open dashboard by it.
+pub const WINDOW_TITLE: &str = "rustdm";
+
 fn enter_terminal() -> io::Result<Terminal<CursorResync<CrosstermBackend<io::Stdout>>>> {
     enable_raw_mode()?;
     execute!(
         io::stdout(),
+        SetTitle(WINDOW_TITLE),
         EnterAlternateScreen,
         EnableMouseCapture,
         EnableBracketedPaste
