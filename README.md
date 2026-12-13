@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/banner.png" width="100%" alt="rustdm: built for speed, light as a feather, written in Rust. Claude, Codex, Cursor and Antigravity can handle your downloads: just paste the link.">
+  <img src="docs/images/banner.png" width="100%" alt="rustdm: up to 16 connections, about 20 MB of memory, written in Rust. Claude, Codex, Cursor and Antigravity can handle your downloads: just paste the link.">
 </p>
 
 <p align="center">
@@ -34,20 +34,20 @@ Written in Rust, rustdm splits large files across up to 16 connections and picks
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/images/icons/fast.png" width="44" align="left">&nbsp;<b>Fast</b><br>Up to 16 connections per file. A connection that finishes takes over half of the slowest one's part, so the line stays busy to the end.</td>
-<td width="50%" valign="top"><img src="docs/images/icons/resume.png" width="44" align="left">&nbsp;<b>Picks up where it left off</b><br>After a pause, a crash, a lost network or a restart. Slow connections are reopened and busy servers retried politely.</td>
+<td width="50%" valign="top"><img src="docs/images/icons/fast.png" width="40"><br><b>Fast</b><br>Up to 16 connections per file. A connection that finishes takes over half of the slowest one's part, so the line stays busy to the end.</td>
+<td width="50%" valign="top"><img src="docs/images/icons/resume.png" width="40"><br><b>Picks up where it left off</b><br>After a pause, a crash, a lost network or a restart. Slow connections are reopened and busy servers retried politely.</td>
 </tr>
 <tr>
-<td valign="top"><img src="docs/images/icons/ai.png" width="44" align="left">&nbsp;<b>AI apps download for you</b><br>Claude, Codex, Cursor and Antigravity can start, watch, pause and cancel downloads through rustdm's MCP server.</td>
-<td valign="top"><img src="docs/images/icons/browser.png" width="44" align="left">&nbsp;<b>Catches browser downloads</b><br>Chrome and Edge hand downloads over with their cookies, so files behind a sign-in work. rustdm asks where to save.</td>
+<td valign="top"><img src="docs/images/icons/ai.png" width="40"><br><b>AI apps download for you</b><br>Claude, Codex, Cursor and Antigravity can start, watch, pause and cancel downloads through rustdm's MCP server.</td>
+<td valign="top"><img src="docs/images/icons/browser.png" width="40"><br><b>Catches browser downloads</b><br>Chrome and Edge hand downloads over with their cookies, so files behind a sign-in work. rustdm asks where to save.</td>
 </tr>
 <tr>
-<td valign="top"><img src="docs/images/icons/video.png" width="44" align="left">&nbsp;<b>Videos</b><br>A button on a playing video offers its qualities. HLS and DASH streams are joined into one file.</td>
-<td valign="top"><img src="docs/images/icons/queue.png" width="44" align="left">&nbsp;<b>A queue in the background</b><br>Downloads keep going when the window closes. Set how many run at once, cap the speed, sort files by type.</td>
+<td valign="top"><img src="docs/images/icons/video.png" width="40"><br><b>Videos</b><br>A button on a playing video offers its qualities. HLS and DASH streams are joined into one file.</td>
+<td valign="top"><img src="docs/images/icons/queue.png" width="40"><br><b>A queue in the background</b><br>Downloads keep going when the window closes. Set how many run at once, cap the speed, sort files by type.</td>
 </tr>
 <tr>
-<td valign="top"><img src="docs/images/icons/tray.png" width="44" align="left">&nbsp;<b>Tray icon and notifications</b><br>See what is downloading, pause or resume everything, and get a Windows notification when a download finishes or fails.</td>
-<td valign="top"><img src="docs/images/icons/update.png" width="44" align="left">&nbsp;<b>Stays up to date</b><br>A daily check for a new version. <code>rdm update</code> installs it and <code>rdm update --undo</code> goes back.</td>
+<td valign="top"><img src="docs/images/icons/tray.png" width="40"><br><b>Tray icon and notifications</b><br>See what is downloading, pause or resume everything, and get a Windows notification when a download finishes or fails.</td>
+<td valign="top"><img src="docs/images/icons/update.png" width="40"><br><b>Stays up to date</b><br>A daily check for a new version. <code>rdm update</code> installs it and <code>rdm update --undo</code> goes back.</td>
 </tr>
 </table>
 
