@@ -1,4 +1,4 @@
-//! Gives the Windows programs (rdm, rdmd, rdm-nmhost) the rustdm icon and the
+//! Gives the Windows programs (rdm, rdmd, rdm-nmhost, rdm-tray) the rustdm icon and the
 //! name Explorer and Task Manager show. Other systems build without it.
 
 const ICON: &str = "assets/icon/rustdm.ico";
