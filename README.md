@@ -1,6 +1,12 @@
-# rustdm
+<p align="center">
+  <img src="docs/images/banner.png" width="100%" alt="rustdm: a light, honest download manager for Windows, written in Rust">
+</p>
 
-**A light, honest download manager for Windows, written in Rust.**
+<p align="center">
+  <img src="https://img.shields.io/badge/platform-Windows-3a3a3a?style=flat-square" alt="Platform: Windows">
+  <img src="https://img.shields.io/badge/written%20in-Rust-3a3a3a?style=flat-square" alt="Written in Rust">
+  <img src="https://img.shields.io/badge/license-GPL--3.0-3a3a3a?style=flat-square" alt="License: GPL-3.0">
+</p>
 
 rustdm downloads big files fast over many connections, picks up where it left off after a crash or a dropped link, catches downloads and videos from Chrome and Edge, and lets AI apps such as Claude download for you, with rules you control. It has no ads and no telemetry, and when something goes wrong it says what happened in plain words.
 

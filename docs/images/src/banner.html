@@ -1,0 +1,46 @@
+<!doctype html><html><head><meta charset=utf8>
+<!-- Source of docs/images/banner.png. Render: chrome --headless --screenshot=banner.png --window-size=1280,400 --force-device-scale-factor=1.5 --default-background-color=00000000 --hide-scrollbars --virtual-time-budget=8000 banner.html -->
+<link rel=stylesheet href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500&family=JetBrains+Mono:wght@500;800&display=block">
+<style>
+html,body{margin:0;background:transparent}
+.b{position:relative;width:1280px;height:400px;box-sizing:border-box;border-radius:30px;overflow:hidden;
+ background:
+  repeating-linear-gradient(0deg,rgba(255,255,255,.018) 0 1px,transparent 1px 3px),
+  radial-gradient(120% 140% at 18% 0%,#3d3d3d 0%,#1d1d1d 45%,#0b0b0b 100%);}
+.b::before{content:"";position:absolute;inset:0;border-radius:30px;padding:4px;
+ background:linear-gradient(180deg,#fff 0%,#d9d9d9 36%,#8f8f8f 50%,#c9c9c9 64%,#777 100%);
+ -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
+.b::after{content:"";position:absolute;left:-10%;top:-60%;width:60%;height:220%;transform:rotate(18deg);
+ background:linear-gradient(90deg,transparent,rgba(255,255,255,.05),transparent);}
+.icon{position:absolute;left:66px;top:56px;filter:drop-shadow(0 14px 22px rgba(0,0,0,.7))}
+.txt{position:absolute;left:340px;top:66px;right:60px}
+h1{margin:0;font:800 124px/1 "JetBrains Mono",monospace;letter-spacing:-.04em;
+ background:linear-gradient(180deg,#fff 0%,#e4e4e4 34%,#8c8c8c 52%,#d2d2d2 68%,#8a8a8a 100%);
+ -webkit-background-clip:text;color:transparent;filter:drop-shadow(0 3px 0 #000) drop-shadow(0 8px 14px rgba(0,0,0,.6))}
+p{margin:16px 0 0;font:400 27px/1.35 "IBM Plex Sans",sans-serif;color:#bdbdbd;letter-spacing:.005em}
+.tags{margin-top:22px;display:flex;gap:10px;font:500 15px "JetBrains Mono",monospace;color:#d8d8d8}
+.tags span{padding:6px 13px;border-radius:7px;background:linear-gradient(180deg,#262626,#141414);
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.12),inset 0 -1px 0 rgba(0,0,0,.6),0 0 0 1px #3a3a3a}
+.map{position:absolute;left:66px;right:66px;bottom:34px;display:grid;grid-template-columns:repeat(56,1fr);gap:3px}
+.map i{height:9px;border-radius:2px;background:#262626;box-shadow:inset 0 1px 0 rgba(0,0,0,.6)}
+.map i.d{background:linear-gradient(180deg,#f2f2f2,#9a9a9a)}
+.map i.a{background:linear-gradient(180deg,#fff,#cfcfcf);box-shadow:0 0 8px rgba(255,255,255,.55)}
+</style></head><body><div class=b>
+<div class=icon><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="232" height="232">
+  
+  <defs>
+    <linearGradient id="chrome" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".36" stop-color="#d9d9d9"/><stop offset=".5" stop-color="#8f8f8f"/><stop offset=".64" stop-color="#c9c9c9"/><stop offset="1" stop-color="#777777"/></linearGradient>
+    <linearGradient id="steel" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ececec"/><stop offset=".55" stop-color="#a6a6a6"/><stop offset="1" stop-color="#666666"/></linearGradient>
+    <linearGradient id="engrave" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2c2c2c"/><stop offset="1" stop-color="#060606"/></linearGradient>
+    <linearGradient id="gun" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b3b3b"/><stop offset="1" stop-color="#101010"/></linearGradient>
+  </defs>
+  <rect x="6" y="6" width="244" height="244" rx="58" fill="url(#gun)"/><rect x="9" y="9" width="238" height="238" rx="55" fill="none" stroke="url(#chrome)" stroke-width="5"/>
+  <g transform="translate(25.6 34.8) scale(.8)"><g stroke="url(#steel)" stroke-width="14" stroke-linecap="round"><path d="M104 90 L96 52"/><path d="M152 90 L160 52"/></g><path d="M24 152 C24 102 72 80 128 80 C184 80 232 102 232 152 C232 196 186 218 128 218 C70 218 24 196 24 152 Z" fill="url(#chrome)" stroke="#4a4a4a" stroke-width="3"/><path d="M109 104 H147 V146 H174 L128 200 L82 146 H109 Z" fill="#ffffff" opacity=".75" transform="translate(0 4)" stroke="#ffffff" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M109 104 H147 V146 H174 L128 200 L82 146 H109 Z" fill="url(#engrave)" stroke="url(#engrave)" stroke-width="6" stroke-linejoin="round"/><circle cx="94" cy="40" r="25" fill="url(#steel)" stroke="#4a4a4a" stroke-width="3"/><circle cx="162" cy="40" r="25" fill="url(#steel)" stroke="#4a4a4a" stroke-width="3"/><circle cx="94" cy="40" r="19" fill="#0b0b0b"/><circle cx="162" cy="40" r="19" fill="#0b0b0b"/><circle cx="87" cy="32" r="7" fill="#fff"/><circle cx="155" cy="32" r="7" fill="#fff"/></g>
+</svg>
+</div>
+<div class=txt><h1>rustdm</h1>
+<p>A light, honest download manager for Windows, written in Rust.</p>
+<div class=tags><span>16 connections</span><span>resumes anything</span><span>Chrome &amp; Edge</span><span>videos</span><span>MCP for AI apps</span></div></div>
+<div class=map><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="a"></i><i class="a"></i><i class="e"></i><i class="e"></i><i class="e"></i><i class="e"></i><i class="e"></i><i class="e"></i><i class="e"></i><i class="e"></i><i class="e"></i><i class="e"></i><i class="e"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="a"></i><i class="e"></i><i class="e"></i><i class="e"></i><i class="e"></i><i class="e"></i><i class="e"></i><i class="e"></i><i class="e"></i><i class="e"></i><i class="e"></i><i class="e"></i><i class="e"></i><i class="e"></i><i class="e"></i><i class="e"></i><i class="e"></i><i class="e"></i><i class="e"></i><i class="e"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="a"></i><i class="a"></i><i class="e"></i><i class="e"></i><i class="e"></i><i class="e"></i></div>
+</div></body></html>
