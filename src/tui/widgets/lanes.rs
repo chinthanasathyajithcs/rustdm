@@ -38,8 +38,12 @@ pub fn render_lanes(frame: &mut Frame, tick: Option<&TelemetryTick>, area: Rect)
     let bar_width = (area.width as usize).saturating_sub(40).clamp(5, 30);
     for (i, lane) in t.lanes.iter().take(MAX_LANE_LINES).enumerate() {
         let len = lane.end.saturating_sub(lane.start);
+        // When another connection takes over the end of this one's range, bytes
+        // already on their way past the new end still count: never show more
+        // than the range itself ("102%, 4.9 MiB of 4.8 MiB").
+        let got = lane.downloaded_bytes.min(len);
         let fraction = if len > 0 {
-            Some(lane.downloaded_bytes as f64 / len as f64)
+            Some(got as f64 / len as f64)
         } else {
             Some(1.0)
         };
@@ -52,7 +56,7 @@ pub fn render_lanes(frame: &mut Frame, tick: Option<&TelemetryTick>, area: Rect)
         spans.extend(progress_spans(fraction, bar_width, style));
         spans.push(Span::raw(format!(
             "  {} of {}",
-            format_bytes(lane.downloaded_bytes),
+            format_bytes(got),
             format_bytes(len)
         )));
         lines.push(Line::from(spans));
@@ -100,4 +104,42 @@ fn render_pieces(frame: &mut Frame, map: &PieceMap, area: Rect) {
     }
     lines.extend(more_line(map.running.len()));
     frame.render_widget(Paragraph::new(lines), area);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ipc::protocol::SegmentProgress;
+    use crate::tui::state::test_support::screen_text;
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+
+    #[test]
+    fn a_lane_never_shows_more_than_its_own_range() {
+        const MIB: u64 = 1024 * 1024;
+        let tick = TelemetryTick {
+            id: "dl_1".into(),
+            downloaded_bytes: 0,
+            total_bytes: None,
+            speed_bps: 0,
+            active_connections: 1,
+            segments: Vec::new(),
+            // Its range was cut to 4 MiB after it had already got 4.1 MiB.
+            lanes: vec![SegmentProgress {
+                start: 0,
+                end: 4 * MIB,
+                downloaded_bytes: 4 * MIB + MIB / 10,
+                state: "active".into(),
+            }],
+            stall: None,
+            step: None,
+            pieces: None,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(80, 4)).unwrap();
+        terminal
+            .draw(|f| render_lanes(f, Some(&tick), f.area()))
+            .unwrap();
+        let text = screen_text(&terminal);
+        assert!(text.contains("100%  4.0 MiB of 4.0 MiB"), "{text}");
+    }
 }

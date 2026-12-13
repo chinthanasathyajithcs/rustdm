@@ -174,8 +174,8 @@ enum Commands {
         #[command(subcommand)]
         action: BrowserAction,
     },
-    /// Let Claude download through rustdm: with no action, serve Claude over
-    /// stdin and stdout (Claude starts this itself)
+    /// Let AI apps download through rustdm: with no action, serve one over
+    /// stdin and stdout (the app starts this itself)
     Mcp {
         #[command(subcommand)]
         action: Option<McpAction>,

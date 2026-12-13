@@ -1,134 +1,98 @@
-# rustdm (`rdm`)
+# rustdm
 
-A fast, resilient, segmented download engine and command-line utility for Windows 11 in Rust, inspired by Internet Download Manager (IDM).
+**A light, honest download manager for Windows, written in Rust.**
 
-## Features
+rustdm downloads big files fast over many connections, picks up where it left off after a crash or a dropped link, catches downloads and videos from Chrome and Edge, and lets AI apps such as Claude download for you, with rules you control. It has no ads and no telemetry, and when something goes wrong it says what happened in plain words.
 
-- **Multi-Connection Segmented Downloads:** Splits downloads into parallel byte ranges (`[start, end)`) over HTTP(S) with `If-Range` validators.
-- **Dynamic Work-Stealing:** Fast connections steal the upper half of the slowest remaining segment ($\ge 2\text{ MiB}$), keeping bandwidth fully saturated.
-- **Direct-to-Disk Offset Writes:** Preallocates `<final>.part` and writes slices directly into position without temporary slice files or slow post-download stitching.
-- **Crash Recovery & State Checkpointing:** Saves atomic JSON state (`<final>.part.rdm`) periodically and on pause. Killing the process at any moment and running `resume` completes the file byte-for-byte.
-- **Single-Connection Fallback:** Gracefully falls back to single-connection streaming if the server ignores byte ranges (`200 OK`) or uses chunked transfer encoding.
-- **Path Sanitization & Collision Safety:** Strips illegal Windows characters, protects reserved device names (`CON`, `PRN`, `NUL`), prevents directory traversal, and numbers collision duplicates (`file (1).iso`).
-- **Resilient Error Policy:** Exponential backoff with jitter on transient drops, `Retry-After` compliance on 429/503 responses, and clean pause on 403/404/410 link expiry.
+![The rustdm dashboard: a list of downloads with their progress, and the selected download's segment map and connections](docs/images/dashboard.png)
 
-## Building
+## What it does
 
-Requires Rust stable (2021 edition):
+- **Fast downloads.** Each file is split across up to 16 connections. When one connection finishes its part, it takes over half of the slowest connection's remaining part, so the link stays busy until the end. Parts are written straight into the final file.
+- **Never starts over for nothing.** Pause, close the window, lose the network or restart Windows: the download carries on from where it stopped once rustdm runs again. Slow or silent connections are reopened by themselves, and busy servers are retried politely.
+- **A queue in the background.** Downloads run in `rdmd`, a small background program, so they keep going when the window closes. Choose how many run at once, cap the total speed or one download's speed, and reorder the queue.
+- **Your browser hands downloads over.** With the rustdm extension, a download in Chrome or Edge comes to rustdm with its cookies, so files behind a sign-in work too. rustdm opens and asks where to save the file (you can turn that off).
+- **Videos.** A button on a playing video offers its qualities. YouTube and other sites go through [yt-dlp](https://github.com/yt-dlp/yt-dlp), and HLS and DASH streams are joined into one file with ffmpeg. rustdm fetches and checks both tools itself.
+- **AI apps can download for you.** Claude Desktop, Claude Code, Codex, Cursor and Antigravity can start, watch, pause and cancel downloads through rustdm's [MCP](https://modelcontextprotocol.io) server. An AI only sees its own downloads, never uses your browser sign-ins, and asks first before saving outside your download folder. You can make every AI download wait for your OK, and the Logs screen shows what each app did.
+- **Sort by type.** Optionally, new files go into `Video`, `Music`, `Documents`, `Compressed` or `Programs` inside your download folder.
+- **A tray icon** shows what is downloading, and Windows tells you when a download finishes or fails.
+- **Stays up to date.** rustdm checks for a new version once a day and tells you. `rdm update` installs it, and `rdm update --undo` goes back.
 
-```bash
-cargo build --release
+![A browser download waits while rustdm asks where to save it](docs/images/where-to-save.png)
+
+## What it doesn't do
+
+- No torrents and no FTP: rustdm downloads over HTTP and HTTPS.
+- No DRM-protected video (Netflix, Spotify and the like), and no live streams.
+- No Firefox extension yet; Chrome and Edge only.
+- Windows first. The engine, the daemon and the dashboard also build on Linux, but the installer, the tray and the browser connection are Windows only.
+
+## Install
+
+1. Download `rustdm-setup-<version>.exe` from the [Releases](https://github.com/chinthanasathyajithcs/rustdm/releases) page and run it. It installs for your Windows user only (no administrator needed) into `%LOCALAPPDATA%\Programs\rustdm`.
+2. Choose what it sets up: Start menu and Desktop shortcuts, the connection to Chrome and Edge, the AI apps it finds, and starting rustdm in the background.
+3. To catch downloads in the browser, load the extension: open `chrome://extensions` (or `edge://extensions`), turn on **Developer mode**, choose **Load unpacked**, and pick the `extension` folder inside the install folder.
+
+To remove rustdm, uninstall it from Windows' **Apps** settings. Your download queue and settings stay in `%LOCALAPPDATA%\rustdm`; delete that folder too if you want them gone.
+
+## Using it
+
+Double-click **rustdm** to open the dashboard. It works with the keyboard and the mouse:
+
+| Key | Does |
+|---|---|
+| `a` (or paste links) | Add downloads: folder, file name, connections and speed cap are filled in |
+| `p` / `r` / `c` / `x` | Pause, resume, cancel, remove |
+| `v` | Speed cap for the selected download |
+| `o` | Open the download's folder |
+| `Enter` | Choose a video's quality, answer a download that waits for you |
+| `s` / `l` / `?` | Settings, Logs (with the AI activity), Help |
+| `q` / `Q` | Close the dashboard (downloads keep going) / stop rustdm |
+
+**Settings** has the number of downloads at once, the total speed cap, the folder, connections and speed cap for new downloads, "Ask where to save", "Sort by file type", the helper tools, "Ask before AI downloads", and one row per AI app (`i` sets it up, `x` removes it).
+
+### From the command line
+
+Everything the dashboard does is also a command, for scripts:
+
+```text
+rdm add https://example.com/big.iso --dir D:\ISOs   add to the queue (starts rdmd if needed)
+rdm list                                             every download, in queue order
+rdm pause dl_3 / rdm resume dl_3 / rdm cancel dl_3
+rdm limits --max-active 2 --max-speed 5M             2 at once, 5 MiB/s in total
+rdm defaults --sort-by-type on --ask-where-to-save off
+rdm mcp install                                      connect the AI apps on this computer
+rdm browser install                                  connect Chrome and Edge
+rdm tools                                            yt-dlp, ffmpeg and deno: versions, update, roll back
+rdm update --check                                   is a newer rustdm out?
 ```
 
-The resulting binary will be in `target/release/rdm` (or `target/release/rdm.exe` on Windows).
+`rdm <command> --help` explains each one.
 
-## Testing
+## Privacy
 
-Run unit and integration tests (including the in-repo mock server and crash recovery suite):
+rustdm sends nothing about you anywhere. It only talks to:
+
+- the servers you download from;
+- GitHub: once a day to see whether a newer rustdm is out, and to fetch the helper tools for videos;
+- your AI apps and your browser, only on your own computer, through a pipe only your Windows user can open.
+
+## Build from source
+
+You need [Rust](https://rustup.rs) (stable).
 
 ```bash
-cargo test --features testing
-```
-
-Run formatting and clippy checks:
-
-```bash
-cargo fmt --check
+cargo build --release          # rdm, rdmd, rdm-nmhost and rdm-tray in target/release
+cargo test --features testing  # the whole test suite, against local test servers
 cargo clippy --all-targets --features testing -- -D warnings
 ```
 
-## Quick Start & Demo
-
-Start the throttled 64 MiB demo server in one terminal:
-
-```bash
-cargo run --features testing --example serve
-```
-
-In another terminal, run `rdm` to download the demo file:
-
-```bash
-cargo run -- download http://127.0.0.1:8080/demo.bin --connections 4
-```
-
-To test pause and resume, press `Ctrl+C` while downloading, then resume with:
-
-```bash
-cargo run -- resume path/to/demo.bin.part.rdm
-```
-
-## Background Daemon
-
-`rdm add` hands a download to the background daemon `rdmd` and starts the daemon if it is not running. Downloads keep going after the terminal closes.
-
-```bash
-cargo build                                   # builds both rdm and rdmd
-rdm add https://example.com/big.iso --dir ~/Downloads
-rdm list                                      # ID, status, progress, speed
-rdm pause dl_1
-rdm resume dl_1
-rdm cancel dl_1
-rdm daemon status                             # also: daemon start, daemon stop
-```
-
-Downloads cope with bad networks on their own: a connection that goes silent for 30 s is dropped and reopened, a connection that keeps dropping carries on as long as data still arrives, and a download that fails on network or server trouble goes to `retrying` and tries again by itself (after 3 s, 6 s, 12 s, ... up to 5 times in a row without progress). Missing download folders are created. A paused download from a server that cannot send part of a file starts over instead of failing.
-
-Only you can talk to your daemon: it listens on a per-user pipe (`\\.\pipe\rustdm-<user>`) or socket (`$XDG_RUNTIME_DIR/rustdm.sock`, or `/tmp/rustdm-<uid>.sock`), and `rdm` refuses to connect to one owned by another user. A cancelled download can be resumed with `rdm resume <id>` (it starts over if `--delete` removed its files); in the dashboard, `c` asks before cancelling. `rdmd` writes its log to `rdmd.log` in its data folder.
-
-`rdm daemon stop` pauses every active download and saves its state before the daemon exits. Use `--endpoint <socket path or pipe name>` to talk to a daemon other than the default one.
-
-Downloads wait in a queue: by default 3 run at once, in list order. Lowering `--max-active` sends the downloads furthest down the list back to the queue; they resume where they stopped once a slot frees up. A resumed download uses the same number of connections it started with. The queue and limits are saved to `queue.json` (in `%LOCALAPPDATA%\rustdm`, `~/.local/state/rustdm`, or `$RUSTDM_DATA_DIR`), so after a restart the daemon picks up where it left off.
-
-```bash
-rdm limits                                    # show the current limits
-rdm limits --max-active 2 --max-speed 2M      # 2 at once, 2 MiB/s combined; --max-speed off removes the cap
-rdm add https://example.com/a.iso --max-speed 500K   # cap one download
-rdm speed dl_2 1M                             # change one download's cap; 0 or off removes it
-rdm move dl_5 top                             # reorder the queue: top, up, down, bottom
-rdm cancel dl_4 --delete                      # also delete the partial files
-rdm remove dl_4                               # drop a finished or cancelled download from the list
-rdm defaults                                  # show the folder, connections and speed cap new downloads start with
-rdm defaults --dir ~/Downloads --connections 4 --speed off
-```
-
-Downloads added without `--dir`, `--connections` or `--max-speed` use those defaults, which the daemon saves and every client shares, so the CLI and the dashboard's Settings screen agree.
-
-## Dashboard
-
-Run `rdm` with no command (or `rdm tui`) for the full terminal interface. It starts the daemon if needed. Quitting with `q` leaves downloads running; `Q` stops the daemon after asking.
-
-- **Downloads:** every download in queue order, with status tabs (All, Downloading, Queued, Completed, Stopped) and counts. Below it, the selected download's details, a segment map of what is on disk, one bar per connection, and a speed graph (hidden when the terminal is under 24 rows).
-- **Settings (`s`):** downloads at once and the total speed cap, plus the folder, connections and speed cap new downloads start with. `Enter` edits a field, `Enter` saves it to the daemon, `Esc` cancels the edit.
-- **Logs (`l`):** the end of `rdmd.log`, updated while open, and the messages the footer has shown. `↑/↓`, `PgUp/PgDn` and the wheel scroll; `G` jumps to the newest line.
-- **Help (`?`):** every key for the current screen.
-- **Dialogs:** `a` (or pasting links) opens Add, with folder, file name, connections and speed cap filled in from the defaults; paste several links to add them all. `c` asks whether to keep or delete the partial files, and `v` sets one download's speed cap.
-- **Mouse:** click the toolbar buttons, tabs, rows, screen names, and dialog fields and buttons; the wheel scrolls.
-- **Download keys:** `a` add, `p` pause, `r` resume, `c` cancel, `x` remove, `v` speed cap, `o` open the download's folder, `Shift+↑/↓` or `K`/`J` reorder the queue, `←/→` or `1`-`5` tabs, `↑/↓` select. `Esc` goes back to Downloads.
-
-When output is not a terminal, or with `rdm tui --plain`, it prints a plain row each time a download changes and exits once nothing is running or queued, so scripts can use it.
-
-## Milestone Roadmap
-
-- **Milestone 1 (Complete):** Core multi-connection segmented download engine, dynamic work-stealing, direct-to-disk positional writes, atomic crash recovery, and `rdm` CLI utility.
-- **Milestone 2 (Complete):**
-  - **Pre-flight disk space check:** Verifies available drive space before allocating or writing.
-  - **Background Daemon (`rdmd`) (Done):** Runs downloads in the background over local IPC (Windows Named Pipes / Unix sockets), surviving terminal closure, controlled with `rdm add/list/pause/resume/cancel/daemon`.
-  - **Multi-Download Queue (Done):** At most N downloads at once, global and per-download speed caps, queue reordering, and a queue that survives daemon restarts.
-  - **Interactive Terminal UI (TUI) (Done):** Mouse-clickable buttons and tabs, browsable downloads table, live segment map, connection lanes, and speed graph using Ratatui, with a plain-text fallback for scripts.
-- **Terminal-first interface (Done):** the TUI is rustdm's complete interface, with Downloads, Settings, Logs and Help screens, dialogs for adding and managing downloads, and defaults for new downloads kept by the daemon. CLI subcommands stay for scripts. Design: [`docs/superpowers/specs/2026-11-09-rustdm-terminal-first-design.md`](docs/superpowers/specs/2026-11-09-rustdm-terminal-first-design.md); plan: [`docs/superpowers/plans/2026-11-09-rustdm-terminal-first.md`](docs/superpowers/plans/2026-11-09-rustdm-terminal-first.md).
-- **Later (Planned):**
-  - Browser extension integration & native messaging host, feeding downloads to the daemon.
-  - HLS/DASH stream downloads.
-  - A desktop GUI on the same daemon API, if one is needed.
+The Windows setup file is built with [Inno Setup 6](https://jrsoftware.org/isinfo.php): `iscc /DAppVersion=0.1.0 installer\rustdm.iss`. The extension's own tests run with `node --test "extension/test/*.test.js"`.
 
 ## License
 
 Copyright (C) 2026 ChinthanaSathyajith
 
-rustdm is free software: you can redistribute it and/or modify it under the terms of the
-GNU General Public License as published by the Free Software Foundation, either version 3
-of the License, or (at your option) any later version.
+rustdm is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
 
-rustdm is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
-even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-[GNU General Public License](LICENSE) for more details.
+rustdm is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the [GNU General Public License](LICENSE) for more details.
