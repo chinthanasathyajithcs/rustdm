@@ -28,6 +28,36 @@ fn processes_on_console() -> u32 {
     unsafe { GetConsoleProcessList(ids.as_mut_ptr(), ids.len() as u32) }
 }
 
+/// Stop this program's stdin, stdout and stderr from passing to programs it
+/// starts. Windows hands every inheritable handle to a child, so a dashboard
+/// opened by the browser host or by `rdm mcp` would otherwise keep the
+/// browser's or the AI app's pipe open for as long as it runs.
+#[cfg(windows)]
+pub fn keep_std_handles_to_self() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetStdHandle(which: u32) -> *mut std::ffi::c_void;
+        fn SetHandleInformation(handle: *mut std::ffi::c_void, mask: u32, flags: u32) -> i32;
+    }
+    const STD_INPUT: u32 = -10i32 as u32;
+    const STD_OUTPUT: u32 = -11i32 as u32;
+    const STD_ERROR: u32 = -12i32 as u32;
+    const HANDLE_FLAG_INHERIT: u32 = 1;
+    for which in [STD_INPUT, STD_OUTPUT, STD_ERROR] {
+        // SAFETY: GetStdHandle takes a constant and returns a handle or null /
+        // INVALID_HANDLE_VALUE; SetHandleInformation fails harmlessly on those.
+        unsafe {
+            let handle = GetStdHandle(which);
+            if !handle.is_null() {
+                SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn keep_std_handles_to_self() {}
+
 #[cfg(not(windows))]
 fn processes_on_console() -> u32 {
     0

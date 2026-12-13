@@ -39,20 +39,24 @@ pub async fn serve_stdio(endpoint: IpcEndpoint) -> Result<(), Box<dyn std::error
 /// which belong to Claude; the console host makes that window rdm's own, with
 /// rustdm's icon on the taskbar. Elsewhere there is no window to open.
 fn dashboard_opener(endpoint: IpcEndpoint) -> tools::Opener {
-    Arc::new(move || {
-        if !cfg!(windows) {
-            return Ok(());
-        }
-        let rdm = install::this_rdm()?;
-        let host = crate::console::this_host_exe();
-        std::process::Command::new("cmd")
-            .args(dashboard_args(&host, &rdm, &endpoint.to_string()))
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .map(|_| ())
-    })
+    Arc::new(move || open_dashboard(&install::this_rdm()?, &endpoint))
+}
+
+/// Open `rdm`'s dashboard in a window of its own (Windows only; elsewhere
+/// there is no window to open). Also used by the browser host.
+pub fn open_dashboard(rdm: &std::path::Path, endpoint: &IpcEndpoint) -> std::io::Result<()> {
+    if !cfg!(windows) {
+        return Ok(());
+    }
+    crate::console::keep_std_handles_to_self();
+    let host = crate::console::this_host_exe();
+    std::process::Command::new("cmd")
+        .args(dashboard_args(&host, rdm, &endpoint.to_string()))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
 }
 
 /// `cmd`'s arguments that start the dashboard: `rdm` inside the console
