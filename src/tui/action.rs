@@ -13,6 +13,8 @@ use crate::ipc::protocol::{
 pub enum Action {
     /// Add each of these downloads, one `download.add` per link.
     Add(Vec<AddDownloadParams>),
+    /// Start a browser download that waits for its folder, there.
+    Place(crate::ipc::protocol::PlaceParams),
     /// Pick the quality (and folder and name) of a video waiting for one.
     ChooseQuality(ChooseQualityParams),
     Pause(String),

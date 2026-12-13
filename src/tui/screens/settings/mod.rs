@@ -41,6 +41,10 @@ pub enum SettingsField {
     Folder,
     Connections,
     Speed,
+    /// A browser download waits for the user to pick its folder; Enter turns it on or off.
+    AskWhereToSave,
+    /// New downloads go into a folder for their type; Enter turns it on or off.
+    SortByType,
     /// The helper tools; these rows are not edited, they take `u` and `b`.
     YtDlp,
     Ffmpeg,
@@ -74,12 +78,14 @@ const GROUPS: [(&str, Group); 4] = [
 ];
 
 impl SettingsField {
-    pub const ALL: [SettingsField; 15] = [
+    pub const ALL: [SettingsField; 17] = [
         SettingsField::MaxActive,
         SettingsField::TotalSpeed,
         SettingsField::Folder,
         SettingsField::Connections,
         SettingsField::Speed,
+        SettingsField::AskWhereToSave,
+        SettingsField::SortByType,
         SettingsField::YtDlp,
         SettingsField::Ffmpeg,
         SettingsField::Deno,
@@ -99,6 +105,8 @@ impl SettingsField {
             SettingsField::Folder => "Folder",
             SettingsField::Connections => "Connections",
             SettingsField::Speed => "Speed cap per download",
+            SettingsField::AskWhereToSave => "Ask where to save",
+            SettingsField::SortByType => "Sort by file type",
             SettingsField::YtDlp => "yt-dlp",
             SettingsField::Ffmpeg => "ffmpeg",
             SettingsField::Deno => "deno",
@@ -121,6 +129,8 @@ impl SettingsField {
             SettingsField::YtDlp
             | SettingsField::Ffmpeg
             | SettingsField::Deno
+            | SettingsField::AskWhereToSave
+            | SettingsField::SortByType
             | SettingsField::ShowClaudeDownloads
             | SettingsField::AskBeforeAiDownloads
             | SettingsField::ClaudeDesktop
@@ -138,9 +148,11 @@ impl SettingsField {
     fn group(self) -> Group {
         match self {
             SettingsField::MaxActive | SettingsField::TotalSpeed => Group::Limits,
-            SettingsField::Folder | SettingsField::Connections | SettingsField::Speed => {
-                Group::NewDownloads
-            }
+            SettingsField::Folder
+            | SettingsField::Connections
+            | SettingsField::Speed
+            | SettingsField::AskWhereToSave
+            | SettingsField::SortByType => Group::NewDownloads,
             SettingsField::YtDlp | SettingsField::Ffmpeg | SettingsField::Deno => Group::Tools,
             SettingsField::ShowClaudeDownloads
             | SettingsField::AskBeforeAiDownloads
@@ -173,7 +185,10 @@ impl SettingsField {
     fn is_switch(self) -> bool {
         matches!(
             self,
-            SettingsField::ShowClaudeDownloads | SettingsField::AskBeforeAiDownloads
+            SettingsField::ShowClaudeDownloads
+                | SettingsField::AskBeforeAiDownloads
+                | SettingsField::AskWhereToSave
+                | SettingsField::SortByType
         )
     }
 
@@ -247,6 +262,8 @@ fn current_value(app: &App, field: SettingsField) -> Option<String> {
         SettingsField::YtDlp | SettingsField::Ffmpeg | SettingsField::Deno => None,
         SettingsField::ShowClaudeDownloads => defaults.map(|d| on_off(d.show_claude_downloads)),
         SettingsField::AskBeforeAiDownloads => defaults.map(|d| on_off(d.ask_before_ai_downloads)),
+        SettingsField::AskWhereToSave => defaults.map(|d| on_off(d.ask_where_to_save)),
+        SettingsField::SortByType => defaults.map(|d| on_off(d.sort_by_type)),
         SettingsField::ClaudeDesktop
         | SettingsField::ClaudeCode
         | SettingsField::Codex
@@ -270,6 +287,14 @@ fn toggle_switch(app: &mut App) -> Option<Action> {
         },
         SettingsField::AskBeforeAiDownloads => SetDefaultsParams {
             ask_before_ai_downloads: Some(!defaults.ask_before_ai_downloads),
+            ..Default::default()
+        },
+        SettingsField::AskWhereToSave => SetDefaultsParams {
+            ask_where_to_save: Some(!defaults.ask_where_to_save),
+            ..Default::default()
+        },
+        SettingsField::SortByType => SetDefaultsParams {
+            sort_by_type: Some(!defaults.sort_by_type),
             ..Default::default()
         },
         _ => return None,
@@ -402,6 +427,9 @@ fn parse_field(field: SettingsField, text: &str) -> Result<Action, String> {
         SettingsField::YtDlp | SettingsField::Ffmpeg | SettingsField::Deno => {
             return Err("Tools are updated with u, not edited".to_string())
         }
+        SettingsField::AskWhereToSave | SettingsField::SortByType => {
+            return Err("Enter turns this on or off".to_string())
+        }
         SettingsField::ShowClaudeDownloads
         | SettingsField::AskBeforeAiDownloads
         | SettingsField::ClaudeDesktop
@@ -511,6 +539,8 @@ fn render_field_block(
         let indent = Span::raw(" ".repeat((INDENT + LABEL_WIDTH) as usize));
         let what = match field {
             SettingsField::AskBeforeAiDownloads => "every AI download waits for your OK",
+            SettingsField::AskWhereToSave => "browser downloads wait for you to pick a folder",
+            SettingsField::SortByType => "Video, Music, Documents, Compressed, Programs",
             _ => "opens rdm when Claude downloads",
         };
         let hint = Span::styled(format!("Enter Turn on or off · {what}"), theme::DIM);

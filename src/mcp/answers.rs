@@ -65,6 +65,7 @@ pub fn wait_text(reason: &WaitReason) -> String {
         WaitReason::NewLink { host } => {
             format!("the user asked to approve every new link: {host}")
         }
+        WaitReason::ChooseFolder => "the user is picking where to save it".to_string(),
     }
 }
 

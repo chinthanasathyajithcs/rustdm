@@ -67,7 +67,7 @@ impl ConfirmDialog {
                 format!("Allow this download from {host}?")
             }
             Some(WaitReason::NewLink { host }) => format!("Allow the new link from {host}?"),
-            Some(WaitReason::AskMe) | None => {
+            Some(WaitReason::AskMe | WaitReason::ChooseFolder) | None => {
                 format!("Allow {} ({})?", summary.id, summary.filename)
             }
         };

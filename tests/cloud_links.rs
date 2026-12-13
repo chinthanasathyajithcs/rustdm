@@ -193,7 +193,8 @@ async fn a_browser_add_is_left_alone() {
             })
             .unwrap();
         assert_eq!(added.url, link);
-        assert_eq!(added.status, DownloadStatus::Queued);
+        // Not turned into a direct link; it waits for its folder like any browser file.
+        assert_eq!(added.status, DownloadStatus::Waiting);
     }
 }
 

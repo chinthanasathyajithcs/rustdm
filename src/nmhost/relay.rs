@@ -5,8 +5,8 @@ use crate::daemon::launch::{daemon_exe_path, spawn_detached};
 use crate::ipc::client::{connect_or_spawn, ClientError, DaemonClient};
 use crate::ipc::protocol::{
     AddDownloadParams, AddedBy, ChooseQualityParams, DownloadStatus, DownloadSummary, LookUpParams,
-    LookUpResult, CODE_DOWNLOAD_NOT_FOUND, CODE_DUPLICATE_DOWNLOAD, CODE_INVALID_PARAMS,
-    CODE_LOOKUP_FAILED,
+    LookUpResult, WaitReason, CODE_DOWNLOAD_NOT_FOUND, CODE_DUPLICATE_DOWNLOAD,
+    CODE_INVALID_PARAMS, CODE_LOOKUP_FAILED,
 };
 use crate::ipc::transport::IpcEndpoint;
 use crate::nmhost::frame::{read_frame, write_frame, FrameError};
@@ -226,10 +226,15 @@ async fn add<S: Fn() -> io::Result<()>>(
     }
     .await;
     match outcome {
-        Ok(summary) => HostReply::success(
-            id,
-            json!({ "download_id": summary.id, "filename": summary.filename }),
-        ),
+        Ok(summary) => {
+            if summary.wait_reason == Some(WaitReason::ChooseFolder) {
+                show_dashboard(endpoint).await;
+            }
+            HostReply::success(
+                id,
+                json!({ "download_id": summary.id, "filename": summary.filename }),
+            )
+        }
         Err(e) => {
             let reply = failure_for(id, e);
             log_failure(&url, &reply);
@@ -237,6 +242,24 @@ async fn add<S: Fn() -> io::Result<()>>(
         }
     }
 }
+
+/// A download waits for the user to pick its folder: open the dashboard,
+/// which asks, unless one is open already (it asks there and comes forward).
+async fn show_dashboard(endpoint: &IpcEndpoint) {
+    let Ok(mut client) = DaemonClient::connect(endpoint).await else {
+        return;
+    };
+    if client.ping().await.is_ok_and(|p| p.dashboards > 0) {
+        return;
+    }
+    let rdm = std::env::current_exe().map(|exe| exe.with_file_name(RDM_EXE));
+    if let Err(e) = rdm.and_then(|rdm| crate::mcp::open_dashboard(&rdm, endpoint)) {
+        tracing::warn!("could not open the dashboard: {e}");
+    }
+}
+
+/// `rdm`, beside the browser host in rustdm's folder.
+const RDM_EXE: &str = if cfg!(windows) { "rdm.exe" } else { "rdm" };
 
 /// Look a video up before the click (spec 1f). Never starts the daemon: a
 /// pointer resting on a video is not a request to run rustdm.

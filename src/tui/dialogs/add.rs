@@ -5,8 +5,8 @@ use super::{dialog_area, draw_box, put, render_buttons, DialogResult, DialogTarg
 use crate::dirs::{full_folder, home_dir};
 use crate::engine::MAX_CONNECTIONS;
 use crate::ipc::protocol::{
-    AddDownloadParams, DownloadDefaults, CODE_DESTINATION_EXISTS, CODE_INVALID_PATH,
-    CODE_PERMISSION_DENIED,
+    AddDownloadParams, DownloadDefaults, DownloadSummary, PlaceParams, CODE_DESTINATION_EXISTS,
+    CODE_INVALID_PATH, CODE_PERMISSION_DENIED,
 };
 use crate::tui::action::Action;
 use crate::tui::daemon_link::ActionError;
@@ -22,6 +22,7 @@ use ratatui::Frame;
 
 const ONLY_HTTP: &str = "Only http and https links can be downloaded";
 const NO_URL: &str = "Paste or type a link to download";
+const NO_FOLDER: &str = "Type the folder to save it in";
 const DIALOG_WIDTH: u16 = 76;
 /// Borders, the message row, two rows per field and the buttons.
 const DIALOG_HEIGHT: u16 = 2 + 1 + 2 * AddField::ALL.len() as u16 + 1;
@@ -74,9 +75,29 @@ pub struct AddDialog {
     errors: [Option<String>; 5],
     title_error: Option<String>,
     pending: bool,
+    /// The browser download this dialog picks a folder for; its link is fixed.
+    place: Option<String>,
 }
 
 impl AddDialog {
+    /// The dialog for a browser download that waits for its folder: its link
+    /// fixed, its folder and name filled in, the cursor on the folder.
+    pub fn place(d: &DownloadSummary, defaults: Option<&DownloadDefaults>) -> Self {
+        let mut dialog = Self::new(defaults, None);
+        dialog.fields[AddField::Url as usize] = TextField::new(&d.url);
+        dialog.fields[AddField::Folder as usize] =
+            TextField::new(&d.destination.display().to_string());
+        dialog.fields[AddField::Name as usize] = TextField::new(&d.filename);
+        dialog.focus = AddField::Folder;
+        dialog.place = Some(d.id.clone());
+        dialog
+    }
+
+    /// The download this dialog picks a folder for, if it is one.
+    pub fn placing(&self) -> Option<&str> {
+        self.place.as_deref()
+    }
+
     /// A dialog whose folder, connections and speed start from `defaults`,
     /// with `paste` already in the URL field.
     pub fn new(defaults: Option<&DownloadDefaults>, paste: Option<&str>) -> Self {
@@ -102,6 +123,7 @@ impl AddDialog {
             errors: Default::default(),
             title_error: None,
             pending: false,
+            place: None,
         };
         if let Some(text) = paste {
             dialog.paste_urls(text);
@@ -153,6 +175,7 @@ impl AddDialog {
             }
             Event::Paste(text) if !self.pending => {
                 match self.focus {
+                    AddField::Url if self.place.is_some() => {}
                     AddField::Url => self.paste_urls(text),
                     field => self.fields[field as usize].paste(text),
                 }
@@ -166,7 +189,9 @@ impl AddDialog {
         match target {
             DialogTarget::Field(i) => {
                 if let Some(field) = AddField::ALL.get(i) {
-                    self.focus = *field;
+                    if !(self.place.is_some() && *field == AddField::Url) {
+                        self.focus = *field;
+                    }
                 }
                 DialogResult::Used
             }
@@ -194,6 +219,7 @@ impl AddDialog {
                     self.fields[AddField::Url as usize] = fresh;
                 }
             }
+            _ if self.place.is_some() && self.focus == AddField::Url => {}
             _ => {
                 self.fields[self.focus as usize].handle_key(key);
             }
@@ -204,6 +230,10 @@ impl AddDialog {
     fn move_focus(&mut self, step: usize) {
         let next = (self.focus as usize + step) % AddField::ALL.len();
         self.focus = AddField::ALL[next];
+        // A placed download's link is fixed: the cursor passes it by.
+        if self.place.is_some() && self.focus == AddField::Url {
+            self.move_focus(step);
+        }
     }
 
     /// One pasted line goes into the field; several become a list of links.
@@ -222,6 +252,19 @@ impl AddDialog {
     fn submit(&mut self) -> DialogResult {
         self.errors = Default::default();
         self.title_error = None;
+        if let Some(id) = self.place.clone() {
+            return match self.place_params(id) {
+                Ok(params) => {
+                    self.pending = true;
+                    DialogResult::Submit(Action::Place(params))
+                }
+                Err((field, message)) => {
+                    self.errors[field as usize] = Some(message);
+                    self.focus = field;
+                    DialogResult::Used
+                }
+            };
+        }
         match self.params() {
             Ok(params) => {
                 self.pending = true;
@@ -238,6 +281,32 @@ impl AddDialog {
     /// The text of `field`, or `None` when it is blank.
     fn optional(&self, field: AddField) -> Option<&str> {
         Some(self.field_text(field).trim()).filter(|t| !t.is_empty())
+    }
+
+    /// Check the fields and build the `download.place` for download `id`.
+    fn place_params(&self, id: String) -> Result<PlaceParams, (AddField, String)> {
+        let folder = self
+            .optional(AddField::Folder)
+            .ok_or((AddField::Folder, NO_FOLDER.to_string()))?;
+        let folder =
+            full_folder(folder, home_dir().as_deref()).map_err(|e| (AddField::Folder, e))?;
+        let connections = self
+            .optional(AddField::Connections)
+            .map(|t| parse_count(t, 1, MAX_CONNECTIONS))
+            .transpose()
+            .map_err(|e| (AddField::Connections, e))?;
+        let max_bytes_per_sec = self
+            .optional(AddField::Speed)
+            .map(parse_speed)
+            .transpose()
+            .map_err(|e| (AddField::Speed, e))?;
+        Ok(PlaceParams {
+            id,
+            folder,
+            filename: self.optional(AddField::Name).map(String::from),
+            connections: connections.map(|n| n as usize),
+            max_bytes_per_sec,
+        })
     }
 
     /// Check every field and build one `download.add` per link.
@@ -315,16 +384,27 @@ impl AddDialog {
     }
 
     pub fn render(&self, frame: &mut Frame, area: Rect) -> Vec<(Rect, DialogTarget)> {
-        let inner = draw_box(
-            frame,
-            dialog_area(area, DIALOG_WIDTH, DIALOG_HEIGHT),
-            "Add a download",
-        );
+        let placing = self.place.is_some();
+        let title = if placing {
+            "Where to save this download"
+        } else {
+            "Add a download"
+        };
+        let inner = draw_box(frame, dialog_area(area, DIALOG_WIDTH, DIALOG_HEIGHT), title);
         let mut hits = Vec::new();
         let message = match (&self.title_error, self.pending) {
             (Some(err), _) => Span::styled(err.clone(), theme::ERROR),
+            (None, true) if placing => Span::styled("Starting…", theme::MUTED),
             (None, true) => Span::styled("Adding…", theme::MUTED),
+            (None, false) if placing => {
+                Span::styled("From your browser · Tab moves between fields", theme::DIM)
+            }
             (None, false) => Span::styled("Tab moves between fields", theme::DIM),
+        };
+        let (enter, escape) = if placing {
+            ("[ Enter Download ]", "[ Esc Later ]")
+        } else {
+            ("[ Enter Add ]", "[ Esc Cancel ]")
         };
         put(frame, inner, 0, Line::from(message));
         for (i, field) in AddField::ALL.into_iter().enumerate() {
@@ -345,8 +425,8 @@ impl AddDialog {
             DIALOG_HEIGHT - 3,
             inner.x + LABEL_WIDTH,
             &[
-                ("[ Enter Add ]", KeyCode::Enter, theme::BUTTON_ADD),
-                ("[ Esc Cancel ]", KeyCode::Esc, theme::BUTTON),
+                (enter, KeyCode::Enter, theme::BUTTON_ADD),
+                (escape, KeyCode::Esc, theme::BUTTON),
             ],
         ));
         hits
@@ -427,6 +507,8 @@ mod tests {
             max_bytes_per_sec: 512 * 1024,
             show_claude_downloads: true,
             ask_before_ai_downloads: false,
+            ask_where_to_save: true,
+            sort_by_type: false,
         }
     }
 
@@ -455,6 +537,58 @@ mod tests {
         while dialog.focused() != field {
             press(dialog, KeyCode::Tab);
         }
+    }
+
+    fn waiting_browser_file() -> DownloadSummary {
+        use crate::ipc::protocol::{DownloadStatus, WaitReason};
+        DownloadSummary {
+            wait_reason: Some(WaitReason::ChooseFolder),
+            destination: DEFAULT_DIR.into(),
+            ..crate::tui::state::test_support::summary("dl_7", DownloadStatus::Waiting)
+        }
+    }
+
+    #[test]
+    fn placing_a_browser_file_sends_its_folder_and_name_and_keeps_the_link() {
+        let mut dialog = AddDialog::place(&waiting_browser_file(), Some(&defaults()));
+        assert_eq!(dialog.placing(), Some("dl_7"));
+        assert_eq!(dialog.focused(), AddField::Folder, "starts on the folder");
+        assert_eq!(dialog.field_text(AddField::Name), "dl_7.bin");
+        focus(&mut dialog, AddField::Name);
+        press(&mut dialog, KeyCode::End);
+        type_text(&mut dialog, "x");
+        // Tab goes round past the link, which stays as it came.
+        for _ in 0..AddField::ALL.len() {
+            press(&mut dialog, KeyCode::Tab);
+            assert_ne!(dialog.focused(), AddField::Url);
+        }
+        assert_eq!(
+            dialog.field_text(AddField::Url),
+            "http://example.com/dl_7.bin"
+        );
+        match press(&mut dialog, KeyCode::Enter) {
+            DialogResult::Submit(Action::Place(p)) => {
+                assert_eq!(p.id, "dl_7");
+                assert_eq!(p.folder, std::path::PathBuf::from(DEFAULT_DIR));
+                assert_eq!(p.filename.as_deref(), Some("dl_7.binx"));
+                assert_eq!(p.connections, Some(4));
+            }
+            other => panic!(
+                "expected a Place submit, got {other:?}: {:?}",
+                AddField::ALL.map(|f| dialog.error(f).map(str::to_string))
+            ),
+        }
+    }
+
+    #[test]
+    fn a_placed_file_needs_a_folder() {
+        let mut dialog = AddDialog::place(&waiting_browser_file(), Some(&defaults()));
+        press(&mut dialog, KeyCode::End);
+        while !dialog.field_text(AddField::Folder).is_empty() {
+            press(&mut dialog, KeyCode::Backspace);
+        }
+        assert_eq!(press(&mut dialog, KeyCode::Enter), DialogResult::Used);
+        assert_eq!(dialog.error(AddField::Folder), Some(NO_FOLDER));
     }
 
     #[test]

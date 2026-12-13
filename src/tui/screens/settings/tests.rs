@@ -64,6 +64,8 @@ fn settings_app() -> App {
             max_bytes_per_sec: 0,
             show_claude_downloads: true,
             ask_before_ai_downloads: false,
+            ask_where_to_save: true,
+            sort_by_type: false,
         }),
         ..App::default()
     }
@@ -95,7 +97,7 @@ fn the_screen_shows_both_groups_with_their_values() {
 #[test]
 fn u_and_b_dispatch_tool_actions_and_enter_is_ignored_on_tools() {
     let mut app = settings_app();
-    for _ in 0..5 {
+    for _ in 0..7 {
         send(&mut app, key(KeyCode::Down));
     }
     assert_eq!(app.settings.selected, SettingsField::YtDlp);
@@ -163,7 +165,7 @@ fn tool_row_shows_version_previous_state_and_failure_note() {
         },
     ];
 
-    for _ in 0..7 {
+    for _ in 0..9 {
         send(&mut app, key(KeyCode::Down));
     }
     assert_eq!(app.settings.selected, SettingsField::Deno);
@@ -218,6 +220,7 @@ fn enter_edits_and_saves_one_field() {
             max_bytes_per_sec: None,
             show_claude_downloads: None,
             ask_before_ai_downloads: None,
+            ..Default::default()
         }))
     );
     app.apply_outcome(Ok(Default::default()));
