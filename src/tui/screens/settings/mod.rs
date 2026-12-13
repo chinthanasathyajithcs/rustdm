@@ -5,7 +5,7 @@ use crate::daemon::core::MAX_ACTIVE_LIMIT;
 use crate::dirs::{full_folder, home_dir};
 use crate::engine::MAX_CONNECTIONS;
 use crate::ipc::protocol::{SetDefaultsParams, SetLimitsParams, ToolName};
-use crate::mcp::install::ClaudeApp;
+use crate::mcp::install::AiApp;
 use crate::tui::action::Action;
 use crate::tui::daemon_link::ActionError;
 use crate::tui::format::format_speed_cap;
@@ -49,9 +49,12 @@ pub enum SettingsField {
     ShowClaudeDownloads,
     /// Ask-me: every AI download waits for the user's OK; Enter turns it on or off.
     AskBeforeAiDownloads,
-    /// Whether Claude is set up to use rustdm; these rows take `i`, `u` and `x`.
+    /// Whether each AI app is set up to use rustdm; these rows take `i`, `u` and `x`.
     ClaudeDesktop,
     ClaudeCode,
+    Codex,
+    Cursor,
+    Antigravity,
 }
 
 /// The groups of fields, in the order they are drawn.
@@ -60,18 +63,18 @@ enum Group {
     Limits,
     NewDownloads,
     Tools,
-    Claude,
+    Ai,
 }
 
 const GROUPS: [(&str, Group); 4] = [
     ("Limits", Group::Limits),
     ("New downloads", Group::NewDownloads),
     ("Tools", Group::Tools),
-    ("Claude", Group::Claude),
+    ("AI apps", Group::Ai),
 ];
 
 impl SettingsField {
-    pub const ALL: [SettingsField; 12] = [
+    pub const ALL: [SettingsField; 15] = [
         SettingsField::MaxActive,
         SettingsField::TotalSpeed,
         SettingsField::Folder,
@@ -84,6 +87,9 @@ impl SettingsField {
         SettingsField::AskBeforeAiDownloads,
         SettingsField::ClaudeDesktop,
         SettingsField::ClaudeCode,
+        SettingsField::Codex,
+        SettingsField::Cursor,
+        SettingsField::Antigravity,
     ];
 
     pub fn label(self) -> &'static str {
@@ -100,6 +106,9 @@ impl SettingsField {
             SettingsField::AskBeforeAiDownloads => "Ask before AI downloads",
             SettingsField::ClaudeDesktop => "Claude Desktop",
             SettingsField::ClaudeCode => "Claude Code",
+            SettingsField::Codex => "Codex",
+            SettingsField::Cursor => "Cursor",
+            SettingsField::Antigravity => "Antigravity",
         }
     }
 
@@ -115,7 +124,10 @@ impl SettingsField {
             | SettingsField::ShowClaudeDownloads
             | SettingsField::AskBeforeAiDownloads
             | SettingsField::ClaudeDesktop
-            | SettingsField::ClaudeCode => String::new(),
+            | SettingsField::ClaudeCode
+            | SettingsField::Codex
+            | SettingsField::Cursor
+            | SettingsField::Antigravity => String::new(),
         }
     }
 
@@ -133,15 +145,21 @@ impl SettingsField {
             SettingsField::ShowClaudeDownloads
             | SettingsField::AskBeforeAiDownloads
             | SettingsField::ClaudeDesktop
-            | SettingsField::ClaudeCode => Group::Claude,
+            | SettingsField::ClaudeCode
+            | SettingsField::Codex
+            | SettingsField::Cursor
+            | SettingsField::Antigravity => Group::Ai,
         }
     }
 
-    /// The Claude app this row is about, for the two Claude rows.
-    pub fn claude(self) -> Option<ClaudeApp> {
+    /// The AI app this row is about, for the app rows.
+    pub fn claude(self) -> Option<AiApp> {
         match self {
-            SettingsField::ClaudeDesktop => Some(ClaudeApp::Desktop),
-            SettingsField::ClaudeCode => Some(ClaudeApp::Code),
+            SettingsField::ClaudeDesktop => Some(AiApp::Desktop),
+            SettingsField::ClaudeCode => Some(AiApp::Code),
+            SettingsField::Codex => Some(AiApp::Codex),
+            SettingsField::Cursor => Some(AiApp::Cursor),
+            SettingsField::Antigravity => Some(AiApp::Antigravity),
             _ => None,
         }
     }
@@ -229,9 +247,11 @@ fn current_value(app: &App, field: SettingsField) -> Option<String> {
         SettingsField::YtDlp | SettingsField::Ffmpeg | SettingsField::Deno => None,
         SettingsField::ShowClaudeDownloads => defaults.map(|d| on_off(d.show_claude_downloads)),
         SettingsField::AskBeforeAiDownloads => defaults.map(|d| on_off(d.ask_before_ai_downloads)),
-        SettingsField::ClaudeDesktop | SettingsField::ClaudeCode => {
-            field.claude().map(|which| claude_value(app, which))
-        }
+        SettingsField::ClaudeDesktop
+        | SettingsField::ClaudeCode
+        | SettingsField::Codex
+        | SettingsField::Cursor
+        | SettingsField::Antigravity => field.claude().map(|which| claude_value(app, which)),
     }
 }
 
@@ -385,60 +405,107 @@ fn parse_field(field: SettingsField, text: &str) -> Result<Action, String> {
         SettingsField::ShowClaudeDownloads
         | SettingsField::AskBeforeAiDownloads
         | SettingsField::ClaudeDesktop
-        | SettingsField::ClaudeCode => {
-            return Err("Claude's rows take a key, not typing".to_string())
+        | SettingsField::ClaudeCode
+        | SettingsField::Codex
+        | SettingsField::Cursor
+        | SettingsField::Antigravity => {
+            return Err("The AI rows take a key, not typing".to_string())
         }
     })
 }
 
-/// Draw both groups and record each field's row in `app.hits.settings`.
+/// The screen's lines, counted from the top of the list: only those from
+/// `skip` on that fit in `inner` are drawn, so the list scrolls.
+pub(super) struct Rows {
+    inner: Rect,
+    line: u16,
+    skip: u16,
+}
+
+impl Rows {
+    /// Where the next line goes on screen, if it is shown.
+    fn next(&mut self) -> Option<Rect> {
+        let line = self.line;
+        self.line += 1;
+        let y = self.inner.y + line.checked_sub(self.skip)?;
+        (y < self.inner.bottom()).then(|| Rect::new(self.inner.x, y, self.inner.width, 1))
+    }
+}
+
+/// Draw the groups, scrolled so the selected field and its notes show, and
+/// record each shown field's row in `app.hits.settings`.
 pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
     let block = Block::new().borders(Borders::ALL).title(" Settings ");
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    let mut y = inner.y;
+    // First counted without drawing, to find where the selected field ends.
+    let mut count = Rows {
+        inner,
+        line: 0,
+        skip: u16::MAX,
+    };
+    let (_, end) = render_groups(frame, app, &mut count);
+    let skip = (end + 1).saturating_sub(inner.height);
+    let mut rows = Rows {
+        inner,
+        line: 0,
+        skip,
+    };
+    let (hits, _) = render_groups(frame, app, &mut rows);
+    app.hits.settings = hits;
+}
+
+/// The groups; returns the shown fields' rows and the line the selected field ends on.
+fn render_groups(
+    frame: &mut Frame,
+    app: &App,
+    rows: &mut Rows,
+) -> (Vec<(Rect, SettingsField)>, u16) {
     let mut hits = Vec::new();
+    let mut end = 0;
     for (title, group) in GROUPS {
-        if y > inner.y {
-            y += 1;
+        if rows.line > 0 {
+            rows.line += 1;
         }
         put_line(
             frame,
-            inner,
-            &mut y,
+            rows,
             Line::styled(format!(" {title}"), theme::TABLE_HEADER),
         );
         for field in SettingsField::ALL
             .into_iter()
             .filter(|f| f.group() == group)
         {
-            if y >= inner.bottom() {
-                break;
+            if let Some(row) = render_field_block(frame, app, field, rows) {
+                hits.push((row, field));
             }
-            hits.push((Rect::new(inner.x, y, inner.width, 1), field));
-            render_field_block(frame, app, field, inner, &mut y);
+            if field == app.settings.selected {
+                end = rows.line.saturating_sub(1);
+            }
         }
     }
-    app.hits.settings = hits;
+    (hits, end)
 }
 
-/// One field's row, with what sits under it: a tool's notes, or the edit hint.
+/// One field's row, with what sits under it: a tool's notes, or the edit
+/// hint. Returns the row when it is shown.
 fn render_field_block(
     frame: &mut Frame,
     app: &App,
     field: SettingsField,
-    inner: Rect,
-    y: &mut u16,
-) {
-    render_field(frame, app, field, Rect::new(inner.x, *y, inner.width, 1));
-    *y += 1;
+    rows: &mut Rows,
+) -> Option<Rect> {
+    let row = rows.next();
+    if let Some(row) = row {
+        render_field(frame, app, field, row);
+    }
     let selected = field == app.settings.selected;
     if let Some(tool) = field.tool() {
-        render_tool_notes(frame, app, tool, selected, inner, y);
+        render_tool_notes(frame, app, tool, selected, rows);
     }
     if let Some(which) = field.claude() {
-        render_claude_notes(frame, app, which, selected, inner, y);
+        render_claude_notes(frame, app, which, selected, rows);
     }
     if selected && field.is_switch() {
         let indent = Span::raw(" ".repeat((INDENT + LABEL_WIDTH) as usize));
@@ -447,7 +514,7 @@ fn render_field_block(
             _ => "opens rdm when Claude downloads",
         };
         let hint = Span::styled(format!("Enter Turn on or off · {what}"), theme::DIM);
-        put_line(frame, inner, y, Line::from(vec![indent, hint]));
+        put_line(frame, rows, Line::from(vec![indent, hint]));
     }
     if selected && app.settings.is_editing() {
         let under = match &app.settings.error {
@@ -458,16 +525,16 @@ fn render_field_block(
             ),
         };
         let indent = Span::raw(" ".repeat((INDENT + LABEL_WIDTH) as usize));
-        put_line(frame, inner, y, Line::from(vec![indent, under]));
+        put_line(frame, rows, Line::from(vec![indent, under]));
     }
+    row
 }
 
-/// Draw `line` on row `y` of `inner` if it fits, and move `y` down.
-pub(super) fn put_line(frame: &mut Frame, inner: Rect, y: &mut u16, line: Line) {
-    if *y < inner.bottom() {
-        frame.render_widget(Paragraph::new(line), Rect::new(inner.x, *y, inner.width, 1));
+/// Draw `line` on the next line, if it is shown.
+pub(super) fn put_line(frame: &mut Frame, rows: &mut Rows, line: Line) {
+    if let Some(row) = rows.next() {
+        frame.render_widget(Paragraph::new(line), row);
     }
-    *y += 1;
 }
 
 fn render_field(frame: &mut Frame, app: &App, field: SettingsField, row: Rect) {

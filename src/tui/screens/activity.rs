@@ -74,16 +74,29 @@ pub fn time_text(at_ms: u64, now_ms: u64, tz: &TimeZone) -> String {
 }
 
 pub fn badge_text(app: &str) -> String {
-    if is_claude(app) {
-        return "Claude".to_string();
+    match known_app(app) {
+        Some(name) => name.to_string(),
+        None => app.chars().take(BADGE_CHARS).collect(),
     }
-    app.chars().take(BADGE_CHARS).collect()
 }
 
-/// Claude Code ("claude-code"), Claude Desktop ("claude-ai") and the like.
-fn is_claude(app: &str) -> bool {
+/// The apps rustdm knows by name, as each one calls itself first.
+const KNOWN_APPS: [(&str, &str); 5] = [
+    ("claude", "Claude"),
+    ("codex", "Codex"),
+    ("cursor", "Cursor"),
+    ("antigravity", "Antigravity"),
+    ("gemini", "Gemini"),
+];
+
+/// "Claude" for Claude Code ("claude-code") and Claude Desktop ("claude-ai"),
+/// "Codex" for "codex-mcp-client", and the like.
+fn known_app(app: &str) -> Option<&'static str> {
     let name = app.to_lowercase();
-    name == "claude" || name.starts_with("claude-") || name.starts_with("claude ")
+    KNOWN_APPS.iter().find_map(|(start, shown)| {
+        let rest = name.strip_prefix(start)?;
+        (rest.is_empty() || rest.starts_with(['-', ' ', '_'])).then_some(*shown)
+    })
 }
 
 fn now_ms() -> u64 {
@@ -286,6 +299,15 @@ mod tests {
         assert_eq!(badge_text("Claude"), "Claude");
     }
 
+    #[test]
+    fn known_apps_show_their_own_names() {
+        assert_eq!(badge_text("claude-code"), "Claude");
+        assert_eq!(badge_text("codex-mcp-client"), "Codex");
+        assert_eq!(badge_text("cursor-vscode"), "Cursor");
+        assert_eq!(badge_text("antigravity"), "Antigravity");
+        assert_eq!(badge_text("cursorish"), "cursorish", "only the whole word");
+    }
+
     fn entry(name: &str, app: Option<&str>, action: ActivityAction) -> ActivityEntry {
         ActivityEntry {
             at_ms: AT,
@@ -373,7 +395,7 @@ mod tests {
         assert_eq!(badge_text("claude-code"), "Claude");
         assert_eq!(badge_text("claude-ai"), "Claude");
         assert_eq!(badge_text("Claude Desktop"), "Claude");
-        assert_eq!(badge_text("codex"), "codex");
+        assert_eq!(badge_text("codex"), "Codex");
         assert_eq!(badge_text("claudette-helper"), "claudette-he");
     }
 }

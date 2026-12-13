@@ -3,6 +3,7 @@
 //! Nothing but MCP messages goes to stdout; logs go to stderr.
 
 pub mod answers;
+pub mod apps;
 pub mod batch;
 mod control;
 mod download;

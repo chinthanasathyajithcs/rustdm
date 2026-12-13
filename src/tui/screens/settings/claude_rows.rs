@@ -2,17 +2,16 @@
 //! Desktop and Claude Code are set up to use this rdm, and the keys that set
 //! them up, update a setup that points to an old rdm, or remove it.
 
-use super::{put_line, INDENT, LABEL_WIDTH};
-use crate::mcp::install::{ClaudeApp, PlaceState};
+use super::{put_line, Rows, INDENT, LABEL_WIDTH};
+use crate::mcp::install::{AiApp, PlaceState};
 use crate::tui::action::{Action, ClaudeOp};
 use crate::tui::state::App;
 use crate::tui::theme;
-use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::Frame;
 
 /// One app's state over all its places: out of date wins, then set up.
-pub(super) fn claude_state(app: &App, which: ClaudeApp) -> PlaceState {
+pub(super) fn claude_state(app: &App, which: AiApp) -> PlaceState {
     let states: Vec<&PlaceState> = app
         .claude
         .iter()
@@ -24,47 +23,54 @@ pub(super) fn claude_state(app: &App, which: ClaudeApp) -> PlaceState {
     find(|s| matches!(s, PlaceState::Stale { .. }))
         .or_else(|| find(|s| *s == PlaceState::SetUp))
         .or_else(|| find(|s| matches!(s, PlaceState::Unreadable { .. })))
+        .or_else(|| find(|s| *s == PlaceState::NotSetUp))
+        .or_else(|| find(|s| *s == PlaceState::NotInstalled))
         .unwrap_or(PlaceState::NotSetUp)
 }
 
-pub(super) fn claude_value(app: &App, which: ClaudeApp) -> String {
+pub(super) fn claude_value(app: &App, which: AiApp) -> String {
     match claude_state(app, which) {
         PlaceState::NotSetUp => "Not set up".to_string(),
         PlaceState::SetUp => "Set up".to_string(),
         PlaceState::Stale { path } => format!("Out of date (points to {path})"),
         PlaceState::Unreadable { why } => format!("Can't read its settings ({why})"),
+        PlaceState::NotInstalled => "Not on this computer".to_string(),
     }
 }
 
-fn hint(state: &PlaceState) -> &'static str {
-    match state {
+fn hint(state: &PlaceState) -> Option<&'static str> {
+    Some(match state {
         PlaceState::NotSetUp => "i Set up",
         PlaceState::SetUp => "x Remove",
         PlaceState::Stale { .. } => "u Update · x Remove",
         PlaceState::Unreadable { .. } => "i Try again",
-    }
+        PlaceState::NotInstalled => return None,
+    })
 }
 
 /// Under the selected Claude row: the keys that act on it.
 pub(super) fn render_claude_notes(
     frame: &mut Frame,
     app: &App,
-    which: ClaudeApp,
+    which: AiApp,
     selected: bool,
-    inner: Rect,
-    y: &mut u16,
+    rows: &mut Rows,
 ) {
+    let Some(hint) = hint(&claude_state(app, which)) else {
+        return;
+    };
     if selected {
         let indent = Span::raw(" ".repeat((INDENT + LABEL_WIDTH) as usize));
-        let keys = Span::styled(hint(&claude_state(app, which)), theme::DIM);
-        put_line(frame, inner, y, Line::from(vec![indent, keys]));
+        let keys = Span::styled(hint, theme::DIM);
+        put_line(frame, rows, Line::from(vec![indent, keys]));
     }
 }
 
 /// What a key does on a Claude row.
-pub(super) fn claude_key(app: &App, which: ClaudeApp, key: char) -> Option<Action> {
+pub(super) fn claude_key(app: &App, which: AiApp, key: char) -> Option<Action> {
     let state = claude_state(app, which);
     let op = match (key, &state) {
+        (_, PlaceState::NotInstalled) => return None,
         ('i', _) => ClaudeOp::SetUp,
         ('u', PlaceState::Stale { .. }) => ClaudeOp::SetUp,
         ('x', PlaceState::SetUp | PlaceState::Stale { .. }) => ClaudeOp::Remove,

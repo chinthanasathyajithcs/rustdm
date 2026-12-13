@@ -1,6 +1,6 @@
 //! What the TUI asks for: a daemon call, or quitting.
 
-use crate::mcp::install::ClaudeApp;
+use crate::mcp::install::AiApp;
 use std::path::PathBuf;
 
 use crate::ipc::protocol::{
@@ -47,7 +47,7 @@ pub enum Action {
     /// Move a download one place up or down the queue.
     Move(String, QueuePosition),
     /// Set Claude up to use this rdm, or remove it (done here, not by rdmd).
-    Claude(ClaudeApp, ClaudeOp),
+    Claude(AiApp, ClaudeOp),
     Quit,
 }
 

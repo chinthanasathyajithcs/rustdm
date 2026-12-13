@@ -233,11 +233,11 @@ enum ToolsAction {
 
 #[derive(Subcommand)]
 enum McpAction {
-    /// Set up Claude Desktop and Claude Code to use rustdm
+    /// Set up Claude Desktop, Claude Code, Codex, Cursor and Antigravity to use rustdm
     Install,
-    /// Show where Claude is set up to use rustdm
+    /// Show which AI apps are set up to use rustdm
     Status,
-    /// Remove rustdm from Claude Desktop and Claude Code
+    /// Remove rustdm from every AI app
     Uninstall,
 }
 

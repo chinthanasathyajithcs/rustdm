@@ -1,13 +1,12 @@
 //! The three tool rows of the Settings screen: what each shows after its name,
 //! and the notes under it.
 
-use super::{put_line, INDENT, LABEL_WIDTH};
+use super::{put_line, Rows, INDENT, LABEL_WIDTH};
 use crate::ipc::protocol::{ToolName, ToolPhase};
 use crate::tools::display::{age_text, state_text};
 use crate::tools::release::now_unix;
 use crate::tui::state::App;
 use crate::tui::theme;
-use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::Frame;
@@ -19,8 +18,7 @@ pub(super) fn render_tool_notes(
     app: &App,
     tool: ToolName,
     selected: bool,
-    inner: Rect,
-    y: &mut u16,
+    rows: &mut Rows,
 ) {
     let indent = || Span::raw(" ".repeat((INDENT + LABEL_WIDTH) as usize));
     let failure = app
@@ -30,11 +28,11 @@ pub(super) fn render_tool_notes(
         .and_then(|i| i.error.clone());
     if let Some(error) = failure {
         let line = Line::from(vec![indent(), Span::styled(error, theme::ERROR)]);
-        put_line(frame, inner, y, line);
+        put_line(frame, rows, line);
     }
     if selected {
         let hint = Span::styled("u Update · b Go back one version", theme::DIM);
-        put_line(frame, inner, y, Line::from(vec![indent(), hint]));
+        put_line(frame, rows, Line::from(vec![indent(), hint]));
     }
 }
 

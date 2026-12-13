@@ -280,7 +280,14 @@ static NEXT: AtomicUsize = AtomicUsize::new(1);
 #[tokio::test]
 async fn activity_list_is_newest_first_over_ipc() {
     let s = setup();
-    let server = small_file().await;
+    // Slow, so the downloads are still running when the test pauses one.
+    let server = TestServer::start(
+        pattern_bytes(1024 * 1024),
+        Mode::Throttle {
+            bytes_per_sec: 64 * 1024,
+        },
+    )
+    .await;
     let first = s
         .core
         .add_download(ai(server.url().as_str(), None))

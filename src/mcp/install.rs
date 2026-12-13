@@ -1,9 +1,10 @@
-//! Setting Claude up to use rustdm (spec MCP1, section 6): Claude Desktop's
-//! config files, Claude Code through its own `claude mcp` command, and the
-//! line to paste for Claude Code inside WSL. Every file is backed up before it
-//! changes; one that is not valid JSON is left alone.
+//! Setting the AI apps up to use rustdm (spec MCP1, section 6): Claude
+//! Desktop's config files, Claude Code through its own `claude mcp` command,
+//! the line to paste for Claude Code inside WSL, and the other apps' files
+//! (`super::apps`). Every file is backed up before it changes; one that is not
+//! valid JSON is left alone.
 
-use super::extension;
+use super::{apps, extension};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
@@ -11,6 +12,8 @@ use std::path::{Path, PathBuf};
 pub const SERVER_NAME: &str = "rustdm";
 /// Claude Code asks every time before this action, even after "always allow".
 pub const ASK_RULE: &str = "mcp__rustdm__allow_download";
+/// The tool the other apps are told to ask about every time.
+pub const ASK_RULE_TOOL: &str = "allow_download";
 const DESKTOP_FILE: &str = "claude_desktop_config.json";
 const BACKUP_ENDING: &str = ".rdm-backup";
 
@@ -27,6 +30,8 @@ pub struct Places {
     pub appdata: Option<PathBuf>,
     pub local_appdata: Option<PathBuf>,
     pub user_profile: Option<PathBuf>,
+    /// Codex's folder when `CODEX_HOME` moves it from `~/.codex`.
+    pub codex_home: Option<PathBuf>,
 }
 
 impl Places {
@@ -36,6 +41,7 @@ impl Places {
             appdata: var("APPDATA"),
             local_appdata: var("LOCALAPPDATA"),
             user_profile: var("USERPROFILE").or_else(|| var("HOME")),
+            codex_home: var("CODEX_HOME"),
         }
     }
 
@@ -127,16 +133,22 @@ impl ClaudeCli for RealClaudeCli {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ClaudeApp {
+pub enum AiApp {
     Desktop,
     Code,
+    Codex,
+    Cursor,
+    Antigravity,
 }
 
-impl ClaudeApp {
+impl AiApp {
     pub fn name(self) -> &'static str {
         match self {
-            ClaudeApp::Desktop => "Claude Desktop",
-            ClaudeApp::Code => "Claude Code",
+            AiApp::Desktop => "Claude Desktop",
+            AiApp::Code => "Claude Code",
+            AiApp::Codex => "Codex",
+            AiApp::Cursor => "Cursor",
+            AiApp::Antigravity => "Antigravity",
         }
     }
 }
@@ -151,11 +163,13 @@ pub enum PlaceState {
     Stale { path: String },
     /// The file could not be read.
     Unreadable { why: String },
+    /// The app is not on this computer.
+    NotInstalled,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlaceReport {
-    pub app: ClaudeApp,
+    pub app: AiApp,
     pub file: Option<PathBuf>,
     pub state: PlaceState,
 }
@@ -250,7 +264,7 @@ pub fn wsl_path(exe: &Path) -> Option<String> {
     Some(format!("/mnt/{}{rest}", drive.to_ascii_lowercase()))
 }
 
-fn same_program(a: &str, b: &Path) -> bool {
+pub(super) fn same_program(a: &str, b: &Path) -> bool {
     let b = b.to_string_lossy();
     if cfg!(windows) {
         a.eq_ignore_ascii_case(&b)
@@ -261,7 +275,10 @@ fn same_program(a: &str, b: &Path) -> bool {
 
 /// Change a JSON file: back it up, apply `change`, write it back. A file that
 /// is not valid JSON is not touched. Returns whether it changed.
-fn update_json_file(file: &Path, change: impl FnOnce(Value) -> Value) -> Result<bool, String> {
+pub(super) fn update_json_file(
+    file: &Path,
+    change: impl FnOnce(Value) -> Value,
+) -> Result<bool, String> {
     let old = match std::fs::read(file) {
         Ok(bytes) => Some(bytes),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -273,26 +290,31 @@ fn update_json_file(file: &Path, change: impl FnOnce(Value) -> Value) -> Result<
     if old.is_some() && after == before {
         return Ok(false);
     }
+    let text = serde_json::to_string_pretty(&after).map_err(|e| e.to_string())?;
+    replace_file(file, old.as_deref(), &(text + "\n"))?;
+    Ok(true)
+}
+
+/// Write `text` as `file`, after backing up `old` (what the file held).
+pub(super) fn replace_file(file: &Path, old: Option<&[u8]>, text: &str) -> Result<(), String> {
     // The first backup is the user's own file; later changes keep it.
     let backup = PathBuf::from(format!("{}{BACKUP_ENDING}", file.display()));
-    if let Some(bytes) = old.as_ref().filter(|_| !backup.exists()) {
+    if let Some(bytes) = old.filter(|_| !backup.exists()) {
         std::fs::write(&backup, bytes).map_err(|e| e.to_string())?;
     }
     if let Some(folder) = file.parent() {
         std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     }
     // Written beside it, then moved over it: a crash never leaves half a file.
-    let text = serde_json::to_string_pretty(&after).map_err(|e| e.to_string())?;
     let fresh = PathBuf::from(format!("{}.rdm-new", file.display()));
-    std::fs::write(&fresh, text + "\n").map_err(|e| e.to_string())?;
+    std::fs::write(&fresh, text).map_err(|e| e.to_string())?;
     std::fs::rename(&fresh, file).map_err(|e| {
         let _ = std::fs::remove_file(&fresh);
         e.to_string()
-    })?;
-    Ok(true)
+    })
 }
 
-fn read_file_json(file: &Path) -> Result<Option<Value>, String> {
+pub(super) fn read_file_json(file: &Path) -> Result<Option<Value>, String> {
     match std::fs::read(file) {
         Ok(bytes) => read_json(&bytes).map(Some),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -300,7 +322,7 @@ fn read_file_json(file: &Path) -> Result<Option<Value>, String> {
     }
 }
 
-fn state_of(file: &Path, exe: &Path) -> PlaceState {
+pub(super) fn state_of(file: &Path, exe: &Path) -> PlaceState {
     match read_file_json(file) {
         Err(why) => PlaceState::Unreadable { why },
         Ok(config) => match config.as_ref().and_then(server_command) {
@@ -323,7 +345,7 @@ fn desktop_report(folder: &Path, exe: &Path) -> PlaceReport {
         }
     };
     PlaceReport {
-        app: ClaudeApp::Desktop,
+        app: AiApp::Desktop,
         file: Some(file),
         state,
     }
@@ -338,19 +360,20 @@ pub fn status(places: &Places, exe: &Path) -> Vec<PlaceReport> {
         .collect();
     if reports.is_empty() {
         reports.push(PlaceReport {
-            app: ClaudeApp::Desktop,
+            app: AiApp::Desktop,
             file: None,
             state: PlaceState::NotSetUp,
         });
     }
     let code = places.code_config();
     reports.push(PlaceReport {
-        app: ClaudeApp::Code,
+        app: AiApp::Code,
         state: code
             .as_deref()
             .map_or(PlaceState::NotSetUp, |file| state_of(file, exe)),
         file: code,
     });
+    reports.extend(apps::status(places, exe));
     reports
 }
 
@@ -501,6 +524,7 @@ pub fn wsl_lines(exe: &Path) -> Vec<String> {
 pub fn install(places: &Places, cli: &dyn ClaudeCli, exe: &Path, open: Open) -> Vec<String> {
     let mut lines = install_desktop(places, exe, open);
     lines.extend(install_code(places, cli, exe));
+    lines.extend(apps::install_all(places, exe));
     if cfg!(windows) {
         lines.extend(wsl_lines(exe));
     }
@@ -556,6 +580,7 @@ pub fn uninstall_code(places: &Places, cli: &dyn ClaudeCli) -> Vec<String> {
 pub fn uninstall(places: &Places, cli: &dyn ClaudeCli) -> Vec<String> {
     let mut lines = uninstall_desktop(places);
     lines.extend(uninstall_code(places, cli));
+    lines.extend(apps::uninstall_all(places));
     lines
 }
 
@@ -571,6 +596,7 @@ pub fn status_lines(reports: &[PlaceReport]) -> Vec<String> {
                     format!("out of date (points to {path}); run `rdm mcp install`")
                 }
                 PlaceState::Unreadable { why } => format!("could not be read ({why})"),
+                PlaceState::NotInstalled => "not on this computer".to_string(),
             };
             match &r.file {
                 Some(file) => format!("{}: {state} ({})", r.app.name(), file.display()),
@@ -640,6 +666,7 @@ mod tests {
             appdata: Some(appdata),
             local_appdata: Some(local),
             user_profile: Some(dir.path().join("user")),
+            codex_home: None,
         };
         Home {
             desktop: desktop_folder.join(DESKTOP_FILE),
@@ -878,7 +905,7 @@ mod tests {
                 path: r"D:\old\rdm.exe".to_string()
             }
         );
-        assert_eq!(reports[2].app, ClaudeApp::Code);
+        assert_eq!(reports[2].app, AiApp::Code);
         assert_eq!(reports[2].state, PlaceState::NotSetUp);
     }
 
