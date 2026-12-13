@@ -20,12 +20,10 @@
 
 <br>
 
-<h3 align="center">Big downloads shouldn't fail at 97%.</h3>
+<h3 align="center">The fast, lightweight download manager your AI can use.</h3>
 
 <p align="center">
-rustdm splits large files across up to 16 connections, and if your Wi-Fi drops or your PC restarts,
-it picks up where it stopped instead of starting over. It works with your AI apps too: paste a link
-into Claude, Codex, Cursor or Antigravity, and rustdm takes it from there.
+Written in Rust, rustdm splits large files across up to 16 connections and picks up where it left off when your network drops. Its built-in MCP server is what sets it apart. Paste a link, or several, into your AI app and the downloads land in rustdm, where you can watch, pause or cancel them like any other. You decide what an AI may download, how, and where it's allowed to save.
 </p>
 
 <p align="center"><sub>Free, open source, and no tracking.</sub></p>
