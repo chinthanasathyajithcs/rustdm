@@ -18,7 +18,7 @@
   <a href="#build-from-source"><b>Build</b></a>
 </p>
 
-<h3 align="center">Fast, lightweight downloads, built for you and your AI.</h3>
+<h3 align="center">A fast, lightweight download manager, built for you and your AI.</h3>
 
 <p align="center">
 Written in Rust, rustdm splits large files across up to 16 connections and picks up where it left off when your network drops. Its built-in MCP server is what sets it apart. Paste a link, or several, into your AI app and the downloads land in rustdm, where you can watch, pause or cancel them like any other. You decide what an AI may download, how, and where it's allowed to save.
