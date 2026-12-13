@@ -12,6 +12,7 @@ mod hover_lookup;
 pub mod launch;
 mod link_check;
 pub mod log;
+mod place;
 pub mod queue_order;
 pub mod queue_store;
 pub mod refresh_link;

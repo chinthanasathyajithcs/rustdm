@@ -167,6 +167,10 @@ impl DaemonCore {
                 id,
                 parse_params::<ControlParams>(params).and_then(|p| self.allow_by(p)),
             ),
+            "download.place" => respond(
+                id,
+                parse_params::<PlaceParams>(params).and_then(|p| self.place_download(p)),
+            ),
             "download.pause" => respond(
                 id,
                 parse_params::<ControlParams>(params).and_then(|p| self.pause_by(p)),

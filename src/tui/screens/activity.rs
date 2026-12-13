@@ -53,6 +53,7 @@ fn short_reason(reason: &WaitReason) -> String {
         WaitReason::LocalNetwork { .. } => "home network".to_string(),
         WaitReason::AskMe => "you asked to approve".to_string(),
         WaitReason::NewLink { host } => format!("new link · {host}"),
+        WaitReason::ChooseFolder => "pick a folder".to_string(),
     }
 }
 

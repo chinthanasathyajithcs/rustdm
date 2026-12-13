@@ -146,6 +146,12 @@ enum Commands {
         /// Open the dashboard when Claude starts a download: on or off
         #[arg(long, value_parser = parse_on_off)]
         show_claude_downloads: Option<bool>,
+        /// Ask where to save each browser download: on or off
+        #[arg(long, value_parser = parse_on_off)]
+        ask_where_to_save: Option<bool>,
+        /// Put new downloads in a folder for their type (Video, Music, ...): on or off
+        #[arg(long, value_parser = parse_on_off)]
+        sort_by_type: Option<bool>,
     },
     /// Show, update, or roll back the helper tools (yt-dlp, ffmpeg, deno) the daemon fetches
     Tools {
@@ -393,6 +399,8 @@ async fn run(cli: Cli) -> CliResult {
             connections,
             speed,
             show_claude_downloads,
+            ask_where_to_save,
+            sort_by_type,
         } => {
             let ask = SetDefaultsParams {
                 folder: dir.map(std::path::absolute).transpose()?,
@@ -400,6 +408,8 @@ async fn run(cli: Cli) -> CliResult {
                 max_bytes_per_sec: speed,
                 show_claude_downloads,
                 ask_before_ai_downloads: None,
+                ask_where_to_save,
+                sort_by_type,
             };
             defaults(&endpoint, ask).await
         }
@@ -788,16 +798,22 @@ fn format_limits(limits: &DaemonLimits) -> String {
 
 fn format_defaults(defaults: &DownloadDefaults) -> String {
     format!(
-        "Folder: {}\nConnections: {}\nSpeed cap per download: {}\nShow Claude's downloads: {}",
+        "Folder: {}\nConnections: {}\nSpeed cap per download: {}\nShow Claude's downloads: {}\nAsk where to save browser downloads: {}\nSort by file type: {}",
         defaults.folder.display(),
         defaults.connections,
         format_speed_cap(defaults.max_bytes_per_sec),
-        if defaults.show_claude_downloads {
-            "on"
-        } else {
-            "off"
-        }
+        on_off(defaults.show_claude_downloads),
+        on_off(defaults.ask_where_to_save),
+        on_off(defaults.sort_by_type),
     )
+}
+
+fn on_off(on: bool) -> &'static str {
+    if on {
+        "on"
+    } else {
+        "off"
+    }
 }
 
 fn format_uptime(secs: u64) -> String {
@@ -869,8 +885,10 @@ mod tests {
                 max_bytes_per_sec: 0,
                 show_claude_downloads: true,
                 ask_before_ai_downloads: false,
+                ask_where_to_save: true,
+                sort_by_type: false,
             }),
-            "Folder: /dl\nConnections: 8\nSpeed cap per download: unlimited\nShow Claude's downloads: on"
+            "Folder: /dl\nConnections: 8\nSpeed cap per download: unlimited\nShow Claude's downloads: on\nAsk where to save browser downloads: on\nSort by file type: off"
         );
         assert_eq!(parse_on_off(" OFF "), Ok(false));
         assert!(parse_on_off("maybe").is_err());

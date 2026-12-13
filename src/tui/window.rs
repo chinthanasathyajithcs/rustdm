@@ -58,7 +58,7 @@ impl Watch {
 }
 
 /// The dashboard's own console window, when it has one.
-pub use platform::{own_window, OwnWindow};
+pub use platform::{bring_to_front, own_window, OwnWindow};
 
 #[cfg(windows)]
 mod platform {
@@ -115,6 +115,51 @@ mod platform {
         fn GetWindowPlacement(window: Hwnd, placement: *mut WindowPlacement) -> i32;
         fn SetWindowPlacement(window: Hwnd, placement: *const WindowPlacement) -> i32;
         fn MonitorFromRect(rect: *const Rect, flags: u32) -> *mut c_void;
+        fn IsIconic(window: Hwnd) -> i32;
+        fn ShowWindow(window: Hwnd, command: i32) -> i32;
+        fn SetForegroundWindow(window: Hwnd) -> i32;
+        fn FlashWindowEx(info: *const FlashInfo) -> i32;
+    }
+
+    const SW_RESTORE: i32 = 9;
+    /// FLASHW_ALL | FLASHW_TIMERNOFG: caption and taskbar, until it comes forward.
+    const FLASH_UNTIL_FRONT: u32 = 3 | 12;
+
+    /// FLASHWINFO.
+    #[repr(C)]
+    struct FlashInfo {
+        size: u32,
+        window: Hwnd,
+        flags: u32,
+        count: u32,
+        timeout: u32,
+    }
+
+    /// Bring rdm's console window forward (restored if minimized). Windows
+    /// may refuse a program in the background; its taskbar button flashes then.
+    pub fn bring_to_front() {
+        // SAFETY: no arguments; returns null when there is no console window.
+        let window = unsafe { GetConsoleWindow() };
+        if window.is_null() {
+            return;
+        }
+        // SAFETY: `window` is a live window handle for each call, and `info`
+        // is a complete FLASHWINFO with its size set.
+        unsafe {
+            if IsIconic(window) != 0 {
+                ShowWindow(window, SW_RESTORE);
+            }
+            if SetForegroundWindow(window) == 0 {
+                let info = FlashInfo {
+                    size: std::mem::size_of::<FlashInfo>() as u32,
+                    window,
+                    flags: FLASH_UNTIL_FRONT,
+                    count: 0,
+                    timeout: 0,
+                };
+                FlashWindowEx(&info);
+            }
+        }
     }
 
     /// A classic console window rdm is drawn in. The handle is kept as a
@@ -210,6 +255,9 @@ mod platform {
     pub fn own_window() -> Option<OwnWindow> {
         None
     }
+
+    /// No window to bring forward off Windows.
+    pub fn bring_to_front() {}
 
     impl OwnWindow {
         pub fn place(&self) -> Option<WindowPlace> {

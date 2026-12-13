@@ -5,6 +5,7 @@ use crate::ipc::protocol::{
     DaemonLimits, DownloadDefaults, DownloadStatus, DownloadSummary, TelemetryTick, ToolInfo,
 };
 use crate::tui::daemon_link::{ActionError, Outcome};
+use crate::tui::dialogs::add::AddDialog;
 use crate::tui::dialogs::quality::QualityDialog;
 use crate::tui::dialogs::{Dialog, DialogTarget};
 use crate::tui::screens::logs::LogsState;
@@ -202,6 +203,11 @@ pub struct App {
     /// Ids of the downloads this dashboard added. The first time one of them
     /// waits for a quality, its quality list opens by itself.
     pub own_adds: HashSet<String>,
+    /// Browser downloads whose "where to save" dialog has opened by itself
+    /// once; Enter on the row opens it again.
+    pub asked_folders: HashSet<String>,
+    /// The window should come forward: a browser download waits for the user.
+    pub wants_front: bool,
     /// Index of the first visible table row.
     pub table_offset: usize,
     pub notice: Option<Notice>,
@@ -240,6 +246,8 @@ impl Default for App {
             tab: Tab::All,
             selected: None,
             own_adds: HashSet::new(),
+            asked_folders: HashSet::new(),
+            wants_front: false,
             table_offset: 0,
             notice: None,
             claude: Vec::new(),
@@ -349,6 +357,32 @@ impl App {
         self.ensure_selection();
         self.close_stale_quality_lists();
         self.open_own_quality_list();
+        self.ask_where_to_save();
+    }
+
+    /// Open the "where to save" dialog for a browser download that waits for
+    /// its folder, select it, and ask for the window to come forward. Each
+    /// opens by itself once, and never over another dialog or screen.
+    fn ask_where_to_save(&mut self) {
+        let downloads = &self.downloads;
+        self.asked_folders
+            .retain(|id| downloads.iter().any(|d| &d.id == id));
+        let free = self.dialogs.is_empty() && self.screen == Screen::Downloads && !self.help_open;
+        if !free {
+            return;
+        }
+        let Some(d) = self
+            .downloads
+            .iter()
+            .find(|d| waits_for_folder(d) && !self.asked_folders.contains(&d.id))
+        else {
+            return;
+        };
+        let dialog = AddDialog::place(d, self.defaults.as_ref());
+        self.asked_folders.insert(d.id.clone());
+        self.selected = Some(d.id.clone());
+        self.dialogs.push(Dialog::Add(Box::new(dialog)));
+        self.wants_front = true;
     }
 
     /// Close a quality list whose download no longer waits for one, saying why.
@@ -768,6 +802,46 @@ mod tests {
         })
     }
 
+    fn waiting_for_folder(id: &str) -> DownloadSummary {
+        DownloadSummary {
+            wait_reason: Some(crate::ipc::protocol::WaitReason::ChooseFolder),
+            ..summary(id, DownloadStatus::Waiting)
+        }
+    }
+
+    #[test]
+    fn a_browser_file_opens_where_to_save_once_and_asks_to_come_forward() {
+        let mut app = App::default();
+        app.refresh_downloads(vec![
+            summary("dl_1", DownloadStatus::Active),
+            waiting_for_folder("dl_2"),
+        ]);
+        assert_eq!(app.selected.as_deref(), Some("dl_2"));
+        assert!(app.wants_front);
+        match app.dialogs.as_slice() {
+            [Dialog::Add(d)] => assert_eq!(d.placing(), Some("dl_2")),
+            other => panic!("expected the where-to-save dialog, got {}", other.len()),
+        }
+        // Esc leaves it waiting; it does not open again by itself.
+        app.dialogs.clear();
+        app.wants_front = false;
+        app.refresh_downloads(vec![waiting_for_folder("dl_2")]);
+        assert!(app.dialogs.is_empty());
+        assert!(!app.wants_front);
+    }
+
+    #[test]
+    fn where_to_save_waits_while_another_dialog_is_open() {
+        let mut app = App::default();
+        app.dialogs
+            .push(Dialog::Add(Box::new(AddDialog::new(None, None))));
+        app.refresh_downloads(vec![waiting_for_folder("dl_3")]);
+        assert_eq!(app.dialogs.len(), 1);
+        app.dialogs.clear();
+        app.refresh_downloads(vec![waiting_for_folder("dl_3")]);
+        assert_eq!(app.dialogs.len(), 1, "opens once the other closes");
+    }
+
     #[test]
     fn a_link_added_here_opens_its_quality_list_once() {
         use crate::tui::dialogs::DialogResult;
@@ -1013,4 +1087,10 @@ mod tests {
         assert_eq!(crate::tui::prefs::load(&path), app.prefs());
         assert!(app.notice.is_none());
     }
+}
+
+/// A browser download that waits for the user to pick its folder.
+pub fn waits_for_folder(d: &DownloadSummary) -> bool {
+    d.status == DownloadStatus::Waiting
+        && d.wait_reason == Some(crate::ipc::protocol::WaitReason::ChooseFolder)
 }

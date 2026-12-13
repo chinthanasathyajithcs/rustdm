@@ -537,6 +537,9 @@ pub enum WaitReason {
     AskMe,
     /// Ask-me is on and an AI gave this download a new link on `host`.
     NewLink { host: String },
+    /// A browser download waits for the user to pick where it goes
+    /// (`download.place`), as "Ask where to save" is on.
+    ChooseFolder,
 }
 
 /// One thing an AI app did, or the user's OK for an AI download (spec MCP2b, 6.2).
@@ -791,6 +794,12 @@ pub struct SavedDefaults {
     /// Ask-me: every AI download waits for the user's OK. `None` means off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask_before_ai_downloads: Option<bool>,
+    /// A browser download waits for the user to pick its folder. `None` means on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask_where_to_save: Option<bool>,
+    /// New downloads go into a folder for their type. `None` means off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sort_by_type: Option<bool>,
 }
 
 fn yes() -> bool {
@@ -809,6 +818,13 @@ pub struct DownloadDefaults {
     /// Ask-me: every AI download waits for the user's OK.
     #[serde(default)]
     pub ask_before_ai_downloads: bool,
+    /// A browser download waits for the user to pick its folder.
+    #[serde(default = "yes")]
+    pub ask_where_to_save: bool,
+    /// New downloads without a folder of their own go into one for their
+    /// type, such as `Video`, inside the download folder.
+    #[serde(default)]
+    pub sort_by_type: bool,
 }
 
 /// Fields left out keep their current value.
@@ -824,6 +840,24 @@ pub struct SetDefaultsParams {
     pub show_claude_downloads: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask_before_ai_downloads: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask_where_to_save: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sort_by_type: Option<bool>,
+}
+
+/// `download.place`: where a browser download that waits for its folder goes,
+/// and how it runs; then it starts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaceParams {
+    pub id: String,
+    pub folder: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filename: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connections: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_bytes_per_sec: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

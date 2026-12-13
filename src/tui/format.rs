@@ -45,6 +45,7 @@ pub fn waiting_text(d: &DownloadSummary) -> String {
         Some(WaitReason::LocalNetwork { .. }) => "local network".to_string(),
         Some(WaitReason::AskMe) => "you asked to approve AI downloads".to_string(),
         Some(WaitReason::NewLink { host }) => format!("new link from AI: {host}"),
+        Some(WaitReason::ChooseFolder) => return "Pick where to save it: press Enter".to_string(),
         None => "Enter".to_string(),
     };
     format!("Waiting for your OK ({why})")

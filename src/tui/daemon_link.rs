@@ -93,6 +93,9 @@ pub(crate) async fn refresh(
             }
             app.connected = true;
             app.refresh_downloads(list);
+            if std::mem::take(&mut app.wants_front) {
+                crate::tui::window::bring_to_front();
+            }
             if let Ok(limits) = conn.get_limits().await {
                 app.limits = Some(limits);
             }
@@ -156,6 +159,7 @@ pub(crate) async fn perform(
         }
         Action::Pause(id) => conn.pause(id).await?,
         Action::Allow(id) => conn.allow(id).await?,
+        Action::Place(params) => conn.place(params.clone()).await?,
         Action::Resume(id) => conn.resume(id).await?,
         Action::Cancel { id, delete_files } => conn.cancel(id, *delete_files).await?,
         Action::SetSpeed {

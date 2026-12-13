@@ -184,7 +184,7 @@ fn refuse_unless_open(state: &DaemonState, url: &str) -> Result<(), RpcError> {
     Ok(())
 }
 
-fn validate_speed(bytes_per_sec: u64) -> Result<(), RpcError> {
+pub(super) fn validate_speed(bytes_per_sec: u64) -> Result<(), RpcError> {
     if bytes_per_sec != 0 && bytes_per_sec < MIN_BYTES_PER_SEC {
         return Err(RpcError::invalid_params(format!(
             "max_bytes_per_sec must be 0 (unlimited) or at least {MIN_BYTES_PER_SEC}"
@@ -437,10 +437,7 @@ impl DaemonCore {
         let sha256 = checked_sha256(&params)?;
 
         let asked_folder = params.destination.clone();
-        let mut directory = params
-            .destination
-            .clone()
-            .unwrap_or_else(|| defaults.folder.clone());
+        let mut directory = super::place::folder_for(&params, &defaults);
         let wait = match params.added_by {
             Some(AddedBy::Ai) => self
                 .ai_wait(&params, &directory, &defaults.folder)
@@ -448,7 +445,7 @@ impl DaemonCore {
                 .or(defaults
                     .ask_before_ai_downloads
                     .then_some(WaitReason::AskMe)),
-            _ => None,
+            _ => super::place::browser_wait(&params, &defaults),
         };
         match &wait {
             // Not touched until the user allows it (spec MCP1, 4.3): the folder
@@ -579,6 +576,12 @@ impl DaemonCore {
             let mut task = task_lock.lock().unwrap();
             if task.status != DownloadStatus::Waiting {
                 return Err(RpcError::invalid_params(format!("{id} is not waiting")));
+            }
+            // Its folder is picked with `download.place`.
+            if task.wait_reason == Some(WaitReason::ChooseFolder) {
+                return Err(RpcError::invalid_params(format!(
+                    "{id} is waiting for a folder"
+                )));
             }
             if matches!(task.wait_reason, Some(WaitReason::OutsideFolder { .. })) {
                 check_download_folder(&task.directory)?;

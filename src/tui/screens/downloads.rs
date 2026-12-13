@@ -99,6 +99,10 @@ fn handle_key(app: &mut App, key: &KeyEvent) -> Option<Action> {
                 .selected_summary()
                 .filter(|d| d.status == DownloadStatus::Waiting)
             {
+                Some(d) if crate::tui::state::waits_for_folder(d) => {
+                    let dialog = AddDialog::place(d, app.defaults.as_ref());
+                    app.dialogs.push(Dialog::Add(Box::new(dialog)));
+                }
                 Some(d) => {
                     let siblings = waiting_siblings(&app.downloads, d);
                     let dialog = ConfirmDialog::allow(d, &siblings);
@@ -525,6 +529,8 @@ mod tests {
                 max_bytes_per_sec: 0,
                 show_claude_downloads: true,
                 ask_before_ai_downloads: false,
+                ask_where_to_save: true,
+                sort_by_type: false,
             }),
             ..App::default()
         };

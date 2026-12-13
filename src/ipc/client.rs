@@ -155,6 +155,15 @@ impl DaemonClient {
         self.call("download.allow", Some(id_param(id)?)).await
     }
 
+    /// Start a browser download that waits for its folder, there.
+    pub async fn place(
+        &mut self,
+        params: crate::ipc::protocol::PlaceParams,
+    ) -> Result<DownloadSummary, ClientError> {
+        self.call("download.place", Some(serde_json::to_value(params)?))
+            .await
+    }
+
     pub async fn resume(&mut self, id: &str) -> Result<DownloadSummary, ClientError> {
         self.call("download.resume", Some(id_param(id)?)).await
     }

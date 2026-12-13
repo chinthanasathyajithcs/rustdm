@@ -1,7 +1,9 @@
 //! `rdm-nmhost` end to end: the real host binary, a real `rdmd`, and a local server.
 
 use rustdm::ipc::client::{ClientError, DaemonClient};
-use rustdm::ipc::protocol::{AddDownloadParams, AddedBy, DownloadStatus};
+use rustdm::ipc::protocol::{
+    AddDownloadParams, AddedBy, DownloadStatus, PlaceParams, SetDefaultsParams, WaitReason,
+};
 use rustdm::ipc::transport::IpcEndpoint;
 use rustdm::nmhost::frame::{read_frame, write_frame};
 use rustdm::nmhost::origin::ALLOWED_EXTENSION_IDS;
@@ -82,7 +84,20 @@ impl Env {
         }
     }
 
+    /// The daemon, with "Ask where to save" off so browser files start at once.
     async fn wait_for_daemon(&self) -> DaemonClient {
+        let mut client = self.wait_for_daemon_as_is().await;
+        client
+            .set_defaults(SetDefaultsParams {
+                ask_where_to_save: Some(false),
+                ..Default::default()
+            })
+            .await
+            .expect("set defaults");
+        client
+    }
+
+    async fn wait_for_daemon_as_is(&self) -> DaemonClient {
         let start = Instant::now();
         loop {
             match DaemonClient::connect(&self.endpoint).await {
@@ -227,9 +242,22 @@ async fn add_starts_the_daemon_when_none_is_running() {
         .await;
     assert_eq!(reply["ok"], true, "{reply}");
 
-    let mut client = env.wait_for_daemon().await;
+    // "Ask where to save" is on as it starts: the file waits for its folder.
+    let mut client = env.wait_for_daemon_as_is().await;
     let id = reply["result"]["download_id"].as_str().unwrap().to_string();
-    wait_for_download(&mut client, &id, &env.downloads(), "started.bin").await;
+    let waiting = client.status(&id).await.unwrap();
+    assert_eq!(waiting.status, DownloadStatus::Waiting);
+    assert_eq!(waiting.wait_reason, Some(WaitReason::ChooseFolder));
+    let picked = env.downloads().join("picked");
+    client
+        .place(PlaceParams {
+            id: id.clone(),
+            folder: picked.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    wait_for_download(&mut client, &id, &picked, "started.bin").await;
 
     assert!(host.finish().await.success());
     client.shutdown().await.unwrap();
