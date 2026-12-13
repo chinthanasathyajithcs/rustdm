@@ -213,6 +213,8 @@ pub struct App {
     pub notice: Option<Notice>,
     /// Where Claude is set up to use rustdm (the Settings screen's Claude rows).
     pub claude: Vec<crate::mcp::install::PlaceReport>,
+    /// A newer rustdm, as rdmd's daily check last found.
+    pub newer_rustdm: Option<crate::update::Release>,
     /// Every notice shown, oldest first, up to `NOTICE_HISTORY`.
     pub history: VecDeque<Notice>,
     pub hits: HitMap,
@@ -251,6 +253,7 @@ impl Default for App {
             table_offset: 0,
             notice: None,
             claude: Vec::new(),
+            newer_rustdm: None,
             history: VecDeque::new(),
             hits: HitMap::default(),
             details_rows: crate::tui::screens::downloads::DETAILS_HEIGHT,

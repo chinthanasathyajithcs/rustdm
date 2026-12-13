@@ -193,6 +193,13 @@ pub(crate) async fn perform(
                 info.installed.as_deref().unwrap_or("-")
             )));
         }
+        Action::UpdateRustdm(undo) => {
+            let text = match crate::update::open_window(*undo) {
+                Ok(()) => "rustdm's update runs in its own window".to_string(),
+                Err(e) => format!("Couldn't start the update: {e}"),
+            };
+            return Ok(message(text));
+        }
         Action::StopDaemon => {
             conn.shutdown().await?;
             return Ok(message("rdmd stopped".to_string()));

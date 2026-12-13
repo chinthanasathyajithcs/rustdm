@@ -185,6 +185,15 @@ enum Commands {
         #[command(subcommand)]
         action: shortcut::Action,
     },
+    /// Install the newest rustdm from GitHub (Windows)
+    Update {
+        /// Only say whether a newer rustdm is out
+        #[arg(long, conflicts_with = "undo")]
+        check: bool,
+        /// Go back to the version before the last update
+        #[arg(long)]
+        undo: bool,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -438,6 +447,21 @@ async fn run(cli: Cli) -> CliResult {
         Commands::Shortcut { action } => {
             let this_exe = std::env::current_exe()?;
             Ok(shortcut::run(action, &this_exe, &mut std::io::stdout())?)
+        }
+        Commands::Update { check, undo } => {
+            use rustdm::update::cli::{run as run_update, UpdateCommand};
+            let command = match (check, undo) {
+                (true, _) => UpdateCommand::Check,
+                (_, true) => UpdateCommand::Undo,
+                _ => UpdateCommand::Update,
+            };
+            let data_dir = rustdm::daemon::queue_store::default_data_dir();
+            let sources = rustdm::update::Sources::github();
+            run_update(command, &data_dir, &sources, &mut std::io::stdout()).await?;
+            if rustdm::console::started_on_its_own_window() {
+                rustdm::console::pause_before_closing();
+            }
+            Ok(())
         }
     }
 }

@@ -42,6 +42,20 @@ pub async fn run_app<B: Backend>(
     if let Some(text) = crate::tui::state::claude_notice(&app.claude) {
         app.notify(text, false);
     }
+    let data_dir = crate::daemon::queue_store::default_data_dir();
+    app.newer_rustdm = crate::update::UpdateState::load(&data_dir)
+        .newer_than(crate::VERSION)
+        .cloned();
+    if let Some(newer) = &app.newer_rustdm {
+        let first = newer.notes.lines().next().unwrap_or("");
+        app.notify(
+            format!(
+                "rustdm {} is out: Settings (s) → rustdm, u to update. {first}",
+                newer.version
+            ),
+            false,
+        );
+    }
 
     let result = loop {
         if let Err(e) = terminal.draw(|frame| screens::render(frame, &mut app)) {
