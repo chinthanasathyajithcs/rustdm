@@ -82,7 +82,7 @@ impl Probe {
                 .ends_with(".m3u8")
     }
 
-    fn is_web_page_type(&self) -> bool {
+    pub fn is_web_page_type(&self) -> bool {
         matches!(
             self.media_type().as_str(),
             "text/html" | "application/xhtml+xml"

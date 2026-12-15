@@ -1,0 +1,313 @@
+//! Find the files on a download page (N1): read the page, judge every link,
+//! check the likely files on the network (real name, size, whether they are
+//! files at all), group numbered parts into sets, and say what was skipped
+//! and why. Nothing is downloaded; the caller (an AI app, or the dashboard)
+//! shows the result and adds the files the user picks.
+
+pub mod judge;
+pub mod links;
+pub mod parts;
+
+use crate::probe::{probe, Probe};
+use crate::template::{pick_name, sanitize_component};
+use judge::{judge, SkipReason, Verdict};
+use links::{page_links, PageLink, PageLinks};
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::Semaphore;
+use url::Url;
+
+/// A download page is far smaller than this; more is not a page worth reading.
+pub const MAX_PAGE_BYTES: usize = 4 * 1024 * 1024;
+/// Most links checked on the network for one page; the rest are counted.
+pub const MAX_CHECKS: usize = 100;
+/// Links checked at the same time.
+const CHECKS_AT_ONCE: usize = 8;
+/// Longest one check may take, retries included.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// One file found on the page.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoundFile {
+    pub url: String,
+    /// The name it would be saved under.
+    pub name: String,
+    pub size_bytes: Option<u64>,
+    /// The site the file is on, to spot one that is not like the rest.
+    pub host: String,
+    /// The words of the link on the page.
+    pub link_text: String,
+    /// Other links to the same file (same name and size) on the page.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mirrors: Vec<String>,
+}
+
+/// Numbered pieces of one big file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileSet {
+    /// The pieces' name with the number as `*`, such as `game.part*.rar`.
+    pub name: String,
+    pub files: Vec<FoundFile>,
+    /// Part numbers not found on the page.
+    pub missing: Vec<u32>,
+    /// All pieces together, when every size is known.
+    pub size_bytes: Option<u64>,
+}
+
+/// A link named like a file that opens a web page: a file host's page with
+/// its own wait or button. The user opens it in the browser.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostPage {
+    pub url: String,
+    pub name: String,
+    pub link_text: String,
+}
+
+/// How many links were left out, by reason.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Skipped {
+    /// Ad networks.
+    pub ads: usize,
+    /// Link shorteners (an ad page before the link).
+    pub shorteners: usize,
+    /// Ordinary pages: menus, comments, other posts.
+    pub pages: usize,
+    /// Checked, and a web page rather than a file.
+    pub not_files: usize,
+    /// Checked, and the server did not answer or refused.
+    pub unreachable: usize,
+    /// Not checked: more likely files than `MAX_CHECKS`.
+    pub not_checked: usize,
+}
+
+/// What a page holds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoundFiles {
+    pub page: String,
+    pub title: Option<String>,
+    /// Numbered pieces, grouped.
+    pub sets: Vec<FileSet>,
+    /// Files that belong to no set.
+    pub files: Vec<FoundFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub host_pages: Vec<HostPage>,
+    pub skipped: Skipped,
+}
+
+/// Find the files on the page at `page`.
+pub async fn find_files(client: &reqwest::Client, page: &Url) -> Result<FoundFiles, String> {
+    let html = fetch_page(client, page).await?;
+    // Parsed and dropped here: a parsed page can't be held across an await.
+    let PageLinks { title, links } = page_links(&html, page);
+    let mut skipped = Skipped::default();
+    let mut candidates = Vec::new();
+    for link in links {
+        match judge(&link.url) {
+            Verdict::Skip(SkipReason::Ad) => skipped.ads += 1,
+            Verdict::Skip(SkipReason::Shortener) => skipped.shorteners += 1,
+            Verdict::Skip(SkipReason::Page) => skipped.pages += 1,
+            _ => {
+                let named_like_file = judge::file_name_in(&link.url).is_some();
+                candidates.push((link, named_like_file));
+            }
+        }
+    }
+    skipped.not_checked = candidates.len().saturating_sub(MAX_CHECKS);
+    candidates.truncate(MAX_CHECKS);
+
+    let checked = check_all(client, candidates).await;
+    let mut files: Vec<FoundFile> = Vec::new();
+    let mut host_pages = Vec::new();
+    for (link, named_like_file, answer) in checked {
+        match answer {
+            None => skipped.unreachable += 1,
+            Some(found) if found.is_web_page_type() || found.is_unwanted_web_page() => {
+                if named_like_file {
+                    host_pages.push(HostPage {
+                        name: judge::file_name_in(&link.url).unwrap_or_default(),
+                        url: link.url.to_string(),
+                        link_text: link.text,
+                    });
+                } else {
+                    skipped.not_files += 1;
+                }
+            }
+            Some(found) => add_or_mirror(&mut files, found_file(&link, &found)),
+        }
+    }
+    let grouped = parts::group(files, |file| file.name.as_str());
+    Ok(FoundFiles {
+        page: page.to_string(),
+        title,
+        sets: grouped.sets.into_iter().map(file_set).collect(),
+        files: grouped.singles,
+        host_pages,
+        skipped,
+    })
+}
+
+/// The page's HTML, read up to `MAX_PAGE_BYTES`.
+async fn fetch_page(client: &reqwest::Client, page: &Url) -> Result<String, String> {
+    let mut response = client
+        .get(page.clone())
+        .send()
+        .await
+        .map_err(|e| format!("couldn't reach the page: {e}"))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("the page answered {}", status.as_u16()));
+    }
+    if is_a_file(&response, page) {
+        return Err("this link is a file, not a page: download it as it is".to_string());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| format!("the page stopped part-way: {e}"))?
+    {
+        body.extend_from_slice(&chunk);
+        if body.len() > MAX_PAGE_BYTES {
+            return Err("the page is too big to read".to_string());
+        }
+    }
+    Ok(String::from_utf8_lossy(&body).into_owned())
+}
+
+/// True when the answer is a file rather than a page: a type other than
+/// HTML, an attachment, or (with no type at all) a link named like a file.
+fn is_a_file(response: &reqwest::Response, page: &Url) -> bool {
+    let header = |name| {
+        response
+            .headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+    };
+    let content_type = header(reqwest::header::CONTENT_TYPE);
+    if header(reqwest::header::CONTENT_DISPOSITION).starts_with("attachment") {
+        return true;
+    }
+    if content_type.is_empty() {
+        return judge::file_ending(page).is_some();
+    }
+    !content_type.contains("html")
+}
+
+/// Check every candidate, a few at a time, keeping page order. `None` when
+/// a check failed or ran out of time.
+async fn check_all(
+    client: &reqwest::Client,
+    candidates: Vec<(PageLink, bool)>,
+) -> Vec<(PageLink, bool, Option<Probe>)> {
+    let gate = Arc::new(Semaphore::new(CHECKS_AT_ONCE));
+    let mut tasks = tokio::task::JoinSet::new();
+    for (index, (link, named_like_file)) in candidates.into_iter().enumerate() {
+        let client = client.clone();
+        let gate = Arc::clone(&gate);
+        tasks.spawn(async move {
+            let _turn = gate.acquire_owned().await.ok();
+            let answer = tokio::time::timeout(CHECK_TIMEOUT, probe(&client, &link.url))
+                .await
+                .ok()
+                .and_then(Result::ok);
+            (index, link, named_like_file, answer)
+        });
+    }
+    let mut done = Vec::new();
+    while let Some(Ok(result)) = tasks.join_next().await {
+        done.push(result);
+    }
+    done.sort_by_key(|(index, ..)| *index);
+    done.into_iter()
+        .map(|(_, link, named, answer)| (link, named, answer))
+        .collect()
+}
+
+fn found_file(link: &PageLink, found: &Probe) -> FoundFile {
+    let name = sanitize_component(&pick_name(
+        found.content_disposition.as_deref(),
+        &found.final_url,
+    ));
+    FoundFile {
+        url: link.url.to_string(),
+        name: if name.is_empty() {
+            "download".to_string()
+        } else {
+            name
+        },
+        size_bytes: found.total,
+        host: link.url.host_str().unwrap_or_default().to_string(),
+        link_text: link.text.clone(),
+        mirrors: Vec::new(),
+    }
+}
+
+/// Add `file`, or note it as a mirror of a file with the same name and size.
+fn add_or_mirror(files: &mut Vec<FoundFile>, file: FoundFile) {
+    let same = files.iter_mut().find(|known| {
+        known.name.eq_ignore_ascii_case(&file.name) && known.size_bytes == file.size_bytes
+    });
+    match same {
+        Some(known) => known.mirrors.push(file.url),
+        None => files.push(file),
+    }
+}
+
+fn file_set(set: parts::Set<FoundFile>) -> FileSet {
+    let size_bytes = set
+        .pieces
+        .iter()
+        .map(|(_, file)| file.size_bytes)
+        .sum::<Option<u64>>();
+    FileSet {
+        name: set.name,
+        files: set.pieces.into_iter().map(|(_, file)| file).collect(),
+        missing: set.missing,
+        size_bytes,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(name: &str, size: Option<u64>, url: &str) -> FoundFile {
+        FoundFile {
+            url: url.to_string(),
+            name: name.to_string(),
+            size_bytes: size,
+            host: "a.example".to_string(),
+            link_text: String::new(),
+            mirrors: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_same_file_twice_becomes_a_mirror() {
+        let mut files = Vec::new();
+        add_or_mirror(&mut files, file("a.zip", Some(10), "https://one/a.zip"));
+        add_or_mirror(&mut files, file("A.ZIP", Some(10), "https://two/a.zip"));
+        add_or_mirror(&mut files, file("a.zip", Some(99), "https://three/a.zip"));
+        assert_eq!(files.len(), 2, "a different size is a different file");
+        assert_eq!(files[0].mirrors, ["https://two/a.zip"]);
+    }
+
+    #[test]
+    fn a_set_has_a_size_only_when_every_piece_has_one() {
+        let set = |sizes: [Option<u64>; 2]| {
+            file_set(parts::Set {
+                name: "g.part*.rar".to_string(),
+                pieces: vec![
+                    (1, file("g.part1.rar", sizes[0], "u1")),
+                    (2, file("g.part2.rar", sizes[1], "u2")),
+                ],
+                missing: vec![],
+            })
+        };
+        assert_eq!(set([Some(5), Some(7)]).size_bytes, Some(12));
+        assert_eq!(set([Some(5), None]).size_bytes, None);
+    }
+}
