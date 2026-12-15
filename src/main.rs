@@ -19,6 +19,7 @@ use rustdm::tools::cli::{run as run_tools, ToolsCommand, UPDATE_WAIT};
 use rustdm::tui::format::{
     format_bytes, format_eta, format_row, format_speed, format_speed_cap, status_label,
 };
+use rustdm::tui::single::{self, Claim};
 use rustdm::tui::{run_interactive, run_plain, PLAIN_INTERVAL};
 use rustdm::units::parse_speed;
 use std::error::Error;
@@ -477,10 +478,33 @@ async fn tui(endpoint: &IpcEndpoint, plain: bool) -> CliResult {
         };
         return run_plain(&mut client, &mut std::io::stdout(), PLAIN_INTERVAL).await;
     }
+    // One dashboard at a time: the lock is held until this one closes.
+    let _one_dashboard = match single::claim(endpoint) {
+        Claim::First(guard) => guard,
+        Claim::AlreadyOpen => {
+            already_open();
+            return Ok(());
+        }
+    };
     // Start the daemon before taking over the screen, so startup errors print normally.
     start_daemon(endpoint).await?;
     run_interactive(endpoint).await
 }
+
+/// Another dashboard is open: bring it forward, or say where it is when its
+/// window can't be found (one inside a terminal such as Windows Terminal).
+fn already_open() {
+    if rustdm::tui::window::raise_open_dashboard() {
+        return;
+    }
+    println!("{ALREADY_OPEN}");
+    if rustdm::console::started_on_its_own_window() {
+        rustdm::console::pause_before_closing();
+    }
+}
+
+/// What a second dashboard says when the first one's window can't be found.
+const ALREADY_OPEN: &str = "The rustdm dashboard is already open in another window.";
 
 async fn download_foreground(url: &str, out: String, connections: u32) -> CliResult {
     let parsed_url = url::Url::parse(url)?;

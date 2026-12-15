@@ -114,9 +114,6 @@ extern "system" {
     ) -> Handle;
     fn GetSystemMetrics(index: i32) -> i32;
     fn RegisterWindowMessageW(name: *const u16) -> u32;
-    fn FindWindowW(class: *const u16, title: *const u16) -> Hwnd;
-    fn IsIconic(window: Hwnd) -> i32;
-    fn ShowWindow(window: Hwnd, command: i32) -> i32;
 }
 
 #[link(name = "shell32")]
@@ -158,7 +155,6 @@ const TPM_RETURNCMD: u32 = 0x0100;
 const IMAGE_ICON: u32 = 1;
 const SM_CXSMICON: i32 = 49;
 const SM_CYSMICON: i32 = 50;
-const SW_RESTORE: i32 = 9;
 const ERROR_ALREADY_EXISTS: u32 = 183;
 /// winresource gives the program's icon this resource id.
 const ICON_ID: usize = 1;
@@ -302,18 +298,8 @@ fn pick_from_menu(window: Hwnd) -> Option<Command> {
 /// Bring the open dashboard forward, or open one. The tray was just clicked,
 /// so Windows lets it hand the focus on.
 fn open_dashboard(shared: &Shared) {
-    let class = wide("ConsoleWindowClass");
-    let title = wide(crate::tui::WINDOW_TITLE);
-    // SAFETY: both strings end in a zero; the window, if found, is live.
-    unsafe {
-        let open = FindWindowW(class.as_ptr(), title.as_ptr());
-        if !open.is_null() {
-            if IsIconic(open) != 0 {
-                ShowWindow(open, SW_RESTORE);
-            }
-            SetForegroundWindow(open);
-            return;
-        }
+    if crate::tui::window::raise_open_dashboard() {
+        return;
     }
     let rdm = std::env::current_exe().map(|exe| exe.with_file_name("rdm.exe"));
     if let Err(e) = rdm.and_then(|rdm| crate::mcp::open_dashboard(&rdm, &shared.endpoint)) {

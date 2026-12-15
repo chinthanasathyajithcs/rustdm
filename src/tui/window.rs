@@ -58,7 +58,7 @@ impl Watch {
 }
 
 /// The dashboard's own console window, when it has one.
-pub use platform::{bring_to_front, own_window, OwnWindow};
+pub use platform::{bring_to_front, own_window, raise_open_dashboard, OwnWindow};
 
 #[cfg(windows)]
 mod platform {
@@ -119,6 +119,7 @@ mod platform {
         fn ShowWindow(window: Hwnd, command: i32) -> i32;
         fn SetForegroundWindow(window: Hwnd) -> i32;
         fn FlashWindowEx(info: *const FlashInfo) -> i32;
+        fn FindWindowW(class: *const u16, title: *const u16) -> Hwnd;
     }
 
     const SW_RESTORE: i32 = 9;
@@ -140,9 +141,28 @@ mod platform {
     pub fn bring_to_front() {
         // SAFETY: no arguments; returns null when there is no console window.
         let window = unsafe { GetConsoleWindow() };
-        if window.is_null() {
-            return;
+        if !window.is_null() {
+            raise(window);
         }
+    }
+
+    /// Bring an open dashboard's window forward, found by its title in a
+    /// classic console window. False when there is none.
+    pub fn raise_open_dashboard() -> bool {
+        let class = wide(CONSOLE_CLASS);
+        let title = wide(crate::tui::WINDOW_TITLE);
+        // SAFETY: both strings end in a zero.
+        let window = unsafe { FindWindowW(class.as_ptr(), title.as_ptr()) };
+        if window.is_null() {
+            return false;
+        }
+        raise(window);
+        true
+    }
+
+    /// Restore `window` if minimized and make it the foreground window, or
+    /// flash its taskbar button when Windows refuses.
+    fn raise(window: Hwnd) {
         // SAFETY: `window` is a live window handle for each call, and `info`
         // is a complete FLASHWINFO with its size set.
         unsafe {
@@ -160,6 +180,11 @@ mod platform {
                 FlashWindowEx(&info);
             }
         }
+    }
+
+    /// `text` as a zero-ended UTF-16 string.
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
     /// A classic console window rdm is drawn in. The handle is kept as a
@@ -258,6 +283,11 @@ mod platform {
 
     /// No window to bring forward off Windows.
     pub fn bring_to_front() {}
+
+    /// No dashboard windows to find off Windows.
+    pub fn raise_open_dashboard() -> bool {
+        false
+    }
 
     impl OwnWindow {
         pub fn place(&self) -> Option<WindowPlace> {
