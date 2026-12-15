@@ -66,11 +66,11 @@ Run `rdm mcp install` once (the setup can do it for you), restart your AI app, a
 
 ## Install
 
-1. Download `rustdm-setup-<version>.exe` from the [Releases](https://github.com/chinthanasathyajithcs/rustdm/releases) page and run it. It installs for your Windows user only, with no administrator rights needed.
+1. Download `rustdm-setup-<version>.exe` from the [Releases](https://github.com/chinthanasathyajithcs/rustdm/releases) page and run it. It asks whether to install for everyone on this PC (into Program Files, with one administrator prompt) or just for you (no administrator rights needed).
 2. Pick what it sets up: shortcuts, the connection to Chrome and Edge, the AI apps it finds, and starting rustdm in the background.
 3. To catch browser downloads, open `chrome://extensions` (or `edge://extensions`), turn on **Developer mode**, choose **Load unpacked**, and pick the `extension` folder inside the install folder.
 
-To remove rustdm, uninstall it from Windows' **Apps** settings. Your queue and settings stay in `%LOCALAPPDATA%\rustdm` until you delete that folder.
+To remove rustdm, uninstall it from Windows' **Apps** settings. It asks whether to delete your queue and settings in `%LOCALAPPDATA%\rustdm` too; the files you downloaded always stay.
 
 ## Using it
 

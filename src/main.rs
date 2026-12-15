@@ -795,6 +795,10 @@ fn mcp_setup(action: McpAction) -> CliResult {
     for line in lines {
         println!("{line}");
     }
+    // Started by the setup in a window of its own: keep the lines readable.
+    if rustdm::console::started_on_its_own_window() {
+        rustdm::console::pause_before_closing();
+    }
     Ok(())
 }
 
