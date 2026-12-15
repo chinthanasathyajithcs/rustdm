@@ -1,69 +1,43 @@
-use clap::Parser;
-use rustdm::daemon::log::open_log_file;
-use rustdm::daemon::queue_store::{default_data_dir, DATA_DIR_ENV};
-use rustdm::daemon::service::{run_daemon, DEFAULT_SETTLE_TIMEOUT};
-use rustdm::ipc::transport::IpcEndpoint;
+//! The background daemon in the foreground: `rdm daemon run`. rdm starts it
+//! this way, detached, whenever a command needs it; it can also be run by
+//! hand to watch its log.
+
+use crate::daemon::log::open_log_file;
+use crate::daemon::queue_store::{default_data_dir, DATA_DIR_ENV};
+use crate::daemon::service::{run_daemon, DEFAULT_SETTLE_TIMEOUT};
+use crate::ipc::transport::IpcEndpoint;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
 use std::sync::Arc;
 
-#[derive(Parser)]
-#[command(
-    name = "rdmd",
-    version = rustdm::VERSION,
-    about = "rustdm background download daemon"
-)]
-struct Args {
-    /// IPC endpoint: a socket path on Unix, a pipe name on Windows
-    #[arg(long)]
-    endpoint: Option<String>,
-    /// Folder for the saved download queue (default: $RUSTDM_DATA_DIR, then
-    /// %LOCALAPPDATA%\rustdm on Windows or ~/.local/state/rustdm elsewhere)
-    #[arg(long)]
-    data_dir: Option<PathBuf>,
+/// The data folder: `data_dir` when given, then `$RUSTDM_DATA_DIR`, then the
+/// usual place.
+pub fn data_dir_or_default(data_dir: Option<PathBuf>) -> PathBuf {
+    data_dir
+        .or_else(|| std::env::var_os(DATA_DIR_ENV).map(PathBuf::from))
+        .unwrap_or_else(default_data_dir)
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
-    // Tests on Windows use a copy of this program as a pretend tool.
-    #[cfg(feature = "testing")]
-    if rustdm::testing::fake_releases::answer_version_if_fake() {
-        return ExitCode::SUCCESS;
-    }
-    let args = Args::parse();
-    let endpoint = args
-        .endpoint
-        .as_deref()
-        .map(IpcEndpoint::from_arg)
-        .unwrap_or_else(IpcEndpoint::default_endpoint);
-    let data_dir = args
-        .data_dir
-        .or_else(|| std::env::var_os(DATA_DIR_ENV).map(PathBuf::from))
-        .unwrap_or_else(default_data_dir);
+/// Run the daemon at `endpoint` until a stop request or a signal. Sets up
+/// logging itself (stderr and `rdmd.log`), so the caller must not.
+pub async fn run(endpoint: IpcEndpoint, data_dir: PathBuf) -> Result<(), String> {
     init_logging(&data_dir);
-    rustdm::tray::start_beside_daemon(&endpoint);
+    crate::tray::start_beside_daemon(&endpoint);
     // The daily update check, for the usual daemon only (never a test's).
     if endpoint == IpcEndpoint::default_endpoint() {
-        tokio::spawn(rustdm::update::keep_checking(
+        tokio::spawn(crate::update::keep_checking(
             data_dir.clone(),
-            rustdm::update::Sources::github(),
+            crate::update::Sources::github(),
         ));
     }
 
-    match run_daemon(
+    run_daemon(
         &endpoint,
         Some(&data_dir),
         shutdown_signal(),
         DEFAULT_SETTLE_TIMEOUT,
     )
     .await
-    {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("rdmd: {e}");
-            ExitCode::FAILURE
-        }
-    }
+    .map_err(|e| format!("the daemon stopped: {e}"))
 }
 
 /// Log to stderr and to `<data_dir>/rdmd.log`. When `rdm` starts the daemon in

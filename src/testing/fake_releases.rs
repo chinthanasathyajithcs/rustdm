@@ -35,7 +35,7 @@ pub fn test_sources(server: &TestServer) -> Sources {
     }
 }
 
-/// Marks the version a fake program built from `rdmd` prints.
+/// Marks the version a fake program built from `rdm` prints.
 pub(super) use super::tool_program::VERSION_MARKER as FAKE_VERSION_MARKER;
 
 /// The version appended to a fake program (see `fake_program`), if it has one.
@@ -44,7 +44,7 @@ pub fn fake_version_in(program: &[u8]) -> Option<String> {
     super::tool_program::version_in(program)
 }
 
-/// For `rdmd` in a test build: when it was started as a fake program (see
+/// For `rdm` in a test build: when it was started as a fake program (see
 /// `fake_program`) with just `--version`, print that version and say so.
 pub fn answer_version_if_fake() -> bool {
     let mut args = std::env::args().skip(1);
@@ -65,14 +65,14 @@ pub fn answer_version_if_fake() -> bool {
 }
 
 /// A fake program that prints `version` and exits 0, for any arguments. On
-/// Unix it is a shell script; Windows has no shell, so it is `rdmd` itself
-/// with the version appended, which `rdmd --version` prints (see
+/// Unix it is a shell script; Windows has no shell, so it is `rdm` itself
+/// with the version appended, which `rdm --version` prints (see
 /// `answer_version_if_fake`).
 pub fn fake_program(version: &str) -> Vec<u8> {
     if cfg!(windows) {
-        let rdmd = std::env::var_os("CARGO_BIN_EXE_rdmd")
-            .expect("CARGO_BIN_EXE_rdmd is set when integration tests run");
-        let mut bytes = std::fs::read(rdmd).expect("read rdmd");
+        let rdm = std::env::var_os("CARGO_BIN_EXE_rdm")
+            .expect("CARGO_BIN_EXE_rdm is set when integration tests run");
+        let mut bytes = std::fs::read(rdm).expect("read rdm");
         // Makes each version's file different, and is what `--version` prints.
         bytes.extend_from_slice(FAKE_VERSION_MARKER);
         bytes.extend_from_slice(version.as_bytes());

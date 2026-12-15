@@ -1,4 +1,4 @@
-//! The tray icon (phase 3c): `rdm-tray` sits in the Windows notification
+//! The tray icon (phase 3c): `rdm tray` sits in the Windows notification
 //! area while rdmd runs. Its tooltip says what is downloading; its menu opens
 //! the dashboard, pauses or resumes everything, or quits rustdm; Windows shows
 //! a notification when a download finishes or fails. This module holds what
@@ -154,8 +154,9 @@ pub fn run(endpoint: IpcEndpoint) -> Result<(), String> {
     }
 }
 
-/// Start `rdm-tray` beside rdmd, for the usual pipe only: a daemon on a pipe
-/// of its own (tests, a second copy) gets no icon. Windows only.
+/// Start the tray (`rdm tray`, with no console window) beside the daemon,
+/// for the usual pipe only: a daemon on a pipe of its own (tests, a second
+/// copy) gets no icon. Windows only.
 pub fn start_beside_daemon(endpoint: &IpcEndpoint) {
     if !cfg!(windows) || *endpoint != IpcEndpoint::default_endpoint() {
         return;
@@ -163,16 +164,20 @@ pub fn start_beside_daemon(endpoint: &IpcEndpoint) {
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
-    let tray = exe.with_file_name("rdm-tray.exe");
-    if !tray.is_file() {
-        return;
-    }
-    let started = std::process::Command::new(&tray)
+    let mut command = std::process::Command::new(&exe);
+    command
+        .arg("tray")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
-    if let Err(e) = started {
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        /// rdm is a console program; the tray must not open a console window.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    if let Err(e) = command.spawn() {
         tracing::warn!("could not start the tray icon: {e}");
     }
 }

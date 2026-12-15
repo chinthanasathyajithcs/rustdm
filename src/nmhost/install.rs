@@ -66,16 +66,10 @@ fn remove_if_present(path: &Path) -> io::Result<bool> {
     }
 }
 
-/// Path of the `rdm-nmhost` program installed next to the running binary.
+/// The browser host program: rdm itself, which knows a browser call by the
+/// extension address it is started with.
 pub fn host_exe_path() -> io::Result<PathBuf> {
-    let exe = std::env::current_exe()?;
-    let dir = exe.parent().ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::NotFound,
-            "executable has no parent directory",
-        )
-    })?;
-    Ok(dir.join(format!("rdm-nmhost{}", std::env::consts::EXE_SUFFIX)))
+    crate::mcp::install::this_rdm()
 }
 
 /// One line for `rdm browser status`. `expected_host` is where the host program is now.
@@ -373,13 +367,10 @@ mod tests {
     }
 
     #[test]
-    fn the_host_program_sits_next_to_the_running_binary() {
+    fn the_host_program_is_the_running_program() {
         let path = host_exe_path().unwrap();
-        assert!(path
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .starts_with("rdm-nmhost"));
+        let running = std::env::current_exe().unwrap();
+        assert_eq!(path.file_name(), running.file_name());
     }
 
     #[cfg(unix)]

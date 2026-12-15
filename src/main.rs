@@ -170,6 +170,9 @@ enum Commands {
         #[command(subcommand)]
         action: DaemonAction,
     },
+    /// rustdm's icon in the notification area; the daemon starts it (Windows only)
+    #[command(hide = true)]
+    Tray,
     /// Connect Chrome and Edge so they hand downloads to rustdm
     Browser {
         #[command(subcommand)]
@@ -265,6 +268,13 @@ enum DaemonAction {
     Status,
     /// Pause all downloads and stop the daemon
     Stop,
+    /// Run the daemon in this window (rdm starts it in the background by itself)
+    Run {
+        /// Folder for the saved download queue (default: $RUSTDM_DATA_DIR, then
+        /// %LOCALAPPDATA%\rustdm on Windows or ~/.local/state/rustdm elsewhere)
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -277,18 +287,49 @@ enum BrowserAction {
     Status,
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        // stdout belongs to the command's output, and to MCP for `rdm mcp`.
-        .with_writer(std::io::stderr)
-        .init();
+fn main() -> ExitCode {
+    // Tests on Windows use a copy of this program as a pretend tool.
+    #[cfg(feature = "testing")]
+    if rustdm::testing::fake_releases::answer_version_if_fake() {
+        return ExitCode::SUCCESS;
+    }
+    // Chrome and Edge start rdm as the extension's host, with no command.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if rustdm::nmhost::entry::is_browser_call(&args) {
+        return match rustdm::nmhost::entry::run(&args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(failure) => {
+                eprintln!("rdm (browser host): {}", failure.message);
+                ExitCode::from(failure.code)
+            }
+        };
+    }
+    let cli = Cli::parse();
+    // The tray runs its own window loop, outside the async runtime.
+    if matches!(cli.command, Some(Commands::Tray)) {
+        return finish(rustdm::tray::run(endpoint_of(&cli)).map_err(Into::into));
+    }
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(e) => return finish(Err(format!("cannot start: {e}").into())),
+    };
+    // The daemon logs to its own file as well; everything else to stderr.
+    if !runs_daemon(&cli) {
+        tracing_subscriber::fmt()
+            .with_env_filter(
+                tracing_subscriber::EnvFilter::try_from_default_env()
+                    .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+            )
+            // stdout belongs to the command's output, and to MCP for `rdm mcp`.
+            .with_writer(std::io::stderr)
+            .init();
+    }
+    finish(runtime.block_on(run(cli)))
+}
 
-    match run(Cli::parse()).await {
+/// The exit code for a command's result, after printing any error.
+fn finish(result: CliResult) -> ExitCode {
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");
@@ -301,12 +342,26 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn run(cli: Cli) -> CliResult {
-    let endpoint = cli
-        .endpoint
+/// True for `rdm daemon run`.
+fn runs_daemon(cli: &Cli) -> bool {
+    matches!(
+        cli.command,
+        Some(Commands::Daemon {
+            action: DaemonAction::Run { .. }
+        })
+    )
+}
+
+/// The daemon endpoint `--endpoint` names, or the usual one.
+fn endpoint_of(cli: &Cli) -> IpcEndpoint {
+    cli.endpoint
         .as_deref()
         .map(IpcEndpoint::from_arg)
-        .unwrap_or_else(IpcEndpoint::default_endpoint);
+        .unwrap_or_else(IpcEndpoint::default_endpoint)
+}
+
+async fn run(cli: Cli) -> CliResult {
+    let endpoint = endpoint_of(&cli);
 
     match cli.command.unwrap_or(Commands::Tui { plain: false }) {
         Commands::Download {
@@ -437,8 +492,13 @@ async fn run(cli: Cli) -> CliResult {
             DaemonAction::Start => daemon_start(&endpoint).await,
             DaemonAction::Status => daemon_status(&endpoint).await,
             DaemonAction::Stop => daemon_stop(&endpoint).await,
+            DaemonAction::Run { data_dir } => {
+                let data_dir = rustdm::daemon::run::data_dir_or_default(data_dir);
+                Ok(rustdm::daemon::run::run(endpoint, data_dir).await?)
+            }
         },
         Commands::Browser { action } => browser(action),
+        Commands::Tray => rustdm::tray::run(endpoint).map_err(Into::into),
         Commands::Mcp { action: None } => rustdm::mcp::serve_stdio(endpoint)
             .await
             .map_err(|e| e.to_string().into()),

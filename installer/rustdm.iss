@@ -48,12 +48,17 @@ Name: "aiapps"; Description: "Connect the AI apps on this computer (Claude, Code
 Name: "startnow"; Description: "Start rustdm in the background (its icon sits by the clock)"
 
 [Files]
+; rdm.exe is the whole program: the dashboard, the daemon (`rdm daemon run`),
+; the tray icon (`rdm tray`) and the browser host.
 Source: "{#BinDir}\rdm.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#BinDir}\rdmd.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#BinDir}\rdm-nmhost.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#BinDir}\rdm-tray.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\extension\*"; DestDir: "{app}\extension"; Excludes: "test\*,node_modules\*,package.json,package-lock.json"; Flags: recursesubdirs ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+
+[InstallDelete]
+; Versions before one program shipped these as separate programs.
+Type: files; Name: "{app}\rdmd.exe"
+Type: files; Name: "{app}\rdm-nmhost.exe"
+Type: files; Name: "{app}\rdm-tray.exe"
 
 [Icons]
 ; Through the console host, so the dashboard opens in a window of its own
@@ -68,20 +73,42 @@ Filename: "{app}\rdm.exe"; Parameters: "daemon start"; Flags: runhidden nowait; 
 Filename: "{sys}\conhost.exe"; Parameters: """{app}\rdm.exe"""; WorkingDir: "{app}"; Description: "Open rustdm now"; Flags: postinstall nowait skipifsilent
 
 [UninstallRun]
-Filename: "{app}\rdm.exe"; Parameters: "daemon stop"; Flags: runhidden; RunOnceId: "StopDaemon"
-Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM rdm-tray.exe"; Flags: runhidden; RunOnceId: "StopTray"
+; rustdm itself is stopped first, in CurUninstallStepChanged below.
 Filename: "{app}\rdm.exe"; Parameters: "browser uninstall"; Flags: runhidden; RunOnceId: "Browser"; Tasks: browser
 Filename: "{app}\rdm.exe"; Parameters: "mcp uninstall"; Flags: runhidden; RunOnceId: "AiApps"; Tasks: aiapps
 
 [Code]
-// Before files are replaced: stop the running rustdm (which pauses its
-// downloads safely) and its tray icon.
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+// Stop the rustdm installed in Dir: ask its daemon to stop (which pauses its
+// downloads safely), then end what still runs from that folder: the tray,
+// dashboards, `rdm mcp` servers and the browser host. Programs of the same
+// name elsewhere (a test copy) are left alone. Older versions had separate
+// rdmd, rdm-nmhost and rdm-tray programs, so those names are stopped too.
+procedure StopRustdm(Dir: String);
 var
   Code: Integer;
+  Pattern: String;
+begin
+  if FileExists(Dir + '\rdm.exe') then
+    Exec(Dir + '\rdm.exe', 'daemon stop', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  // Inside a single-quoted PowerShell string a quote is written twice.
+  Pattern := Dir + '\*';
+  StringChangeEx(Pattern, '''', '''''', True);
+  Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoProfile -NonInteractive -Command "Get-Process rdm,rdmd,rdm-nmhost,rdm-tray -ErrorAction SilentlyContinue' +
+    ' | Where-Object { $_.Path -like ''' + Pattern + ''' } | Stop-Process -Force"',
+    '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+// Before files are replaced.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
-  if FileExists(ExpandConstant('{app}\rdm.exe')) then
-    Exec(ExpandConstant('{app}\rdm.exe'), 'daemon stop', '', SW_HIDE, ewWaitUntilTerminated, Code);
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM rdm-tray.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  StopRustdm(ExpandConstant('{app}'));
+end;
+
+// Before anything is removed.
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    StopRustdm(ExpandConstant('{app}'));
 end;

@@ -125,7 +125,7 @@ Today rustdm is Windows first: the engine, the background program and the dashbo
 You need [Rust](https://rustup.rs) (stable).
 
 ```bash
-cargo build --release          # rdm, rdmd, rdm-nmhost and rdm-tray in target/release
+cargo build --release          # rdm (the whole program) in target/release
 cargo test --features testing  # the whole test suite, against local test servers
 ```
 

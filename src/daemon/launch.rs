@@ -35,16 +35,19 @@ fn stop_stdio_inheritance() {
     }
 }
 
-/// Path of the `rdmd` executable installed next to the running binary.
+/// The program that runs the daemon: rdm itself (`rdm daemon run`).
 pub fn daemon_exe_path() -> io::Result<PathBuf> {
-    let exe = std::env::current_exe()?;
-    let dir = exe.parent().ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::NotFound,
-            "executable has no parent directory",
-        )
-    })?;
-    Ok(dir.join(format!("rdmd{}", std::env::consts::EXE_SUFFIX)))
+    std::env::current_exe()
+}
+
+/// The arguments that run the daemon at `endpoint` in rdm.
+pub fn daemon_args(endpoint: &IpcEndpoint) -> [String; 4] {
+    [
+        "--endpoint".to_string(),
+        endpoint.to_string(),
+        "daemon".to_string(),
+        "run".to_string(),
+    ]
 }
 
 /// Win32 error for a job that does not allow its processes to break away.
@@ -62,11 +65,11 @@ fn with_breakaway_fallback<T>(mut spawn: impl FnMut(bool) -> io::Result<T>) -> i
     }
 }
 
-/// Start `rdmd` detached from this terminal so it outlives the calling command.
+/// Start the daemon (`exe daemon run`) detached from this terminal so it
+/// outlives the calling command.
 pub fn spawn_detached(exe: &Path, endpoint: &IpcEndpoint) -> io::Result<()> {
     let mut cmd = Command::new(exe);
-    cmd.arg("--endpoint")
-        .arg(endpoint.to_string())
+    cmd.args(daemon_args(endpoint))
         // Run from the temp dir so the daemon never pins the caller's directory.
         .current_dir(std::env::temp_dir())
         .stdin(Stdio::null())
