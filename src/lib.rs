@@ -10,6 +10,7 @@ pub mod dirs;
 pub mod disk;
 pub mod engine;
 pub mod error;
+pub mod find;
 pub mod ipc;
 pub mod limiter;
 pub mod mcp;

@@ -42,6 +42,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2.5"
 zip = { version = "9.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+scraper = "0.29.0"
 
 [build-dependencies]
 # Embeds the icon and version info into the Windows .exe files (build time only).
