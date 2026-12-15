@@ -58,6 +58,9 @@ fn first_sentence(text: &str) -> String {
 pub fn write_bundle(path: &Path, exe: &Path) -> Result<(), String> {
     let manifest = serde_json::to_string_pretty(&manifest(exe)).map_err(|e| e.to_string())?;
     let note = format!("This extension runs rustdm at {}.\n", exe.display());
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    }
     let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
     let mut zip = zip::ZipWriter::new(file);
     let options = zip::write::SimpleFileOptions::default()

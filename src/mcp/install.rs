@@ -35,6 +35,16 @@ pub struct Places {
 }
 
 impl Places {
+    /// Where `rustdm.mcpb` is made: this user's rustdm data folder, which is
+    /// always writable (rdm itself may sit in Program Files); beside `exe`
+    /// only when there is no such folder.
+    pub fn bundle_path(&self, exe: &Path) -> PathBuf {
+        match &self.local_appdata {
+            Some(local) => local.join("rustdm").join(extension::BUNDLE_FILE),
+            None => exe.with_file_name(extension::BUNDLE_FILE),
+        }
+    }
+
     pub fn from_env() -> Self {
         let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
         Self {
@@ -456,16 +466,16 @@ pub fn install_desktop(places: &Places, exe: &Path, open: Open) -> Vec<String> {
         .flatten()
         .find(|path| !same_program(path, exe));
     match other {
-        Some(old) => lines.extend(replace_extension(exe, old)),
-        None => lines.extend(offer_extension(exe, open)),
+        Some(old) => lines.extend(replace_extension(places, exe, old)),
+        None => lines.extend(offer_extension(places, exe, open)),
     }
     lines
 }
 
 /// Claude Desktop's rustdm runs another rdm (rustdm moved, or an older
 /// copy). Claude Desktop refuses a second rustdm, so say how to swap it.
-fn replace_extension(exe: &Path, old: &str) -> Vec<String> {
-    let bundle = exe.with_file_name(extension::BUNDLE_FILE);
+fn replace_extension(places: &Places, exe: &Path, old: &str) -> Vec<String> {
+    let bundle = places.bundle_path(exe);
     let mut lines = vec![format!(
         "Claude Desktop: its rustdm extension still runs {old}, not this rustdm."
     )];
@@ -479,9 +489,9 @@ fn replace_extension(exe: &Path, old: &str) -> Vec<String> {
     lines
 }
 
-/// Make `rustdm.mcpb` beside `rdm` and open it for Claude Desktop.
-fn offer_extension(exe: &Path, open: Open) -> Vec<String> {
-    let bundle = exe.with_file_name(extension::BUNDLE_FILE);
+/// Make `rustdm.mcpb` and open it for Claude Desktop.
+fn offer_extension(places: &Places, exe: &Path, open: Open) -> Vec<String> {
+    let bundle = places.bundle_path(exe);
     if let Err(why) = extension::write_bundle(&bundle, exe) {
         return vec![format!(
             "Claude Desktop: {} could not be made ({why}).",
@@ -769,13 +779,23 @@ mod tests {
         let h = home();
         let open = FakeOpen::default();
         let lines = install_desktop_with(&h, &open);
-        let bundle = h.rdm.with_file_name("rustdm.mcpb");
+        let bundle = h.places.bundle_path(&h.rdm);
         assert!(bundle.is_file());
         assert_eq!(*open.opened.borrow(), vec![bundle.clone()]);
         assert!(
             lines.iter().any(|l| l.contains("click Install")),
             "{lines:?}"
         );
+    }
+
+    #[test]
+    fn the_extension_file_is_made_in_the_users_rustdm_folder_not_beside_rdm() {
+        // rdm may sit in Program Files, where a user can't write.
+        let h = home();
+        install_desktop_with(&h, &FakeOpen::default());
+        let local = h.places.local_appdata.clone().unwrap();
+        assert!(local.join("rustdm").join("rustdm.mcpb").is_file());
+        assert!(!h.rdm.with_file_name("rustdm.mcpb").exists());
     }
 
     #[test]
@@ -816,7 +836,7 @@ mod tests {
         let lines = install_desktop_with(&h, &open);
         // Claude Desktop refuses a second rustdm, so nothing is opened yet.
         assert!(open.opened.borrow().is_empty());
-        assert!(h.rdm.with_file_name("rustdm.mcpb").is_file(), "made ready");
+        assert!(h.places.bundle_path(&h.rdm).is_file(), "made ready");
         let text = lines.join("\n");
         assert!(text.contains(r"D:\old\rdm.exe"), "{text}");
         assert!(text.contains("Settings → Extensions"), "{text}");
@@ -831,7 +851,7 @@ mod tests {
             ..FakeOpen::default()
         };
         let lines = install_desktop_with(&h, &open);
-        let bundle = h.rdm.with_file_name("rustdm.mcpb");
+        let bundle = h.places.bundle_path(&h.rdm);
         assert!(
             lines
                 .iter()

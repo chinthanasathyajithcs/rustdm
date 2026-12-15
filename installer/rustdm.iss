@@ -75,6 +75,8 @@ Type: files; Name: "{app}\rdmd.exe"
 Type: files; Name: "{app}\rdm-nmhost.exe"
 Type: files; Name: "{app}\rdm-tray.exe"
 Type: files; Name: "{app}\LICENSE"
+; `rdm mcp install` used to make the Claude Desktop extension file here.
+Type: files; Name: "{app}\rustdm.mcpb"
 ; Its uninstaller now lives in uninstall\.
 Type: files; Name: "{app}\unins000.exe"
 Type: files; Name: "{app}\unins000.dat"
@@ -92,8 +94,10 @@ Filename: "{app}\rdm.exe"; Parameters: "browser install"; Flags: runhidden runas
 ; In a window of its own that waits for Enter, so the steps it prints (such
 ; as replacing an older rustdm in Claude Desktop) can be read.
 Filename: "{sys}\conhost.exe"; Parameters: """{app}\rdm.exe"" mcp install"; WorkingDir: "{app}"; Flags: nowait runasoriginaluser; Tasks: aiapps; Check: not WizardSilent
-Filename: "{app}\rdm.exe"; Parameters: "daemon start"; Flags: runhidden nowait runasoriginaluser; Tasks: startnow
-Filename: "{sys}\conhost.exe"; Parameters: """{app}\rdm.exe"""; WorkingDir: "{app}"; Description: "Open rustdm now"; Flags: postinstall nowait skipifsilent runasoriginaluser
+; Never as an administrator: when the setup was started as one, rustdm is
+; left for the user to open (see RunsAsUser).
+Filename: "{app}\rdm.exe"; Parameters: "daemon start"; Flags: runhidden nowait runasoriginaluser; Tasks: startnow; Check: RunsAsUser
+Filename: "{sys}\conhost.exe"; Parameters: """{app}\rdm.exe"""; WorkingDir: "{app}"; Description: "Open rustdm now"; Flags: postinstall nowait skipifsilent runasoriginaluser; Check: RunsAsUser
 
 [UninstallRun]
 ; rustdm itself is stopped first, in CurUninstallStepChanged below.
@@ -122,6 +126,21 @@ begin
     '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
+// True when the steps marked runasoriginaluser really run as the user: Setup
+// is not elevated, or it elevated itself (then it is started again with
+// /SPAWNWND= and the first, non-elevated Setup runs those steps). Setup
+// started as an administrator (an admin PowerShell, "Run as administrator")
+// has no such user, and the daemon must never run elevated.
+function RunsAsUser: Boolean;
+var
+  I: Integer;
+begin
+  Result := not IsAdmin;
+  for I := 1 to ParamCount do
+    if Pos('/SPAWNWND=', Uppercase(ParamStr(I))) = 1 then
+      Result := True;
+end;
+
 // The uninstall key a "just for me" install of rustdm leaves for this user.
 const
   PerUserKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{{#AppGuid}}_is1';
@@ -135,7 +154,8 @@ const
 // browser and AI apps are connected again by this setup's tasks.
 procedure RemovePerUserCopy;
 var
-  Uninstaller, OldDir: String;
+  Uninstaller: String;
+  OldDir: String;
   Code, Step: Integer;
 begin
   if not IsAdminInstallMode then
@@ -151,6 +171,11 @@ begin
     if not RegKeyExists(HKCU, PerUserKey) then
       break;
     Sleep(UninstallStepMs);
+  end;
+  // The old Claude Desktop extension file is not the uninstaller's to remove.
+  if OldDir <> '' then begin
+    DeleteFile(AddBackslash(OldDir) + 'rustdm.mcpb');
+    RemoveDir(OldDir);
   end;
 end;
 
