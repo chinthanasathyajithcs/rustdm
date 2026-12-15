@@ -440,14 +440,42 @@ pub fn install_desktop(places: &Places, exe: &Path, open: Open) -> Vec<String> {
             )),
         })
         .collect();
-    let installed = folders.iter().all(|folder| {
-        extension::installed_command(folder).is_some_and(|path| same_program(&path, exe))
-    });
-    if installed {
+    let installed: Vec<Option<String>> = folders
+        .iter()
+        .map(|folder| extension::installed_command(folder))
+        .collect();
+    if installed
+        .iter()
+        .all(|path| path.as_deref().is_some_and(|path| same_program(path, exe)))
+    {
         lines.push("Claude Desktop: rustdm is installed.".to_string());
         return lines;
     }
-    lines.extend(offer_extension(exe, open));
+    let other = installed
+        .iter()
+        .flatten()
+        .find(|path| !same_program(path, exe));
+    match other {
+        Some(old) => lines.extend(replace_extension(exe, old)),
+        None => lines.extend(offer_extension(exe, open)),
+    }
+    lines
+}
+
+/// Claude Desktop's rustdm runs another rdm (rustdm moved, or an older
+/// copy). Claude Desktop refuses a second rustdm, so say how to swap it.
+fn replace_extension(exe: &Path, old: &str) -> Vec<String> {
+    let bundle = exe.with_file_name(extension::BUNDLE_FILE);
+    let mut lines = vec![format!(
+        "Claude Desktop: its rustdm extension still runs {old}, not this rustdm."
+    )];
+    if let Err(why) = extension::write_bundle(&bundle, exe) {
+        lines.push(format!("  {} could not be made ({why}).", bundle.display()));
+    }
+    lines.push(
+        "  In Claude Desktop, remove rustdm under Settings → Extensions, then set it up again: `rdm mcp install`, or Settings → AI apps in the dashboard."
+            .to_string(),
+    );
     lines
 }
 
@@ -781,12 +809,18 @@ mod tests {
     }
 
     #[test]
-    fn an_extension_for_another_rdm_is_replaced() {
+    fn an_extension_for_another_rdm_is_named_with_the_steps_to_replace_it() {
         let h = home();
         installed_extension(h.desktop.parent().unwrap(), Path::new(r"D:\old\rdm.exe"));
         let open = FakeOpen::default();
-        install_desktop_with(&h, &open);
-        assert_eq!(open.opened.borrow().len(), 1);
+        let lines = install_desktop_with(&h, &open);
+        // Claude Desktop refuses a second rustdm, so nothing is opened yet.
+        assert!(open.opened.borrow().is_empty());
+        assert!(h.rdm.with_file_name("rustdm.mcpb").is_file(), "made ready");
+        let text = lines.join("\n");
+        assert!(text.contains(r"D:\old\rdm.exe"), "{text}");
+        assert!(text.contains("Settings → Extensions"), "{text}");
+        assert!(text.contains("rdm mcp install"), "{text}");
     }
 
     #[test]

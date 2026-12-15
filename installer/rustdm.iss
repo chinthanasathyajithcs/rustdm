@@ -1,37 +1,52 @@
 ; rustdm's Windows setup (phase 4a), built with Inno Setup 6:
 ;   iscc /DAppVersion=0.1.0 installer\rustdm.iss
-; It installs for the current user only (no admin), into
-; %LOCALAPPDATA%\Programs\rustdm. The download queue and settings live in the
-; user's data folder and stay when rustdm is uninstalled.
+; It asks once: "for all users" (the default, into Program Files, with one
+; admin prompt) or "just for me" (into %LOCALAPPDATA%\Programs, no admin).
+; /ALLUSERS or /CURRENTUSER on the command line answers it ahead. A later
+; setup keeps the mode of the install it finds. The download queue and
+; settings live in each user's data folder; uninstalling asks whether to
+; delete them too.
 ; `rdm update` runs a newer setup with /VERYSILENT: the tasks chosen the first
 ; time are used again, but the steps that ask something (Claude Desktop's
-; extension window) only run when someone is watching.
+; extension window) only run when someone is watching. For an all-users
+; install Windows still shows its admin prompt once.
 
 #ifndef AppVersion
   #define AppVersion "0.1.0"
+#endif
+; A test build passes its own /DAppGuid so it never touches a real install.
+#ifndef AppGuid
+  #define AppGuid "6B3D2C41-8E0A-4F7B-9C5D-1A2B3C4D5E6F"
+#endif
+#ifndef AppName
+  #define AppName "rustdm"
 #endif
 #ifndef BinDir
   #define BinDir "..\target\release"
 #endif
 
 [Setup]
-AppId={{6B3D2C41-8E0A-4F7B-9C5D-1A2B3C4D5E6F}
-AppName=rustdm
+AppId={{{#AppGuid}}
+AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName=rustdm {#AppVersion}
 AppPublisher=ChinthanaSathyajith
 AppPublisherURL=https://github.com/chinthanasathyajithcs/rustdm
-DefaultDirName={localappdata}\Programs\rustdm
+DefaultDirName={autopf}\{#AppName}
 DisableDirPage=auto
 DisableProgramGroupPage=yes
-PrivilegesRequired=lowest
+PrivilegesRequired=admin
+PrivilegesRequiredOverridesAllowed=dialog
+UsePreviousPrivileges=yes
 OutputDir=..\target\installer
 OutputBaseFilename=rustdm-setup-{#AppVersion}
 SetupIconFile=..\assets\icon\rustdm.ico
 UninstallDisplayIcon={app}\rdm.exe
-UninstallDisplayName=rustdm
+UninstallDisplayName={#AppName}
+; The folder holds rdm.exe, extension\, LICENSE.txt and uninstall\ only.
+UninstallFilesDir={app}\uninstall
 LicenseFile=..\LICENSE
-Compression=lzma2
+Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
@@ -52,13 +67,17 @@ Name: "startnow"; Description: "Start rustdm in the background (its icon sits by
 ; the tray icon (`rdm tray`) and the browser host.
 Source: "{#BinDir}\rdm.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\extension\*"; DestDir: "{app}\extension"; Excludes: "test\*,node_modules\*,package.json,package-lock.json"; Flags: recursesubdirs ignoreversion
-Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 
 [InstallDelete]
 ; Versions before one program shipped these as separate programs.
 Type: files; Name: "{app}\rdmd.exe"
 Type: files; Name: "{app}\rdm-nmhost.exe"
 Type: files; Name: "{app}\rdm-tray.exe"
+Type: files; Name: "{app}\LICENSE"
+; Its uninstaller now lives in uninstall\.
+Type: files; Name: "{app}\unins000.exe"
+Type: files; Name: "{app}\unins000.dat"
 
 [Icons]
 ; Through the console host, so the dashboard opens in a window of its own
@@ -67,10 +86,14 @@ Name: "{autoprograms}\rustdm"; Filename: "{sys}\conhost.exe"; Parameters: """{ap
 Name: "{autodesktop}\rustdm"; Filename: "{sys}\conhost.exe"; Parameters: """{app}\rdm.exe"""; WorkingDir: "{app}"; IconFilename: "{app}\rdm.exe"; Tasks: desktop
 
 [Run]
-Filename: "{app}\rdm.exe"; Parameters: "browser install"; Flags: runhidden; Tasks: browser
-Filename: "{app}\rdm.exe"; Parameters: "mcp install"; Flags: runhidden; Tasks: aiapps; Check: not WizardSilent
-Filename: "{app}\rdm.exe"; Parameters: "daemon start"; Flags: runhidden nowait; Tasks: startnow
-Filename: "{sys}\conhost.exe"; Parameters: """{app}\rdm.exe"""; WorkingDir: "{app}"; Description: "Open rustdm now"; Flags: postinstall nowait skipifsilent
+; As the user who started the setup, not the admin account it may run as:
+; the browser, the AI apps and the daemon belong to that user.
+Filename: "{app}\rdm.exe"; Parameters: "browser install"; Flags: runhidden runasoriginaluser; Tasks: browser
+; In a window of its own that waits for Enter, so the steps it prints (such
+; as replacing an older rustdm in Claude Desktop) can be read.
+Filename: "{sys}\conhost.exe"; Parameters: """{app}\rdm.exe"" mcp install"; WorkingDir: "{app}"; Flags: nowait runasoriginaluser; Tasks: aiapps; Check: not WizardSilent
+Filename: "{app}\rdm.exe"; Parameters: "daemon start"; Flags: runhidden nowait runasoriginaluser; Tasks: startnow
+Filename: "{sys}\conhost.exe"; Parameters: """{app}\rdm.exe"""; WorkingDir: "{app}"; Description: "Open rustdm now"; Flags: postinstall nowait skipifsilent runasoriginaluser
 
 [UninstallRun]
 ; rustdm itself is stopped first, in CurUninstallStepChanged below.
@@ -99,16 +122,60 @@ begin
     '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
+// The uninstall key a "just for me" install of rustdm leaves for this user.
+const
+  PerUserKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{{#AppGuid}}_is1';
+  // How long to wait for the old copy's uninstaller (it runs from a copy of
+  // itself, so Exec returns before it is done).
+  UninstallWaitSteps = 60;
+  UninstallStepMs = 500;
+
+// Installing for all users over this user's "just for me" copy: remove that
+// copy first, so there are not two. Its settings and downloads stay; the
+// browser and AI apps are connected again by this setup's tasks.
+procedure RemovePerUserCopy;
+var
+  Uninstaller, OldDir: String;
+  Code, Step: Integer;
+begin
+  if not IsAdminInstallMode then
+    exit;
+  if not RegQueryStringValue(HKCU, PerUserKey, 'UninstallString', Uninstaller) then
+    exit;
+  Uninstaller := RemoveQuotes(Uninstaller);
+  if RegQueryStringValue(HKCU, PerUserKey, 'InstallLocation', OldDir) then
+    StopRustdm(RemoveBackslashUnlessRoot(OldDir));
+  if not Exec(Uninstaller, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, Code) then
+    exit;
+  for Step := 1 to UninstallWaitSteps do begin
+    if not RegKeyExists(HKCU, PerUserKey) then
+      break;
+    Sleep(UninstallStepMs);
+  end;
+end;
+
 // Before files are replaced.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
   StopRustdm(ExpandConstant('{app}'));
+  RemovePerUserCopy;
 end;
 
-// Before anything is removed.
+// Before anything is removed, stop rustdm; once it is gone, offer to delete
+// this user's settings and download list too (the downloaded files stay).
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  DataDir: String;
 begin
   if CurUninstallStep = usUninstall then
     StopRustdm(ExpandConstant('{app}'));
+  if (CurUninstallStep = usPostUninstall) and not UninstallSilent then begin
+    DataDir := ExpandConstant('{localappdata}\rustdm');
+    if DirExists(DataDir) and
+       (MsgBox('Also delete your rustdm settings and download list?' #13#10 +
+               'Files you downloaded are kept either way.' #13#10#13#10 + DataDir,
+               mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES) then
+      DelTree(DataDir, True, True, True);
+  end;
 end;
