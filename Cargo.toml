@@ -74,3 +74,10 @@ incremental = false        # drop the multi-GB incremental cache
 
 [profile.dev.package."*"]
 debug = false # no debug info for third-party dependencies
+
+# Smaller, faster release programs: one optimisation pass over the whole
+# program, and no debug symbols in the .exe (a test build went 62 MB -> 17.5 MB).
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

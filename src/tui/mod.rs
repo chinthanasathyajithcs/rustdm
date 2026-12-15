@@ -12,6 +12,7 @@ pub mod paste;
 pub mod prefs;
 pub mod runtime;
 pub mod screens;
+pub mod single;
 pub mod state;
 pub mod theme;
 pub mod widgets;
