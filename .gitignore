@@ -8,3 +8,7 @@ scratch/
 *.part
 *.part.rdm
 
+
+# Planning docs stay local; only the README pictures are published
+/docs/*
+!/docs/images/
