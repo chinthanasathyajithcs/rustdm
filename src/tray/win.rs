@@ -301,7 +301,7 @@ fn open_dashboard(shared: &Shared) {
     if crate::tui::window::raise_open_dashboard() {
         return;
     }
-    let rdm = std::env::current_exe().map(|exe| exe.with_file_name("rdm.exe"));
+    let rdm = crate::mcp::install::this_rdm();
     if let Err(e) = rdm.and_then(|rdm| crate::mcp::open_dashboard(&rdm, &shared.endpoint)) {
         tracing::warn!("tray could not open the dashboard: {e}");
     }

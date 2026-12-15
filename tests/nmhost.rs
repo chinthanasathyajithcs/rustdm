@@ -1,4 +1,5 @@
-//! `rdm-nmhost` end to end: the real host binary, a real `rdmd`, and a local server.
+//! The browser host end to end: rdm started the way Chrome starts it, a real
+//! daemon (`rdm daemon run`), and a local server.
 
 use rustdm::ipc::client::{ClientError, DaemonClient};
 use rustdm::ipc::protocol::{
@@ -55,10 +56,11 @@ impl Env {
     }
 
     fn spawn_rdmd(&self) -> Child {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_rdmd"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_rdm"));
         command
             .arg("--endpoint")
             .arg(self.endpoint.to_string())
+            .args(["daemon", "run"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
@@ -67,14 +69,15 @@ impl Env {
     }
 
     fn spawn_host(&self, args: &[&str]) -> Host {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_rdm-nmhost"));
+        // Chrome starts rdm itself, with the extension address first.
+        let mut command = Command::new(env!("CARGO_BIN_EXE_rdm"));
         command
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         self.configure(&mut command);
-        let mut child = command.spawn().expect("spawn rdm-nmhost");
+        let mut child = command.spawn().expect("spawn rdm as the browser host");
         let stdin = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();
         Host {
@@ -293,7 +296,8 @@ async fn adding_the_same_link_twice_reports_a_duplicate() {
 async fn a_wrong_origin_exits_without_reading_input() {
     let env = Env::new();
     let other = format!("chrome-extension://{}/", "a".repeat(32));
-    for args in [vec![other.as_str()], vec![]] {
+    // rdm acts as the host only when started with an extension address.
+    for args in [vec![other.as_str()], vec!["chrome-extension://not-an-id/"]] {
         let mut host = env.spawn_host(&args);
         // Never write a frame: the host must decide from its arguments alone.
         let status = tokio::time::timeout(REPLY_TIMEOUT, host.child.wait())

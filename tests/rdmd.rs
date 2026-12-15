@@ -25,9 +25,10 @@ fn test_endpoint(dir: &Path) -> IpcEndpoint {
 
 /// Start rdmd on `endpoint`, keeping its queue file under `dir`.
 fn spawn_rdmd(endpoint: &IpcEndpoint, dir: &Path) -> Child {
-    Command::new(env!("CARGO_BIN_EXE_rdmd"))
+    Command::new(env!("CARGO_BIN_EXE_rdm"))
         .arg("--endpoint")
         .arg(endpoint.to_string())
+        .args(["daemon", "run"])
         .arg("--data-dir")
         .arg(dir.join("data"))
         .stdin(Stdio::null())
