@@ -189,6 +189,8 @@ mod tests {
             host: "a.example".to_string(),
             link_text: String::new(),
             mirrors: Vec::new(),
+            suggested: false,
+            why: None,
         };
         let found = crate::find::FoundFiles {
             page: "https://a.example/".to_string(),

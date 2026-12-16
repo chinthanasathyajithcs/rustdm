@@ -85,6 +85,7 @@ pub async fn run_app<B: Backend>(
                             drop_type_ahead(&mut events);
                         }
                         refresh(&mut client, endpoint, &mut app).await;
+                        read_page(&mut client, endpoint, &mut app, &found_tx).await;
                     }
                     None => {}
                 }
@@ -93,6 +94,7 @@ pub async fn run_app<B: Backend>(
             Some((url, answer)) = found_rx.recv() => app.apply_found(&url, answer),
             _ = refresh_timer.tick() => {
                 refresh(&mut client, endpoint, &mut app).await;
+                read_page(&mut client, endpoint, &mut app, &found_tx).await;
                 if app.screen == Screen::Logs {
                     logs::reload(&mut app);
                 }
@@ -102,6 +104,24 @@ pub async fn run_app<B: Backend>(
     };
     telemetry.abort();
     result
+}
+
+/// A page link added here opened a web page with no video: its failed
+/// download goes, and the page is read for files (the Add dialog is
+/// already showing "Reading the page…").
+async fn read_page(
+    client: &mut Option<DaemonClient>,
+    endpoint: &IpcEndpoint,
+    app: &mut App,
+    found: &mpsc::Sender<crate::tui::daemon_link::FoundAnswer>,
+) {
+    let Some((url, failed)) = app.page_read.take() else {
+        return;
+    };
+    if let Err(e) = perform(client, &Action::Remove(failed)).await {
+        tracing::debug!("couldn't remove the page's failed download: {}", e.message);
+    }
+    find_in_background(endpoint.clone(), url, found.clone());
 }
 
 /// Save the window's size and place once a move or resize has settled.
