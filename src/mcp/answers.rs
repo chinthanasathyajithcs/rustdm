@@ -4,7 +4,7 @@
 use super::link::McpFailure;
 use crate::ipc::protocol::{
     ChecksumState, DownloadStatus, DownloadSummary, FolderListing, Found, LinkCheck, LinkKind,
-    LookUpResult, WaitReason,
+    LookUpResult, ScanState, UnpackState, WaitReason,
 };
 use crate::tui::format::{format_bytes, format_eta, format_speed};
 use serde::Serialize;
@@ -90,6 +90,10 @@ pub struct DownloadView {
     /// The check against the SHA-256 the download came with.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checksum: Option<ChecksumState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unpack: Option<UnpackState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub virus_scan: Option<ScanState>,
 }
 
 pub fn view(d: &DownloadSummary) -> DownloadView {
@@ -106,6 +110,8 @@ pub fn view(d: &DownloadSummary) -> DownloadView {
         error: d.error_message.clone(),
         waiting_for: d.wait_reason.as_ref().map(wait_text),
         checksum: d.checksum,
+        unpack: d.unpack.clone(),
+        virus_scan: d.scan.clone(),
     }
 }
 
@@ -148,6 +154,8 @@ pub fn status_line(d: &DownloadSummary) -> String {
             if d.checksum == Some(ChecksumState::Verified) {
                 parts.push("verified (SHA-256 matches)".to_string());
             }
+            parts.extend(d.unpack.as_ref().map(unpack_text));
+            parts.extend(d.scan.as_ref().map(scan_text));
         }
         DownloadStatus::Failed => {
             let why = d.error_message.clone().unwrap_or_default();
@@ -167,6 +175,41 @@ pub fn status_line(d: &DownloadSummary) -> String {
         }
     }
     parts.join(" · ")
+}
+
+/// How unpacking went, and what to do next when it needs something.
+pub fn unpack_text(state: &UnpackState) -> String {
+    match state {
+        UnpackState::Running { percent: Some(p) } => format!("unpacking ({p}%)"),
+        UnpackState::Running { percent: None } => "unpacking…".to_string(),
+        UnpackState::Done { folder, files } => format!(
+            "unpacked: {} in {}",
+            count_text(*files as usize, "file"),
+            folder.display()
+        ),
+        UnpackState::NeedsPassword => {
+            "unpacking needs a password: ask the user for it, then call unpack with it".to_string()
+        }
+        UnpackState::Needs7Zip => format!(
+            "unpacking .7z, .rar and parts needs 7-Zip: ask the user to install it from {}, then call unpack again",
+            crate::unpack::seven::SEVEN_ZIP_PAGE
+        ),
+        UnpackState::Failed { error } => format!("unpack failed: {error}"),
+    }
+}
+
+/// How the virus scan went; a threat is said so it can't be missed.
+pub fn scan_text(state: &ScanState) -> String {
+    match state {
+        ScanState::Running => "scanning for viruses…".to_string(),
+        ScanState::Clean { scanner } => format!("virus scan: nothing found ({scanner})"),
+        ScanState::Threats { scanner, names } => format!(
+            "VIRUS SCAN FOUND {} ({scanner}): tell the user, and don't suggest opening it",
+            names.join(", ")
+        ),
+        ScanState::NoScanner { hint } => format!("no virus scan: {hint}"),
+        ScanState::Failed { error } => format!("virus scan failed: {error}"),
+    }
 }
 
 /// "42 min", "1 h 5 min", "45 s".
@@ -345,5 +388,29 @@ mod tests {
             }),
             "the user asked to approve every new link: m.example"
         );
+    }
+}
+
+#[cfg(test)]
+mod after_tests {
+    use super::*;
+
+    #[test]
+    fn what_to_do_next_is_said_for_each_unpack_and_scan_result() {
+        assert!(unpack_text(&UnpackState::NeedsPassword).contains("ask the user"));
+        assert!(unpack_text(&UnpackState::Needs7Zip).contains("https://www.7-zip.org/"));
+        assert_eq!(
+            unpack_text(&UnpackState::Running { percent: Some(42) }),
+            "unpacking (42%)"
+        );
+        let found = scan_text(&ScanState::Threats {
+            scanner: "Microsoft Defender".into(),
+            names: vec!["Virus:DOS/EICAR_Test_File".into()],
+        });
+        assert!(
+            found.starts_with("VIRUS SCAN FOUND Virus:DOS/EICAR_Test_File"),
+            "{found}"
+        );
+        assert!(found.contains("tell the user"), "{found}");
     }
 }

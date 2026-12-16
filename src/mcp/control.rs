@@ -5,7 +5,7 @@
 use super::answers::{failure_text, status_line, view};
 use super::link::McpFailure;
 use super::tools::{answer, failed, RustdmServer};
-use crate::ipc::protocol::{DownloadStatus, DownloadSummary};
+use crate::ipc::protocol::{DownloadStatus, DownloadSummary, ScanState, UnpackState};
 use rmcp::model::{CallToolResult, ProgressNotificationParam, ProgressToken};
 use rmcp::schemars::{self, JsonSchema};
 use rmcp::{Peer, RoleServer};
@@ -33,17 +33,21 @@ pub struct IdParam {
     pub id: String,
 }
 
-/// Nothing more will happen to it without someone acting.
+/// Nothing more will happen to it without someone acting: an unpack or
+/// virus scan still running counts as happening.
 fn settled(d: &DownloadSummary) -> bool {
-    matches!(
-        d.status,
-        DownloadStatus::Completed
-            | DownloadStatus::Failed
-            | DownloadStatus::Cancelled
-            | DownloadStatus::Waiting
-            | DownloadStatus::Choosing
-            | DownloadStatus::Paused
-    )
+    let after_running =
+        matches!(d.unpack, Some(UnpackState::Running { .. })) || d.scan == Some(ScanState::Running);
+    !after_running
+        && matches!(
+            d.status,
+            DownloadStatus::Completed
+                | DownloadStatus::Failed
+                | DownloadStatus::Cancelled
+                | DownloadStatus::Waiting
+                | DownloadStatus::Choosing
+                | DownloadStatus::Paused
+        )
 }
 
 impl RustdmServer {

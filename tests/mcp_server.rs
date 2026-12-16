@@ -568,7 +568,7 @@ async fn wait_done(core: &DaemonCore, id: &str) {
 }
 
 #[tokio::test]
-async fn there_are_exactly_eleven_actions_and_none_opens_files() {
+async fn there_are_exactly_thirteen_actions_and_none_opens_files() {
     let w = world().await;
     let mut names: Vec<String> = w
         .claude
@@ -592,7 +592,9 @@ async fn there_are_exactly_eleven_actions_and_none_opens_files() {
             "pause",
             "refresh_link",
             "resume",
+            "scan",
             "status",
+            "unpack",
             "wait"
         ]
     );
@@ -1889,4 +1891,140 @@ async fn find_files_on_a_file_says_to_download_it_as_it_is() {
     .await;
     assert!(reply.is_error, "{}", reply.text);
     assert!(reply.text.contains("not a page"), "{}", reply.text);
+}
+
+/// A zip with two files, one in a folder.
+fn zip_bytes() -> Vec<u8> {
+    use std::io::Write;
+    let mut out = std::io::Cursor::new(Vec::new());
+    {
+        let mut zip = zip::ZipWriter::new(&mut out);
+        let opts = zip::write::SimpleFileOptions::default();
+        zip.start_file("readme.txt", opts).unwrap();
+        zip.write_all(b"hello").unwrap();
+        zip.start_file("docs/manual.txt", opts).unwrap();
+        zip.write_all(b"read me").unwrap();
+        zip.finish().unwrap();
+    }
+    out.into_inner()
+}
+
+async fn archives() -> TestServer {
+    TestServer::start_routes(vec![
+        ("/tool.zip".to_string(), Route::ok(zip_bytes())),
+        ("/a.bin".to_string(), Route::ok(pattern_bytes(1024))),
+    ])
+    .await
+}
+
+#[tokio::test]
+async fn unpack_puts_a_finished_zip_in_a_new_folder_and_wait_follows_it() {
+    let w = world().await;
+    let s = archives().await;
+    download(&w, json!({ "links": [at(&s, "/tool.zip")] })).await;
+    wait_done(&w.core, "dl_1").await;
+
+    let reply = call(&w.claude, "unpack", json!({ "id": "dl_1" })).await;
+    assert!(!reply.is_error, "{}", reply.text);
+    assert!(reply.text.contains("Call wait"), "{}", reply.text);
+    let reply = call(
+        &w.claude,
+        "wait",
+        json!({ "ids": ["dl_1"], "max_seconds": 10 }),
+    )
+    .await;
+    let folder = w.folder.path().join("tool");
+    assert!(
+        reply
+            .text
+            .contains(&format!("unpacked: 2 files in {}", folder.display())),
+        "{}",
+        reply.text
+    );
+    assert_eq!(reply.data["downloads"][0]["unpack"]["state"], "done");
+    assert_eq!(
+        std::fs::read(folder.join("docs").join("manual.txt")).unwrap(),
+        b"read me"
+    );
+    assert!(
+        w.folder.path().join("tool.zip").exists(),
+        "the archive is kept"
+    );
+
+    // Again: a new folder, nothing overwritten.
+    call(&w.claude, "unpack", json!({ "id": "dl_1" })).await;
+    let reply = call(
+        &w.claude,
+        "wait",
+        json!({ "ids": ["dl_1"], "max_seconds": 10 }),
+    )
+    .await;
+    assert!(reply.text.contains("tool (2)"), "{}", reply.text);
+}
+
+#[tokio::test]
+async fn unpack_says_what_is_not_an_archive_or_not_finished_or_not_yours() {
+    let w = world().await;
+    let s = archives().await;
+    download(&w, json!({ "links": [at(&s, "/a.bin")] })).await;
+    wait_done(&w.core, "dl_1").await;
+    let reply = call(&w.claude, "unpack", json!({ "id": "dl_1" })).await;
+    assert!(
+        reply.text.contains("a.bin isn't an archive"),
+        "{}",
+        reply.text
+    );
+
+    let users = add(
+        &w.core,
+        &at(&s, "/tool.zip"),
+        None,
+        w.folder.path().to_path_buf(),
+    );
+    let reply = call(&w.claude, "unpack", json!({ "id": users })).await;
+    assert!(reply.text.contains("not found"), "{}", reply.text);
+}
+
+#[tokio::test]
+async fn scan_reports_back_and_the_log_names_both_actions() {
+    let w = world().await;
+    let s = archives().await;
+    download(&w, json!({ "links": [at(&s, "/tool.zip")] })).await;
+    wait_done(&w.core, "dl_1").await;
+    call(&w.claude, "unpack", json!({ "id": "dl_1" })).await;
+    call(
+        &w.claude,
+        "wait",
+        json!({ "ids": ["dl_1"], "max_seconds": 10 }),
+    )
+    .await;
+
+    let reply = call(&w.claude, "scan", json!({ "id": "dl_1" })).await;
+    assert!(!reply.is_error, "{}", reply.text);
+    let reply = call(
+        &w.claude,
+        "wait",
+        json!({ "ids": ["dl_1"], "max_seconds": 60 }),
+    )
+    .await;
+    // Whatever this machine has: ClamAV, Defender, or no scanner at all.
+    assert!(
+        reply.text.contains("virus scan: nothing found") || reply.text.contains("no virus scan:"),
+        "{}",
+        reply.text
+    );
+    let actions: Vec<String> = w
+        .core
+        .activity_list()
+        .entries
+        .iter()
+        .map(|e| {
+            serde_json::to_value(&e.action).unwrap()["kind"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    assert!(actions.contains(&"unpacked".to_string()), "{actions:?}");
+    assert!(actions.contains(&"scanned".to_string()), "{actions:?}");
 }

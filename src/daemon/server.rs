@@ -199,6 +199,14 @@ impl DaemonCore {
                 id,
                 parse_params::<DownloadIdParam>(params).and_then(|p| self.remove_download(&p.id)),
             ),
+            "download.unpack" => respond(
+                id,
+                parse_params::<UnpackParams>(params).and_then(|p| self.unpack_by(p)),
+            ),
+            "download.scan" => respond(
+                id,
+                parse_params::<ControlParams>(params).and_then(|p| self.scan_by(p)),
+            ),
             "download.move" => {
                 respond(id, parse_params(params).and_then(|p| self.move_download(p)))
             }

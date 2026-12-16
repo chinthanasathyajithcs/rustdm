@@ -563,13 +563,24 @@ pub struct ActivityEntry {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ActivityAction {
     Added,
-    Waiting { reason: WaitReason },
-    Refused { reason: String },
+    Waiting {
+        reason: WaitReason,
+    },
+    Refused {
+        reason: String,
+    },
     Allowed,
     Paused,
     Resumed,
     Cancelled,
-    NewLink { host: String, waiting: bool },
+    NewLink {
+        host: String,
+        waiting: bool,
+    },
+    /// Started unpacking a finished download.
+    Unpacked,
+    /// Started a virus scan of a finished download.
+    Scanned,
 }
 
 /// `activity.list`: the log, newest first.
@@ -955,6 +966,71 @@ pub struct DownloadSummary {
     /// The AI request it came in with (AI downloads only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<String>,
+    /// Unpacking the finished file, once asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unpack: Option<UnpackState>,
+    /// The virus scan of the finished file, once asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scan: Option<ScanState>,
+}
+
+/// How unpacking a finished download went (N1c).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum UnpackState {
+    /// Unpacking now; `percent` once known.
+    Running {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        percent: Option<u8>,
+    },
+    /// Everything is in `folder`.
+    Done {
+        folder: PathBuf,
+        files: u64,
+    },
+    /// It has a password: none or the wrong one was given.
+    NeedsPassword,
+    /// A `.7z`, `.rar` or set of parts, and 7-Zip is not installed.
+    Needs7Zip,
+    Failed {
+        error: String,
+    },
+}
+
+/// How the virus scan of a finished download went (N1c).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum ScanState {
+    Running,
+    /// Nothing found by `scanner`.
+    Clean {
+        scanner: String,
+    },
+    /// `scanner` found these.
+    Threats {
+        scanner: String,
+        names: Vec<String>,
+    },
+    /// No scanner on this computer; `hint` says what to do.
+    NoScanner {
+        hint: String,
+    },
+    Failed {
+        error: String,
+    },
+}
+
+/// `download.unpack`: unpack a finished download into a new folder beside it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnpackParams {
+    pub id: String,
+    /// The archive's password, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<AddedBy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_app: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

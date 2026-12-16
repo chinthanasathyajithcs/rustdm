@@ -278,6 +278,31 @@ impl RustdmServer {
     }
 
     #[tool(
+        description = "Unpack your finished download into a new folder beside it, named after the archive. .zip works always; .7z, .rar and sets of parts (.part1.rar, .7z.001) need 7-Zip on the user's computer. For a set, give any part's id once every part has finished. The archive is kept and nothing is overwritten. If it needs a password, ask the user for it. It runs in the background: call wait to know when it is done."
+    )]
+    async fn unpack(
+        &self,
+        Parameters(p): Parameters<super::after::UnpackParam>,
+        peer: Peer<RoleServer>,
+    ) -> CallToolResult {
+        self.learn_app(&peer);
+        self.start_after(&p.id, "download.unpack", p.password).await
+    }
+
+    #[tool(
+        description = "Scan your finished download for viruses with the scanner the computer already has (Microsoft Defender on Windows, ClamAV elsewhere), and the folder it was unpacked into, if it was. Only reports: nothing is moved or deleted. It runs in the background: call wait to know the result, and tell the user if anything is found.",
+        annotations(read_only_hint = true)
+    )]
+    async fn scan(
+        &self,
+        Parameters(p): Parameters<super::control::IdParam>,
+        peer: Peer<RoleServer>,
+    ) -> CallToolResult {
+        self.learn_app(&peer);
+        self.start_after(&p.id, "download.scan", None).await
+    }
+
+    #[tool(
         description = "Progress of your downloads: state, percent, size, speed, time left, where the file is, and any error. Give ids, or leave them out for all of them.",
         annotations(read_only_hint = true)
     )]

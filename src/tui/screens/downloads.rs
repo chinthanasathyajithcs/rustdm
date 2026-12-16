@@ -87,6 +87,8 @@ fn handle_key(app: &mut App, key: &KeyEvent) -> Option<Action> {
         KeyCode::Char('x') | KeyCode::Delete => press(app, Button::Remove),
         KeyCode::Char('v') => press(app, Button::Speed),
         KeyCode::Char('o') => open_selected_folder(app),
+        KeyCode::Char('u') => selected_action(app, Action::Unpack),
+        KeyCode::Char('m') => selected_action(app, Action::Scan),
         KeyCode::Char(c @ ('[' | ']')) => {
             if let Some(details) = app.hits.details {
                 let step = if c == ']' { 1 } else { -1 };
@@ -170,6 +172,17 @@ fn move_in_queue(app: &mut App, position: QueuePosition) -> Option<Action> {
 /// The selected download's file: `destination` is the file once the download
 /// has started (it ends in the file name), and the folder it goes in before
 /// that, which may not exist yet.
+/// `make` for the selected download, or a note to select one.
+fn selected_action(app: &mut App, make: fn(String) -> Action) -> Option<Action> {
+    match app.selected_summary() {
+        Some(d) => Some(make(d.id.clone())),
+        None => {
+            app.notify("Select a download first", true);
+            None
+        }
+    }
+}
+
 fn open_selected_folder(app: &mut App) -> Option<Action> {
     let Some(d) = app.selected_summary() else {
         app.notify("Select a download first", true);
@@ -460,6 +473,22 @@ mod tests {
             handle_event(&mut app, &key(KeyCode::Delete)),
             Some(Action::Remove("dl_1".to_string()))
         );
+    }
+
+    #[test]
+    fn u_unpacks_and_m_scans_the_selected_download() {
+        let mut app = app_with(&[DownloadStatus::Completed]);
+        assert_eq!(
+            handle_event(&mut app, &key(KeyCode::Char('u'))),
+            Some(Action::Unpack("dl_1".to_string()))
+        );
+        assert_eq!(
+            handle_event(&mut app, &key(KeyCode::Char('m'))),
+            Some(Action::Scan("dl_1".to_string()))
+        );
+        let mut empty = App::default();
+        assert_eq!(handle_event(&mut empty, &key(KeyCode::Char('u'))), None);
+        assert!(empty.notice.as_ref().unwrap().is_error);
     }
 
     #[test]

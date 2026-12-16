@@ -1,7 +1,7 @@
 //! The inspector pane under the table: details of the selected download.
 
 use crate::ipc::protocol::{
-    AddedBy, ChecksumState, DownloadStatus, DownloadSummary, TelemetryTick,
+    AddedBy, ChecksumState, DownloadStatus, DownloadSummary, ScanState, TelemetryTick, UnpackState,
 };
 use crate::tui::format::{format_eta, format_speed, format_speed_cap, status_span, step_text};
 use crate::tui::state::App;
@@ -114,6 +114,48 @@ fn checksum_span(checksum: ChecksumState, status: DownloadStatus) -> Span<'stati
     }
 }
 
+/// Longest an unpack or scan note gets before it is cut with "…".
+const NOTE_WIDTH: usize = 48;
+
+fn cut(text: String) -> String {
+    if text.chars().count() <= NOTE_WIDTH {
+        return text;
+    }
+    let mut short: String = text.chars().take(NOTE_WIDTH - 1).collect();
+    short.push('…');
+    short
+}
+
+fn unpack_span(state: &UnpackState) -> Span<'static> {
+    match state {
+        UnpackState::Running { percent: Some(p) } => {
+            Span::styled(format!("unpacking {p}%"), theme::WORKING)
+        }
+        UnpackState::Running { percent: None } => Span::styled("unpacking…", theme::WORKING),
+        UnpackState::Done { folder, files } => {
+            let name = folder.file_name().unwrap_or_default().to_string_lossy();
+            Span::raw(cut(format!("{files} files in {name}")))
+        }
+        UnpackState::NeedsPassword => {
+            Span::styled("needs a password: open it in 7-Zip", theme::ERROR)
+        }
+        UnpackState::Needs7Zip => Span::styled("needs 7-Zip (7-zip.org)", theme::ERROR),
+        UnpackState::Failed { error } => Span::styled(cut(error.clone()), theme::ERROR),
+    }
+}
+
+fn scan_span(state: &ScanState) -> Span<'static> {
+    match state {
+        ScanState::Running => Span::styled("scanning…", theme::WORKING),
+        ScanState::Clean { scanner } => Span::raw(format!("nothing found ({scanner})")),
+        ScanState::Threats { names, .. } => {
+            Span::styled(cut(format!("FOUND {}", names.join(", "))), theme::ERROR)
+        }
+        ScanState::NoScanner { .. } => Span::styled("no scanner on this computer", theme::ERROR),
+        ScanState::Failed { error } => Span::styled(cut(error.clone()), theme::ERROR),
+    }
+}
+
 /// "Status active   Size …   Speed …   ETA …   Cap …   Connections …", most
 /// useful first, leaving out whole items that don't fit in `width` columns.
 fn status_line(
@@ -125,6 +167,12 @@ fn status_line(
     let mut items: Vec<(&str, Span<'static>)> = vec![("Status", status_span(d.status, stalled))];
     if let Some(checksum) = d.checksum {
         items.push(("Checksum", checksum_span(checksum, d.status)));
+    }
+    if let Some(unpack) = &d.unpack {
+        items.push(("Unpack", unpack_span(unpack)));
+    }
+    if let Some(scan) = &d.scan {
+        items.push(("Virus scan", scan_span(scan)));
     }
     items.extend([
         ("Size", Span::raw(size_text(d))),

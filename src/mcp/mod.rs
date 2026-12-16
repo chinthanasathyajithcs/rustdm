@@ -2,6 +2,7 @@
 //! MCP over stdin and stdout and passing each request to rdmd (spec MCP1).
 //! Nothing but MCP messages goes to stdout; logs go to stderr.
 
+mod after;
 pub mod answers;
 pub mod apps;
 pub mod batch;

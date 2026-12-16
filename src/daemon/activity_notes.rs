@@ -86,6 +86,24 @@ impl DaemonCore {
         self.note(Some(app_or_unnamed(ai_app)), action, d);
     }
 
+    /// An AI started an unpack (`unpack`) or a virus scan of its download.
+    pub(super) fn note_after(
+        &self,
+        by: Option<AddedBy>,
+        ai_app: Option<&str>,
+        unpack: bool,
+        d: &DownloadSummary,
+    ) {
+        let action = if unpack {
+            ActivityAction::Unpacked
+        } else {
+            ActivityAction::Scanned
+        };
+        if let Some(app) = ai_actor(by, ai_app) {
+            self.note(Some(app), action, d);
+        }
+    }
+
     pub fn pause_by(&self, p: ControlParams) -> Result<DownloadSummary, RpcError> {
         let before = self.get_status(&p.id)?.status;
         let d = self.pause_download(&p.id)?;

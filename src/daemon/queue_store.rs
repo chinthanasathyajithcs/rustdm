@@ -87,6 +87,12 @@ pub struct SavedDownload {
     /// `has_cookies` stands in.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub signed_in: bool,
+    /// Unpacking the finished file. Missing from older queue files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unpack: Option<crate::ipc::protocol::UnpackState>,
+    /// The virus scan of the finished file. Missing from older queue files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scan: Option<crate::ipc::protocol::ScanState>,
 }
 
 /// Reads and writes the queue file. Saves are serialized and atomic.
