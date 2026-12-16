@@ -13,7 +13,7 @@ use std::path::PathBuf;
 pub const UPDATED: &str =
     "rustdm was updated. Ask the user to restart it: `rdm daemon stop`, and it starts again by itself.";
 pub const SIGN_IN_HINT: &str = "This link needs a sign-in, and downloads you add never use the user's browser sign-in. Ask the user to paste a direct download link, or to start the download from the browser, where the rustdm extension catches it.";
-pub const PAGE_HINT: &str = "This is a web page, not a file. Read the page and pass the file links, or ask the user for the direct link.";
+pub const PAGE_HINT: &str = "This is a web page, not a file. Call find_files to list the files it links to, or ask the user for the direct link.";
 pub const UNSCANNED: &str = "Google hasn't scanned it for viruses.";
 pub const NO_RESUME: &str = "can't resume if it stops";
 /// The most files of a folder an answer names.

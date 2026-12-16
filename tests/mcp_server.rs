@@ -568,7 +568,7 @@ async fn wait_done(core: &DaemonCore, id: &str) {
 }
 
 #[tokio::test]
-async fn there_are_exactly_ten_actions_and_none_opens_files() {
+async fn there_are_exactly_eleven_actions_and_none_opens_files() {
     let w = world().await;
     let mut names: Vec<String> = w
         .claude
@@ -587,6 +587,7 @@ async fn there_are_exactly_ten_actions_and_none_opens_files() {
             "cancel",
             "check_link",
             "download",
+            "find_files",
             "list",
             "pause",
             "refresh_link",
@@ -1815,4 +1816,77 @@ async fn a_waiting_ai_download_carries_the_size_rdm_mcp_checked() {
         rustdm::ipc::protocol::DownloadStatus::Waiting
     );
     assert_eq!(waiting.total_bytes, Some(4096));
+}
+
+fn page_route(body: &str) -> Route {
+    Route::ok(body.as_bytes().to_vec()).with_header("Content-Type", "text/html")
+}
+
+/// A download page with two parts, a gap, an ad and a menu link.
+async fn download_page() -> TestServer {
+    let page = r#"<html><head><title>Tool 2.0</title></head><body>
+        <a href="/">Home</a>
+        <a href="https://ad.doubleclick.net/x">Fast download</a>
+        <a href="/f/tool.7z.001">Part 1</a>
+        <a href="/f/tool.7z.002">Part 2</a>
+        <a href="/f/tool.7z.004">Part 4</a>
+        </body></html>"#;
+    TestServer::start_routes(vec![
+        ("/post".to_string(), page_route(page)),
+        ("/f/tool.7z.001".to_string(), Route::ok(pattern_bytes(2048))),
+        ("/f/tool.7z.002".to_string(), Route::ok(pattern_bytes(2048))),
+        ("/f/tool.7z.004".to_string(), Route::ok(pattern_bytes(100))),
+    ])
+    .await
+}
+
+#[tokio::test]
+async fn find_files_lists_a_pages_parts_and_adds_nothing() {
+    let w = world().await;
+    let s = download_page().await;
+    let reply = call(&w.claude, "find_files", json!({ "page": at(&s, "/post") })).await;
+    assert!(!reply.is_error, "{}", reply.text);
+    assert!(
+        reply.text.starts_with("\"Tool 2.0\": 3 files."),
+        "{}",
+        reply.text
+    );
+    assert!(
+        reply
+            .text
+            .contains("Set tool.7z.*: 3 parts, 4.1 KiB in all; part 3 is not on the page."),
+        "{}",
+        reply.text
+    );
+    assert!(
+        reply.text.contains("Left out: 1 ad, 1 other page."),
+        "{}",
+        reply.text
+    );
+    assert_eq!(reply.data["sets"][0]["missing"], json!([3]));
+    assert!(w.core.list_downloads().is_empty(), "nothing is added");
+}
+
+#[tokio::test]
+async fn find_files_never_reads_a_home_network_page() {
+    let w = world_with(true).await;
+    let s = download_page().await;
+    let reply = call(&w.claude, "find_files", json!({ "page": at(&s, "/post") })).await;
+    assert!(reply.is_error, "{}", reply.text);
+    assert!(reply.text.contains("home network"), "{}", reply.text);
+    assert!(s.requests().is_empty(), "{:?}", s.requests());
+}
+
+#[tokio::test]
+async fn find_files_on_a_file_says_to_download_it_as_it_is() {
+    let w = world().await;
+    let s = download_page().await;
+    let reply = call(
+        &w.claude,
+        "find_files",
+        json!({ "page": at(&s, "/f/tool.7z.001") }),
+    )
+    .await;
+    assert!(reply.is_error, "{}", reply.text);
+    assert!(reply.text.contains("not a page"), "{}", reply.text);
 }

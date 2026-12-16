@@ -3,7 +3,7 @@
 use crate::ipc::client::DaemonClient;
 use crate::ipc::transport::IpcEndpoint;
 use crate::tui::action::Action;
-use crate::tui::daemon_link::{listen_for_telemetry, perform, refresh};
+use crate::tui::daemon_link::{find_in_background, listen_for_telemetry, perform, refresh};
 use crate::tui::screens::logs;
 use crate::tui::state::{App, Screen};
 use crate::tui::window::{self, OwnWindow, Watch};
@@ -33,6 +33,7 @@ pub async fn run_app<B: Backend>(
         .map(|own| (own, Watch::new(app.window)));
     let (tick_tx, mut tick_rx) = mpsc::channel(256);
     let telemetry = tokio::spawn(listen_for_telemetry(endpoint.clone(), tick_tx));
+    let (found_tx, mut found_rx) = mpsc::channel(4);
     let mut refresh_timer = tokio::time::interval(REFRESH_INTERVAL);
     // Load the list before the first frame, so it never starts empty and early
     // keys have a download to act on.
@@ -67,6 +68,9 @@ pub async fn run_app<B: Backend>(
                 let typing = !app.dialogs.is_empty() || app.settings.is_editing();
                 match screens::handle_event(&mut app, &event) {
                     Some(Action::Quit) => break Ok(()),
+                    Some(Action::FindFiles(url)) => {
+                        find_in_background(endpoint.clone(), url, found_tx.clone());
+                    }
                     Some(action) => {
                         let result = perform(&mut client, &action).await;
                         let stopped = action == Action::StopDaemon && result.is_ok();
@@ -86,6 +90,7 @@ pub async fn run_app<B: Backend>(
                 }
             }
             Some(tick) = tick_rx.recv() => app.apply_tick(tick),
+            Some((url, answer)) = found_rx.recv() => app.apply_found(&url, answer),
             _ = refresh_timer.tick() => {
                 refresh(&mut client, endpoint, &mut app).await;
                 if app.screen == Screen::Logs {

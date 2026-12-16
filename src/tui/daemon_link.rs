@@ -50,6 +50,28 @@ impl From<ClientError> for ActionError {
     }
 }
 
+/// What `page.find_files` answered for a link, for `App::apply_found`.
+pub(crate) type FoundAnswer = (String, Result<crate::find::FoundFiles, String>);
+
+/// Read the page at `url` on a connection of its own, so the dashboard keeps
+/// drawing and its own requests go on meanwhile; send the answer to `found`.
+pub(crate) fn find_in_background(
+    endpoint: IpcEndpoint,
+    url: String,
+    found: mpsc::Sender<FoundAnswer>,
+) {
+    tokio::spawn(async move {
+        let answer = match DaemonClient::connect(&endpoint).await {
+            Ok(mut conn) => conn.find_files(&url).await.map_err(|e| match e {
+                ClientError::Rpc(err) => err.message,
+                other => other.to_string(),
+            }),
+            Err(e) => Err(e.to_string()),
+        };
+        let _ = found.send((url, answer)).await;
+    });
+}
+
 /// Forward telemetry ticks from a dedicated connection, reconnecting if the daemon restarts.
 pub(crate) async fn listen_for_telemetry(
     endpoint: IpcEndpoint,
@@ -216,7 +238,9 @@ pub(crate) async fn perform(
                 position_word(*position)
             )));
         }
-        Action::Quit | Action::OpenFolder(_) | Action::Claude(..) => return Ok(Outcome::default()),
+        Action::Quit | Action::OpenFolder(_) | Action::Claude(..) | Action::FindFiles(_) => {
+            return Ok(Outcome::default())
+        }
     };
     Ok(changed(&summary))
 }

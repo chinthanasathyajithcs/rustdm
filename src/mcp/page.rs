@@ -1,0 +1,230 @@
+//! `find_files`: the files a download page links to (N1), as Claude reads
+//! them. Nothing is added; Claude shows the list and the user picks.
+
+use super::answers::{at_most, count_text, size_text};
+use super::link::McpFailure;
+use super::tools::{answer, failed, RustdmServer};
+use crate::find::{FileSet, FoundFile, FoundFiles, Skipped};
+use rmcp::model::CallToolResult;
+use rmcp::schemars::{self, JsonSchema};
+use serde::Deserialize;
+use serde_json::json;
+
+const NEXT_STEP: &str = "Show the user this list and ask which to download. Then call download with those links (every part of a set) and `subfolder` set to the page's title.";
+const HOST_PAGE_HINT: &str = "These open a file host's page with its own wait or button, so rustdm can't fetch them; the user opens them in the browser, where the rustdm extension catches the download:";
+const NOTHING_FOUND: &str = "No downloadable files found on this page. If the files are behind a button, ask the user to press it in the browser, or to paste the direct links.";
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PageParam {
+    /// The download page to read, such as a release or game page.
+    pub page: String,
+}
+
+impl RustdmServer {
+    pub(super) async fn find_on_page(&self, page: &str) -> CallToolResult {
+        // A page can take a while: its own connection keeps the rest moving.
+        let found: Result<FoundFiles, McpFailure> = self
+            .link
+            .another()
+            .call("page.find_files", Some(json!({ "url": page, "ai": true })))
+            .await;
+        match found {
+            Ok(found) => answer(page_text(&found), json!(found)),
+            Err(f) => failed(&f),
+        }
+    }
+}
+
+/// What the page holds, then what to do next.
+pub fn page_text(found: &FoundFiles) -> String {
+    let title = found.title.as_deref().unwrap_or("Untitled page");
+    let count = found.sets.iter().map(|s| s.files.len()).sum::<usize>() + found.files.len();
+    let mut lines = vec![format!("\"{title}\": {}.", count_text(count, "file"))];
+    for set in &found.sets {
+        lines.push(set_line(set));
+        lines.extend(at_most(set.files.iter().map(file_line).collect()));
+    }
+    if !found.files.is_empty() {
+        if !found.sets.is_empty() {
+            lines.push("Other files:".to_string());
+        }
+        lines.extend(at_most(found.files.iter().map(file_line).collect()));
+    }
+    if !found.host_pages.is_empty() {
+        lines.push(HOST_PAGE_HINT.to_string());
+        lines.extend(at_most(
+            found
+                .host_pages
+                .iter()
+                .map(|p| format!("- {}: {}", p.name, p.url))
+                .collect(),
+        ));
+    }
+    lines.extend(skipped_text(&found.skipped));
+    lines.push(if count == 0 { NOTHING_FOUND } else { NEXT_STEP }.to_string());
+    lines.join("\n")
+}
+
+/// "Set game.part*.rar: 4 parts, 3.9 GiB in all; part 3 is not on the page."
+fn set_line(set: &FileSet) -> String {
+    let mut line = format!(
+        "Set {}: {}, {} in all",
+        set.name,
+        count_text(set.files.len(), "part"),
+        size_text(set.size_bytes)
+    );
+    match set.missing.as_slice() {
+        [] => {}
+        [one] => line.push_str(&format!("; part {one} is not on the page")),
+        many => {
+            let numbers: Vec<String> = many.iter().map(u32::to_string).collect();
+            line.push_str(&format!(
+                "; parts {} are not on the page",
+                numbers.join(", ")
+            ));
+        }
+    }
+    line.push('.');
+    line
+}
+
+/// "- manual.pdf, 2.1 MiB: https://… (also at https://…)"
+fn file_line(file: &FoundFile) -> String {
+    let mut line = format!(
+        "- {}, {}: {}",
+        file.name,
+        size_text(file.size_bytes),
+        file.url
+    );
+    if !file.mirrors.is_empty() {
+        line.push_str(&format!(" (also at {})", file.mirrors.join(", ")));
+    }
+    line
+}
+
+/// "Left out: 3 ads, 1 link shortener, 12 other pages."
+fn skipped_text(s: &Skipped) -> Option<String> {
+    let parts: Vec<String> = [
+        (s.ads, "ad", "ads"),
+        (s.shorteners, "link shortener", "link shorteners"),
+        (s.pages, "other page", "other pages"),
+        (
+            s.not_files,
+            "link that opened a page, not a file",
+            "links that opened a page, not a file",
+        ),
+        (s.unreachable, "dead link", "dead links"),
+        (
+            s.local,
+            "link on the user's own network (not opened)",
+            "links on the user's own network (not opened)",
+        ),
+    ]
+    .into_iter()
+    .filter(|(n, ..)| *n > 0)
+    .map(|(n, one, many)| format!("{n} {}", if n == 1 { one } else { many }))
+    .collect();
+    let mut text = (!parts.is_empty()).then(|| format!("Left out: {}.", parts.join(", ")));
+    if s.not_checked > 0 {
+        let links = if s.not_checked == 1 { "link" } else { "links" };
+        let more = format!(
+            "{} more {links} not checked: the page has too many.",
+            s.not_checked
+        );
+        text = Some(match text {
+            Some(t) => format!("{t} {more}"),
+            None => more,
+        });
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::find::HostPage;
+
+    fn file(name: &str, size: Option<u64>) -> FoundFile {
+        FoundFile {
+            url: format!("https://a.example/{name}"),
+            name: name.to_string(),
+            size_bytes: size,
+            host: "a.example".to_string(),
+            link_text: String::new(),
+            mirrors: Vec::new(),
+        }
+    }
+
+    fn page(sets: Vec<FileSet>, files: Vec<FoundFile>) -> FoundFiles {
+        FoundFiles {
+            page: "https://a.example/post".to_string(),
+            title: Some("Big Game".to_string()),
+            sets,
+            files,
+            host_pages: Vec::new(),
+            skipped: Skipped::default(),
+        }
+    }
+
+    #[test]
+    fn a_set_names_its_parts_size_and_gaps() {
+        let set = FileSet {
+            name: "g.part*.rar".to_string(),
+            files: vec![
+                file("g.part1.rar", Some(1024)),
+                file("g.part2.rar", Some(1024)),
+            ],
+            missing: vec![3, 4],
+            size_bytes: Some(2048),
+        };
+        let text = page_text(&page(vec![set], vec![file("readme.txt", None)]));
+        assert!(
+            text.contains(
+                "Set g.part*.rar: 2 parts, 2.0 KiB in all; parts 3, 4 are not on the page."
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("Other files:\n- readme.txt, size not known yet"),
+            "{text}"
+        );
+        assert!(text.starts_with("\"Big Game\": 3 files."), "{text}");
+        assert!(text.ends_with(NEXT_STEP), "{text}");
+    }
+
+    #[test]
+    fn a_mirror_and_a_host_page_are_named() {
+        let mut one = file("a.zip", Some(10));
+        one.mirrors.push("https://b.example/a.zip".to_string());
+        let mut found = page(Vec::new(), vec![one]);
+        found.host_pages.push(HostPage {
+            url: "https://host.example/f/x".to_string(),
+            name: "b.zip".to_string(),
+            link_text: "Download".to_string(),
+        });
+        let text = page_text(&found);
+        assert!(text.contains("(also at https://b.example/a.zip)"), "{text}");
+        assert!(text.contains("- b.zip: https://host.example/f/x"), "{text}");
+        assert!(!text.contains("Other files:"), "{text}");
+    }
+
+    #[test]
+    fn what_was_left_out_is_counted_in_words() {
+        let mut found = page(Vec::new(), Vec::new());
+        found.skipped = Skipped {
+            ads: 1,
+            pages: 24,
+            not_files: 2,
+            not_checked: 5,
+            ..Skipped::default()
+        };
+        let text = page_text(&found);
+        assert!(
+            text.contains(
+                "Left out: 1 ad, 24 other pages, 2 links that opened a page, not a file. 5 more links not checked"
+            ),
+            "{text}"
+        );
+        assert!(text.ends_with(NOTHING_FOUND), "{text}");
+    }
+}

@@ -1,11 +1,13 @@
 //! The TUI's state: what the daemon reported, what the user selected, and
 //! what the last frame drew.
 
+use crate::find::FoundFiles;
 use crate::ipc::protocol::{
     DaemonLimits, DownloadDefaults, DownloadStatus, DownloadSummary, TelemetryTick, ToolInfo,
 };
 use crate::tui::daemon_link::{ActionError, Outcome};
 use crate::tui::dialogs::add::AddDialog;
+use crate::tui::dialogs::files::{note_text, FilesDialog};
 use crate::tui::dialogs::quality::QualityDialog;
 use crate::tui::dialogs::{Dialog, DialogTarget};
 use crate::tui::screens::logs::LogsState;
@@ -18,6 +20,8 @@ use std::path::PathBuf;
 const LIST_GONE: &str = "That download is gone.";
 /// Shown when an open quality list closes because the quality was chosen elsewhere.
 const LIST_CHOSEN: &str = "That video's quality was already chosen.";
+/// "Find files" read the page and found nothing to download.
+const NO_FILES_ON_PAGE: &str = "No downloadable files found on this page.";
 /// Speed samples kept per download for the speed graph: about 30 s at 4 ticks a second.
 pub const SPEED_HISTORY_LEN: usize = 120;
 /// Notices kept for the Logs screen.
@@ -495,6 +499,36 @@ impl App {
         let current = self.selected_index().unwrap_or(0) as isize;
         let next = (current + delta).clamp(0, visible.len() as isize - 1) as usize;
         self.selected = Some(visible[next].id.clone());
+    }
+
+    /// Show what "Find files" found: the list in place of the Add dialog
+    /// that asked, or why there is none. An Add dialog closed meanwhile, or
+    /// now asking about another page, gets nothing.
+    pub fn apply_found(&mut self, url: &str, answer: Result<FoundFiles, String>) {
+        let Some(Dialog::Add(add)) = self.dialogs.last_mut() else {
+            return;
+        };
+        if add.finding() != Some(url) {
+            return;
+        }
+        let found = match answer {
+            Ok(found) => found,
+            Err(why) => return add.set_find_error(why),
+        };
+        match FilesDialog::new(&found, self.defaults.as_ref()) {
+            Some(list) => {
+                self.dialogs.pop();
+                self.dialogs.push(Dialog::Files(Box::new(list)));
+            }
+            None => {
+                let mut why = NO_FILES_ON_PAGE.to_string();
+                let note = note_text(&found);
+                if !note.is_empty() {
+                    why = format!("{why} {note}");
+                }
+                add.set_find_error(why);
+            }
+        }
     }
 
     /// Show the result of an action: select what it names and report it.

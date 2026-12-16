@@ -13,6 +13,7 @@ pub mod folder;
 pub mod icon;
 pub mod install;
 pub mod link;
+mod page;
 mod refresh;
 pub mod tools;
 
