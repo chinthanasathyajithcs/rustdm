@@ -587,6 +587,16 @@ pub struct LinkCheckParams {
     pub ai: bool,
 }
 
+/// `page.find_files`: the files a download page links to, without adding
+/// any. The answer is a `crate::find::FoundFiles`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FindFilesParams {
+    pub url: String,
+    /// Asked for an AI: nothing on the home network is opened.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ai: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LinkKind {

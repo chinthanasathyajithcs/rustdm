@@ -79,6 +79,14 @@ pub struct Skipped {
     pub unreachable: usize,
     /// Not checked: more likely files than `MAX_CHECKS`.
     pub not_checked: usize,
+    /// Not opened: on this computer or the home network, which an AI app
+    /// may not reach without the user's OK.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub local: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// What a page holds.
@@ -97,12 +105,27 @@ pub struct FoundFiles {
 
 /// Find the files on the page at `page`.
 pub async fn find_files(client: &reqwest::Client, page: &Url) -> Result<FoundFiles, String> {
+    find_files_except(client, page, |_| false).await
+}
+
+/// Find the files on the page at `page`, never opening a link `local` says
+/// is on this computer or the home network; those are counted in
+/// `skipped.local`.
+pub async fn find_files_except(
+    client: &reqwest::Client,
+    page: &Url,
+    local: impl Fn(&Url) -> bool,
+) -> Result<FoundFiles, String> {
     let html = fetch_page(client, page).await?;
     // Parsed and dropped here: a parsed page can't be held across an await.
     let PageLinks { title, links } = page_links(&html, page);
     let mut skipped = Skipped::default();
     let mut candidates = Vec::new();
     for link in links {
+        if local(&link.url) {
+            skipped.local += 1;
+            continue;
+        }
         match judge(&link.url) {
             Verdict::Skip(SkipReason::Ad) => skipped.ads += 1,
             Verdict::Skip(SkipReason::Shortener) => skipped.shorteners += 1,

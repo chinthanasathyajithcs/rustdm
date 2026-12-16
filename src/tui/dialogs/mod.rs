@@ -3,6 +3,7 @@
 
 pub mod add;
 pub mod confirm;
+pub mod files;
 pub mod quality;
 pub mod speed;
 
@@ -11,6 +12,7 @@ use crate::tui::daemon_link::ActionError;
 use crate::tui::theme;
 use add::AddDialog;
 use confirm::ConfirmDialog;
+use files::FilesDialog;
 use quality::QualityDialog;
 use ratatui::crossterm::event::{Event, KeyCode};
 use ratatui::layout::Rect;
@@ -50,6 +52,8 @@ pub enum Dialog {
     Quality(Box<QualityDialog>),
     Confirm(ConfirmDialog),
     Speed(SpeedDialog),
+    // Boxed: it holds the whole list of files.
+    Files(Box<FilesDialog>),
 }
 
 impl Dialog {
@@ -59,6 +63,7 @@ impl Dialog {
             Dialog::Quality(d) => d.handle_event(event),
             Dialog::Confirm(d) => d.handle_event(event),
             Dialog::Speed(d) => d.handle_event(event),
+            Dialog::Files(d) => d.handle_event(event),
         }
     }
 
@@ -68,6 +73,7 @@ impl Dialog {
             Dialog::Quality(d) => d.click(target),
             Dialog::Confirm(d) => d.click(target),
             Dialog::Speed(d) => d.click(target),
+            Dialog::Files(d) => d.click(target),
         }
     }
 
@@ -78,6 +84,7 @@ impl Dialog {
             Dialog::Quality(d) => d.render(frame, area),
             Dialog::Confirm(d) => d.render(frame, area),
             Dialog::Speed(d) => d.render(frame, area),
+            Dialog::Files(d) => d.render(frame, area),
         }
     }
 
@@ -88,6 +95,7 @@ impl Dialog {
             Dialog::Quality(d) => d.set_error(err),
             Dialog::Confirm(d) => d.set_error(err),
             Dialog::Speed(d) => d.set_error(err),
+            Dialog::Files(d) => d.set_error(err),
         }
     }
 
@@ -98,6 +106,7 @@ impl Dialog {
             Dialog::Quality(d) => d.is_pending(),
             Dialog::Confirm(d) => d.is_pending(),
             Dialog::Speed(d) => d.is_pending(),
+            Dialog::Files(d) => d.is_pending(),
         }
     }
 }
@@ -172,6 +181,26 @@ mod tests {
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
 
+    fn tiny_files() -> files::FilesDialog {
+        let file = |n: usize| crate::find::FoundFile {
+            url: format!("https://a.example/{n}.zip"),
+            name: format!("{n}.zip"),
+            size_bytes: Some(10),
+            host: "a.example".to_string(),
+            link_text: String::new(),
+            mirrors: Vec::new(),
+        };
+        let found = crate::find::FoundFiles {
+            page: "https://a.example/".to_string(),
+            title: Some("A page with a long title that will not fit".to_string()),
+            sets: Vec::new(),
+            files: (0..20).map(file).collect(),
+            host_pages: Vec::new(),
+            skipped: Default::default(),
+        };
+        files::FilesDialog::new(&found, None).unwrap()
+    }
+
     #[test]
     fn dialog_area_is_centred_and_clamped_to_the_screen() {
         let screen = Rect::new(0, 0, 100, 30);
@@ -196,6 +225,7 @@ mod tests {
             Dialog::Quality(Box::new(
                 quality::QualityDialog::new(&choosing_summary("dl_9"), None).unwrap(),
             )),
+            Dialog::Files(Box::new(tiny_files())),
         ];
         for (width, height) in [(30, 8), (10, 3), (1, 1)] {
             for dialog in &dialogs {

@@ -1,3 +1,4 @@
+use crate::find::FoundFiles;
 use crate::ipc::protocol::*;
 use crate::ipc::transport::{IpcConnection, IpcEndpoint, IpcTransportError};
 use serde::de::DeserializeOwned;
@@ -143,6 +144,12 @@ impl DaemonClient {
     pub async fn check_link(&mut self, url: &str) -> Result<LinkCheck, ClientError> {
         let params = serde_json::json!({ "url": url });
         self.call("link.check", Some(params)).await
+    }
+
+    /// The files the page at `url` links to, without adding any.
+    pub async fn find_files(&mut self, url: &str) -> Result<FoundFiles, ClientError> {
+        let params = serde_json::json!({ "url": url });
+        self.call("page.find_files", Some(params)).await
     }
 
     /// What AI apps did, newest first.

@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-const INSTRUCTIONS: &str = "rustdm downloads files for the user with its own fast engine (many connections, resume, retries). Use check_link when you are not sure what a link is; never guess links. For a video, ask the user which quality unless they already said. Every answer gives each download's size, so tell the user when something is big. When rustdm can't reach a file, ask the user for a direct download link.";
+const INSTRUCTIONS: &str = "rustdm downloads files for the user with its own fast engine (many connections, resume, retries). Use check_link when you are not sure what a link is, and find_files for a download page; never guess links. For a video, ask the user which quality unless they already said. Every answer gives each download's size, so tell the user when something is big. When rustdm can't reach a file, ask the user for a direct download link.";
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct LinkParam {
@@ -182,6 +182,17 @@ impl RustdmServer {
             Ok(check) => answer(check_text(&check), json!(check)),
             Err(f) => failed(&f),
         }
+    }
+
+    #[tool(
+        description = "Read a download page (a game, software or release page) and list the files it links to, without downloading: names, sizes, numbered parts grouped into sets with any missing part named, the same file on other servers, and file-host pages the user must open in the browser. Ads, link shorteners and ordinary pages are left out and counted. Show the user the list and download only what they pick.",
+        annotations(read_only_hint = true)
+    )]
+    async fn find_files(
+        &self,
+        Parameters(p): Parameters<super::page::PageParam>,
+    ) -> CallToolResult {
+        self.find_on_page(&p.page).await
     }
 
     #[tool(

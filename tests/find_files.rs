@@ -132,3 +132,23 @@ async fn a_page_with_too_many_files_checks_the_first_ones_and_counts_the_rest() 
     assert_eq!(found.skipped.not_checked, extra);
     assert_eq!(found.files[0].name, "file0.zip", "page order is kept");
 }
+
+#[tokio::test]
+async fn links_the_caller_may_not_open_are_counted_and_never_checked() {
+    let server = game_site().await;
+    let page = server.url().join("/posts/big-game").unwrap();
+    let found = rustdm::find::find_files_except(&build_client(), &page, |url| {
+        url.path().contains("part02")
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(found.skipped.local, 2, "both links to part 2");
+    let names: Vec<&str> = found.sets[0]
+        .files
+        .iter()
+        .map(|f| f.name.as_str())
+        .collect();
+    assert!(!names.contains(&"big.game.part02.rar"), "{names:?}");
+    assert!(found.sets[0].missing.contains(&2));
+}

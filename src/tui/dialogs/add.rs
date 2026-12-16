@@ -23,6 +23,9 @@ use ratatui::Frame;
 const ONLY_HTTP: &str = "Only http and https links can be downloaded";
 const NO_URL: &str = "Paste or type a link to download";
 const NO_FOLDER: &str = "Type the folder to save it in";
+const ONE_PAGE: &str = "Paste one page link to find the files on it";
+/// The Find files button acts as this key; Ctrl+F does the same.
+const FIND_KEY: KeyCode = KeyCode::F(3);
 const DIALOG_WIDTH: u16 = 76;
 /// Borders, the message row, two rows per field and the buttons.
 const DIALOG_HEIGHT: u16 = 2 + 1 + 2 * AddField::ALL.len() as u16 + 1;
@@ -77,6 +80,8 @@ pub struct AddDialog {
     pending: bool,
     /// The browser download this dialog picks a folder for; its link is fixed.
     place: Option<String>,
+    /// The page whose files are being found, while that runs.
+    finding: Option<String>,
 }
 
 impl AddDialog {
@@ -124,6 +129,7 @@ impl AddDialog {
             title_error: None,
             pending: false,
             place: None,
+            finding: None,
         };
         if let Some(text) = paste {
             dialog.paste_urls(text);
@@ -158,6 +164,18 @@ impl AddDialog {
 
     pub fn is_pending(&self) -> bool {
         self.pending
+    }
+
+    /// The page whose files are being found, if that is what the dialog waits for.
+    pub fn finding(&self) -> Option<&str> {
+        self.finding.as_deref()
+    }
+
+    /// The page could not be read, or held no file: say why under the title.
+    pub fn set_find_error(&mut self, message: String) {
+        self.pending = false;
+        self.finding = None;
+        self.title_error = Some(message);
     }
 
     pub fn handle_event(&mut self, event: &Event) -> DialogResult {
@@ -206,6 +224,10 @@ impl AddDialog {
         match key.code {
             KeyCode::Esc => return DialogResult::Close,
             KeyCode::Enter => return self.submit(),
+            KeyCode::Char('f') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                return self.find_files()
+            }
+            FIND_KEY => return self.find_files(),
             KeyCode::Tab | KeyCode::Down => self.move_focus(1),
             KeyCode::BackTab | KeyCode::Up => self.move_focus(AddField::ALL.len() - 1),
             // The list has no cursor, so moving one leaves it as it is.
@@ -247,6 +269,28 @@ impl AddDialog {
         all.extend(pasted);
         self.urls = all;
         self.fields[AddField::Url as usize] = TextField::default();
+    }
+
+    /// Ask for the files on the page in the URL field (not for a browser
+    /// download, whose link is a file).
+    fn find_files(&mut self) -> DialogResult {
+        if self.place.is_some() {
+            return DialogResult::Used;
+        }
+        self.errors = Default::default();
+        self.title_error = None;
+        match self.urls().as_slice() {
+            [one] if is_http(one) => {
+                self.pending = true;
+                self.finding = Some(one.clone());
+                DialogResult::Submit(Action::FindFiles(one.clone()))
+            }
+            _ => {
+                self.errors[AddField::Url as usize] = Some(ONE_PAGE.to_string());
+                self.focus = AddField::Url;
+                DialogResult::Used
+            }
+        }
     }
 
     fn submit(&mut self) -> DialogResult {
@@ -395,6 +439,10 @@ impl AddDialog {
         let message = match (&self.title_error, self.pending) {
             (Some(err), _) => Span::styled(err.clone(), theme::ERROR),
             (None, true) if placing => Span::styled("Starting…", theme::MUTED),
+            (None, true) if self.finding.is_some() => Span::styled(
+                "Reading the page and checking its links… Esc stops",
+                theme::MUTED,
+            ),
             (None, true) => Span::styled("Adding…", theme::MUTED),
             (None, false) if placing => {
                 Span::styled("From your browser · Tab moves between fields", theme::DIM)
@@ -419,15 +467,17 @@ impl AddDialog {
             let indent = Span::raw(" ".repeat(LABEL_WIDTH as usize));
             put(frame, inner, row + 1, Line::from(vec![indent, under]));
         }
+        let mut buttons = vec![(enter, KeyCode::Enter, theme::BUTTON_ADD)];
+        if !placing {
+            buttons.push(("[ Ctrl+F Find files ]", FIND_KEY, theme::BUTTON));
+        }
+        buttons.push((escape, KeyCode::Esc, theme::BUTTON));
         hits.extend(render_buttons(
             frame,
             inner,
             DIALOG_HEIGHT - 3,
             inner.x + LABEL_WIDTH,
-            &[
-                (enter, KeyCode::Enter, theme::BUTTON_ADD),
-                (escape, KeyCode::Esc, theme::BUTTON),
-            ],
+            &buttons,
         ));
         hits
     }
@@ -813,5 +863,132 @@ mod tests {
         assert_eq!(add.focused(), AddField::Name);
         type_text(&mut add, "x.bin");
         assert_eq!(add.field_text(AddField::Name), "x.bin");
+    }
+
+    fn found_files() -> crate::find::FoundFiles {
+        crate::find::FoundFiles {
+            page: "https://a.example/post".to_string(),
+            title: Some("Tool".to_string()),
+            sets: Vec::new(),
+            files: vec![crate::find::FoundFile {
+                url: "https://a.example/tool.zip".to_string(),
+                name: "tool.zip".to_string(),
+                size_bytes: Some(10),
+                host: "a.example".to_string(),
+                link_text: String::new(),
+                mirrors: Vec::new(),
+            }],
+            host_pages: Vec::new(),
+            skipped: Default::default(),
+        }
+    }
+
+    fn ctrl_f() -> Event {
+        Event::Key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL))
+    }
+
+    #[test]
+    fn ctrl_f_asks_for_the_files_on_the_page_and_waits() {
+        let mut add = AddDialog::new(Some(&defaults()), Some("https://a.example/post"));
+        assert_eq!(
+            add.handle_event(&ctrl_f()),
+            DialogResult::Submit(Action::FindFiles("https://a.example/post".into()))
+        );
+        assert!(add.is_pending());
+        assert_eq!(add.finding(), Some("https://a.example/post"));
+        assert_eq!(
+            press(&mut add, KeyCode::Esc),
+            DialogResult::Close,
+            "Esc stops"
+        );
+    }
+
+    #[test]
+    fn find_files_needs_one_web_link() {
+        for text in ["", "ftp://a/x", "https://a/1\nhttps://a/2"] {
+            let mut add = AddDialog::new(Some(&defaults()), Some(text));
+            assert_eq!(add.handle_event(&ctrl_f()), DialogResult::Used, "{text}");
+            assert_eq!(add.error(AddField::Url), Some(ONE_PAGE), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_find_files_button_works_by_click_and_not_for_a_browser_download() {
+        let mut add = AddDialog::new(Some(&defaults()), Some("https://a.example/post"));
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        let mut hits = Vec::new();
+        terminal
+            .draw(|f| hits = add.render(f, Rect::new(0, 0, 100, 30)))
+            .unwrap();
+        assert!(hits.iter().any(|(_, t)| *t == DialogTarget::Key(FIND_KEY)));
+        assert!(matches!(
+            add.click(DialogTarget::Key(FIND_KEY)),
+            DialogResult::Submit(Action::FindFiles(_))
+        ));
+
+        let browser = crate::tui::state::test_support::summary(
+            "dl_1",
+            crate::ipc::protocol::DownloadStatus::Queued,
+        );
+        let mut place = AddDialog::place(&browser, Some(&defaults()));
+        assert_eq!(place.handle_event(&ctrl_f()), DialogResult::Used);
+        terminal
+            .draw(|f| hits = place.render(f, Rect::new(0, 0, 100, 30)))
+            .unwrap();
+        assert!(!hits.iter().any(|(_, t)| *t == DialogTarget::Key(FIND_KEY)));
+    }
+
+    #[test]
+    fn found_files_replace_the_add_dialog_with_the_list() {
+        let mut app = App {
+            defaults: Some(defaults()),
+            ..App::default()
+        };
+        let mut add = AddDialog::new(Some(&defaults()), Some("https://a.example/post"));
+        add.handle_event(&ctrl_f());
+        app.dialogs.push(Dialog::Add(Box::new(add)));
+        app.apply_found("https://a.example/other", Ok(found_files()));
+        assert!(
+            matches!(app.dialogs.last(), Some(Dialog::Add(_))),
+            "another page's answer"
+        );
+        app.apply_found("https://a.example/post", Ok(found_files()));
+        assert_eq!(app.dialogs.len(), 1);
+        assert!(matches!(app.dialogs.last(), Some(Dialog::Files(_))));
+    }
+
+    #[test]
+    fn a_page_without_files_or_unreadable_says_why_in_the_add_dialog() {
+        let mut empty = found_files();
+        empty.files.clear();
+        empty.skipped.ads = 2;
+        for (answer, expected) in [
+            (
+                Ok(empty),
+                "No downloadable files found on this page. Left out: 2 ads.",
+            ),
+            (
+                Err("Couldn't read the page: the page answered 404".to_string()),
+                "Couldn't read the page: the page answered 404",
+            ),
+        ] {
+            let mut app = App::default();
+            let mut add = AddDialog::new(Some(&defaults()), Some("https://a.example/post"));
+            add.handle_event(&ctrl_f());
+            app.dialogs.push(Dialog::Add(Box::new(add)));
+            app.apply_found("https://a.example/post", answer);
+            let Some(Dialog::Add(add)) = app.dialogs.last() else {
+                panic!("the Add dialog stays");
+            };
+            assert_eq!(add.title_error(), Some(expected));
+            assert!(!add.is_pending() && add.finding().is_none());
+        }
+    }
+
+    #[test]
+    fn an_answer_after_the_dialog_closed_is_dropped() {
+        let mut app = App::default();
+        app.apply_found("https://a.example/post", Ok(found_files()));
+        assert!(app.dialogs.is_empty());
     }
 }
