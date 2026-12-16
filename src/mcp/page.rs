@@ -10,7 +10,7 @@ use rmcp::schemars::{self, JsonSchema};
 use serde::Deserialize;
 use serde_json::json;
 
-const NEXT_STEP: &str = "Show the user this list and ask which to download. Then call download with those links (every part of a set) and `subfolder` set to the page's title.";
+const NEXT_STEP: &str = "Show the user this list and ask which to download, offering the suggested ones (sets of parts, and the newest files for this computer). Then call download with those links (every part of a set) and `subfolder` set to the page's title.";
 const HOST_PAGE_HINT: &str = "These open a file host's page with its own wait or button, so rustdm can't fetch them; the user opens them in the browser, where the rustdm extension catches the download:";
 const NOTHING_FOUND: &str = "No downloadable files found on this page. If the files are behind a button, ask the user to press it in the browser, or to paste the direct links.";
 
@@ -42,13 +42,23 @@ pub fn page_text(found: &FoundFiles) -> String {
     let mut lines = vec![format!("\"{title}\": {}.", count_text(count, "file"))];
     for set in &found.sets {
         lines.push(set_line(set));
-        lines.extend(at_most(set.files.iter().map(file_line).collect()));
+        lines.extend(at_most(
+            set.files.iter().map(|f| file_line(f, false)).collect(),
+        ));
     }
     if !found.files.is_empty() {
         if !found.sets.is_empty() {
             lines.push("Other files:".to_string());
         }
-        lines.extend(at_most(found.files.iter().map(file_line).collect()));
+        // Suggested first, as the dashboard lists them.
+        let suggested = found.files.iter().filter(|f| f.suggested);
+        let others = found.files.iter().filter(|f| !f.suggested);
+        lines.extend(at_most(
+            suggested
+                .chain(others)
+                .map(|f| file_line(f, true))
+                .collect(),
+        ));
     }
     if !found.host_pages.is_empty() {
         lines.push(HOST_PAGE_HINT.to_string());
@@ -84,12 +94,13 @@ fn set_line(set: &FileSet) -> String {
             ));
         }
     }
-    line.push('.');
+    line.push_str(" (suggested: the whole set).");
     line
 }
 
-/// "- manual.pdf, 2.1 MiB: https://… (also at https://…)"
-fn file_line(file: &FoundFile) -> String {
+/// "- manual.pdf, 2.1 MiB: https://… (also at https://…) · suggested: newest";
+/// a part of a set (`marked` false) has no mark.
+fn file_line(file: &FoundFile, marked: bool) -> String {
     let mut line = format!(
         "- {}, {}: {}",
         file.name,
@@ -98,6 +109,16 @@ fn file_line(file: &FoundFile) -> String {
     );
     if !file.mirrors.is_empty() {
         line.push_str(&format!(" (also at {})", file.mirrors.join(", ")));
+    }
+    if marked {
+        let why = file.why.as_deref().unwrap_or("");
+        let mark = match (file.suggested, why.is_empty()) {
+            (true, true) => " · suggested".to_string(),
+            (true, false) => format!(" · suggested: {why}"),
+            (false, true) => " · not suggested".to_string(),
+            (false, false) => format!(" · not suggested: {why}"),
+        };
+        line.push_str(&mark);
     }
     line
 }
@@ -152,6 +173,8 @@ mod tests {
             host: "a.example".to_string(),
             link_text: String::new(),
             mirrors: Vec::new(),
+            suggested: false,
+            why: None,
         }
     }
 
@@ -180,7 +203,7 @@ mod tests {
         let text = page_text(&page(vec![set], vec![file("readme.txt", None)]));
         assert!(
             text.contains(
-                "Set g.part*.rar: 2 parts, 2.0 KiB in all; parts 3, 4 are not on the page."
+                "Set g.part*.rar: 2 parts, 2.0 KiB in all; parts 3, 4 are not on the page (suggested: the whole set)."
             ),
             "{text}"
         );
@@ -189,7 +212,31 @@ mod tests {
             "{text}"
         );
         assert!(text.starts_with("\"Big Game\": 3 files."), "{text}");
+        assert!(
+            text.contains("- g.part1.rar, 1.0 KiB: https://a.example/g.part1.rar\n"),
+            "{text}"
+        );
         assert!(text.ends_with(NEXT_STEP), "{text}");
+    }
+
+    #[test]
+    fn suggested_files_come_first_with_their_reason() {
+        let old = FoundFile {
+            why: Some("older than b-2.zip".to_string()),
+            ..file("b-1.zip", Some(5))
+        };
+        let new = FoundFile {
+            suggested: true,
+            why: Some("newest".to_string()),
+            ..file("b-2.zip", Some(6))
+        };
+        let text = page_text(&page(Vec::new(), vec![old, new]));
+        let at = |s: &str| text.find(s).unwrap_or(usize::MAX);
+        assert!(at("b-2.zip · suggested: newest") < at("b-1.zip"), "{text}");
+        assert!(
+            text.contains("· not suggested: older than b-2.zip"),
+            "{text}"
+        );
     }
 
     #[test]

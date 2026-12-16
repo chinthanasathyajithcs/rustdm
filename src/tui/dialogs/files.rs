@@ -29,9 +29,6 @@ const MAX_ROWS: u16 = 12;
 const FIXED_ROWS: u16 = 5;
 const LABEL_WIDTH: u16 = 8;
 const NONE_TICKED: &str = "Tick at least one file (Space)";
-/// A list this short starts all ticked; a longer one starts with none, so
-/// one Enter never adds a whole mirror list.
-const TICKED_AT_START: usize = 5;
 
 /// One row: a file, or every part of a set.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,19 +59,21 @@ pub struct FilesDialog {
 
 impl FilesDialog {
     /// The list for `found`, going into a new folder named after the page
-    /// inside the default folder. `None` when it found no file.
+    /// inside the default folder: sets and suggested files first and
+    /// ticked, the rest after them, each with its reason. `None` when it
+    /// found no file.
     pub fn new(found: &FoundFiles, defaults: Option<&DownloadDefaults>) -> Option<Self> {
-        let mut rows: Vec<FileRow> = found
+        let suggested = found.files.iter().filter(|f| f.suggested);
+        let others = found.files.iter().filter(|f| !f.suggested);
+        let rows: Vec<FileRow> = found
             .sets
             .iter()
             .map(set_row)
-            .chain(found.files.iter().map(file_row))
+            .chain(suggested.chain(others).map(file_row))
             .collect();
         if rows.is_empty() {
             return None;
         }
-        let tick = rows.len() <= TICKED_AT_START;
-        rows.iter_mut().for_each(|r| r.ticked = tick);
         let folder = defaults
             .map(|d| batch_folder(&d.folder, found.title.as_deref(), Path::exists))
             .map(|p| p.display().to_string())
@@ -347,7 +346,7 @@ fn set_row(set: &FileSet) -> FileRow {
         size_or_blank(set.size_bytes)
     );
     match set.missing.as_slice() {
-        [] => {}
+        [] => text.push_str(" · the whole set"),
         [one] => text.push_str(&format!(" · part {one} missing")),
         many => text.push_str(&format!(" · {} parts missing", many.len())),
     }
@@ -358,17 +357,18 @@ fn set_row(set: &FileSet) -> FileRow {
     }
 }
 
-/// "manual.pdf · 2.1 MiB · files.example.com"
+/// "7z2606-x64.exe · 1.6 MiB · newest, Windows 64-bit": the reason it is
+/// suggested or not, or the site when there is none.
 fn file_row(file: &FoundFile) -> FileRow {
     FileRow {
         text: format!(
             "{} · {} · {}",
             file.name,
             size_or_blank(file.size_bytes),
-            file.host
+            file.why.as_deref().unwrap_or(&file.host)
         ),
         urls: vec![file.url.clone()],
-        ticked: true,
+        ticked: file.suggested,
     }
 }
 
@@ -447,6 +447,8 @@ mod tests {
             host: "f.example".to_string(),
             link_text: String::new(),
             mirrors: Vec::new(),
+            suggested: false,
+            why: None,
         }
     }
 
@@ -463,7 +465,10 @@ mod tests {
                 missing: vec![3],
                 size_bytes: Some(2048),
             }],
-            files: vec![file("manual.pdf", None)],
+            files: vec![FoundFile {
+                suggested: true,
+                ..file("manual.pdf", None)
+            }],
             host_pages: vec![HostPage {
                 url: "https://host.example/f".to_string(),
                 name: "x.zip".to_string(),
@@ -492,7 +497,7 @@ mod tests {
     }
 
     #[test]
-    fn a_set_is_one_row_and_a_short_list_starts_ticked_in_a_folder_named_after_the_page() {
+    fn a_set_and_a_suggested_file_start_ticked_in_a_folder_named_after_the_page() {
         let dialog = FilesDialog::new(&found(), Some(&defaults())).unwrap();
         let texts: Vec<&str> = dialog.rows().iter().map(|r| r.text.as_str()).collect();
         assert_eq!(
@@ -508,13 +513,28 @@ mod tests {
     }
 
     #[test]
-    fn a_long_list_starts_with_nothing_ticked() {
-        let mut many = found();
-        many.files = (0..=TICKED_AT_START)
-            .map(|n| file(&format!("{n}.zip"), None))
+    fn suggested_files_come_first_ticked_with_their_reason() {
+        let mut list = found();
+        list.sets.clear();
+        let mut old = file("tool-1.0.zip", Some(5));
+        old.why = Some("older than tool-2.0.zip".to_string());
+        let mut new = file("tool-2.0.zip", Some(6));
+        new.suggested = true;
+        new.why = Some("newest".to_string());
+        list.files = vec![old, new];
+        let dialog = FilesDialog::new(&list, None).unwrap();
+        let rows: Vec<(&str, bool)> = dialog
+            .rows()
+            .iter()
+            .map(|r| (r.text.as_str(), r.ticked))
             .collect();
-        let dialog = FilesDialog::new(&many, None).unwrap();
-        assert!(dialog.rows().iter().all(|r| !r.ticked));
+        assert_eq!(
+            rows,
+            [
+                ("tool-2.0.zip · 6 B · newest", true),
+                ("tool-1.0.zip · 5 B · older than tool-2.0.zip", false)
+            ]
+        );
     }
 
     #[test]

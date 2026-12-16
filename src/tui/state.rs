@@ -207,6 +207,13 @@ pub struct App {
     /// Ids of the downloads this dashboard added. The first time one of them
     /// waits for a quality, its quality list opens by itself.
     pub own_adds: HashSet<String>,
+    /// Own adds that turned out to be web pages (no video): their files are
+    /// read next, one at a time, as Ctrl+F in Add would. (id, link)
+    pub pages_to_read: Vec<(String, String)>,
+    /// The page to read now, for the event loop: (link, failed download's id).
+    pub page_read: Option<(String, String)>,
+    /// Pages already read this way: one that fails again stays failed.
+    pub pages_read: HashSet<String>,
     /// Browser downloads whose "where to save" dialog has opened by itself
     /// once; Enter on the row opens it again.
     pub asked_folders: HashSet<String>,
@@ -252,6 +259,9 @@ impl Default for App {
             tab: Tab::All,
             selected: None,
             own_adds: HashSet::new(),
+            pages_to_read: Vec::new(),
+            page_read: None,
+            pages_read: HashSet::new(),
             asked_folders: HashSet::new(),
             wants_front: false,
             table_offset: 0,
@@ -363,7 +373,9 @@ impl App {
         self.downloads = downloads;
         self.ensure_selection();
         self.close_stale_quality_lists();
+        self.note_own_pages();
         self.open_own_quality_list();
+        self.read_next_page();
         self.ask_where_to_save();
     }
 
@@ -390,6 +402,42 @@ impl App {
         self.selected = Some(d.id.clone());
         self.dialogs.push(Dialog::Add(Box::new(dialog)));
         self.wants_front = true;
+    }
+
+    /// An own add that failed because its link is a web page with no video
+    /// in it is read for files instead: listed here, read by `read_next_page`.
+    fn note_own_pages(&mut self) {
+        let web_page = crate::error::Error::WebPage.to_string();
+        let pages: Vec<(String, String)> = self
+            .downloads
+            .iter()
+            .filter(|d| self.own_adds.contains(&d.id) && d.status == DownloadStatus::Failed)
+            .filter(|d| {
+                d.error_message
+                    .as_deref()
+                    .is_some_and(|m| m.starts_with(&web_page))
+            })
+            .filter(|d| !self.pages_read.contains(&d.url))
+            .map(|d| (d.id.clone(), d.url.clone()))
+            .collect();
+        for (id, _) in &pages {
+            self.own_adds.remove(id);
+        }
+        self.pages_to_read.extend(pages);
+    }
+
+    /// Open Add, reading the next page, when nothing else is open. The event
+    /// loop takes `page_read`, removes the failed download and reads the page.
+    fn read_next_page(&mut self) {
+        let free = self.dialogs.is_empty() && self.screen == Screen::Downloads && !self.help_open;
+        if !free || self.page_read.is_some() || self.pages_to_read.is_empty() {
+            return;
+        }
+        let (id, url) = self.pages_to_read.remove(0);
+        self.pages_read.insert(url.clone());
+        let dialog = AddDialog::reading(&url, self.defaults.as_ref());
+        self.dialogs.push(Dialog::Add(Box::new(dialog)));
+        self.page_read = Some((url, id));
     }
 
     /// Close a quality list whose download no longer waits for one, saying why.
@@ -525,6 +573,9 @@ impl App {
                 let note = note_text(&found);
                 if !note.is_empty() {
                     why = format!("{why} {note}");
+                }
+                if crate::probe::names_a_page(url) {
+                    why.push_str(" Press Enter again to save the page itself.");
                 }
                 add.set_find_error(why);
             }
@@ -997,6 +1048,69 @@ mod tests {
         assert!(app.own_adds.contains("dl_1"));
         app.set_downloads(Vec::new());
         assert!(app.own_adds.is_empty());
+    }
+
+    fn web_page(id: &str) -> DownloadSummary {
+        DownloadSummary {
+            error_message: Some(crate::error::Error::WebPage.to_string()),
+            url: "https://example.com/big-game".to_string(),
+            ..summary(id, DownloadStatus::Failed)
+        }
+    }
+
+    #[test]
+    fn an_own_page_link_with_no_video_is_read_for_its_files() {
+        let mut app = App::default();
+        app.apply_outcome(added("dl_1"));
+        app.set_downloads(vec![web_page("dl_1")]);
+        let Some(Dialog::Add(add)) = app.dialogs.last() else {
+            panic!("Add opens, reading the page");
+        };
+        assert_eq!(add.finding(), Some("https://example.com/big-game"));
+        assert!(add.is_pending());
+        assert_eq!(
+            app.page_read,
+            Some((
+                "https://example.com/big-game".to_string(),
+                "dl_1".to_string()
+            ))
+        );
+        assert!(app.own_adds.is_empty(), "read once");
+    }
+
+    #[test]
+    fn a_page_is_read_once_and_a_second_failure_stays_in_the_list() {
+        let mut app = App::default();
+        app.apply_outcome(added("dl_1"));
+        app.set_downloads(vec![web_page("dl_1")]);
+        app.page_read = None;
+        app.dialogs.clear();
+        app.apply_outcome(added("dl_2"));
+        app.set_downloads(vec![web_page("dl_2")]);
+        assert_eq!(app.page_read, None);
+        assert!(app.dialogs.is_empty());
+    }
+
+    #[test]
+    fn a_page_waits_for_a_free_screen_and_other_failures_are_left_alone() {
+        let mut app = App::default();
+        app.apply_outcome(added("dl_1"));
+        app.apply_outcome(added("dl_2"));
+        app.dialogs
+            .push(Dialog::Add(Box::new(AddDialog::new(None, None))));
+        let other = DownloadSummary {
+            error_message: Some("link expired or removed (HTTP 404)".to_string()),
+            ..summary("dl_2", DownloadStatus::Failed)
+        };
+        app.set_downloads(vec![web_page("dl_1"), other]);
+        assert_eq!(app.page_read, None, "a dialog is open");
+        app.dialogs.clear();
+        app.set_downloads(vec![web_page("dl_1")]);
+        assert_eq!(app.page_read.as_ref().map(|p| p.1.as_str()), Some("dl_1"));
+
+        let mut theirs = App::default();
+        theirs.set_downloads(vec![web_page("dl_7")]);
+        assert!(theirs.dialogs.is_empty(), "not added here");
     }
 
     #[test]

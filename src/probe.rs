@@ -49,6 +49,14 @@ fn is_file_site(url: &url::Url) -> bool {
 /// File name endings that show the user asked for a web page on purpose.
 const PAGE_EXTENSIONS: [&str; 4] = [".html", ".htm", ".xhtml", ".mhtml"];
 
+/// True when the link's own name says it is a page (`.html`, `.htm`…).
+pub fn names_a_page(link: &str) -> bool {
+    url::Url::parse(link).is_ok_and(|u| {
+        let path = u.path().to_ascii_lowercase();
+        PAGE_EXTENSIONS.iter().any(|ext| path.ends_with(ext))
+    })
+}
+
 impl Probe {
     /// True when the server answered with a web page and the link doesn't name
     /// one: a sign-in screen or a video's watch page, not the file wanted.

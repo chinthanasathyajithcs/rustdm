@@ -8,6 +8,7 @@ use crate::ipc::protocol::{
     AddDownloadParams, DownloadDefaults, DownloadSummary, PlaceParams, CODE_DESTINATION_EXISTS,
     CODE_INVALID_PATH, CODE_PERMISSION_DENIED,
 };
+use crate::probe::names_a_page;
 use crate::tui::action::Action;
 use crate::tui::daemon_link::ActionError;
 use crate::tui::format::format_speed_cap;
@@ -82,6 +83,8 @@ pub struct AddDialog {
     place: Option<String>,
     /// The page whose files are being found, while that runs.
     finding: Option<String>,
+    /// A page link whose files were read: Enter now saves the page itself.
+    read_already: Option<String>,
 }
 
 impl AddDialog {
@@ -105,6 +108,15 @@ impl AddDialog {
 
     /// A dialog whose folder, connections and speed start from `defaults`,
     /// with `paste` already in the URL field.
+    /// The dialog for `url`, already reading the page for its files: what
+    /// Enter on a page link with no video in it comes to.
+    pub fn reading(url: &str, defaults: Option<&DownloadDefaults>) -> Self {
+        let mut dialog = Self::new(defaults, Some(url));
+        dialog.pending = true;
+        dialog.finding = Some(url.to_string());
+        dialog
+    }
+
     pub fn new(defaults: Option<&DownloadDefaults>, paste: Option<&str>) -> Self {
         let (folder, connections, speed) = defaults
             .map(|d| {
@@ -130,6 +142,7 @@ impl AddDialog {
             pending: false,
             place: None,
             finding: None,
+            read_already: None,
         };
         if let Some(text) = paste {
             dialog.paste_urls(text);
@@ -174,7 +187,7 @@ impl AddDialog {
     /// The page could not be read, or held no file: say why under the title.
     pub fn set_find_error(&mut self, message: String) {
         self.pending = false;
-        self.finding = None;
+        self.read_already = self.finding.take();
         self.title_error = Some(message);
     }
 
@@ -308,6 +321,14 @@ impl AddDialog {
                     DialogResult::Used
                 }
             };
+        }
+        // A link named like a page (`.html`) would be saved as one: its
+        // files are found first, unless that was done or a name was typed.
+        if let [one] = self.urls().as_slice() {
+            let named = self.optional(AddField::Name).is_some();
+            if names_a_page(one) && !named && self.read_already.as_deref() != Some(one.as_str()) {
+                return self.find_files();
+            }
         }
         match self.params() {
             Ok(params) => {
@@ -877,6 +898,8 @@ mod tests {
                 host: "a.example".to_string(),
                 link_text: String::new(),
                 mirrors: Vec::new(),
+                suggested: false,
+                why: None,
             }],
             host_pages: Vec::new(),
             skipped: Default::default(),
@@ -983,6 +1006,38 @@ mod tests {
             assert_eq!(add.title_error(), Some(expected));
             assert!(!add.is_pending() && add.finding().is_none());
         }
+    }
+
+    #[test]
+    fn enter_on_a_page_named_link_finds_its_files_first_then_saves_the_page() {
+        let page = "https://a.example/download.html";
+        let mut add = AddDialog::new(Some(&defaults()), Some(page));
+        assert_eq!(
+            press(&mut add, KeyCode::Enter),
+            DialogResult::Submit(Action::FindFiles(page.into()))
+        );
+        add.set_find_error("No downloadable files found on this page.".into());
+        assert!(matches!(
+            press(&mut add, KeyCode::Enter),
+            DialogResult::Submit(Action::Add(_))
+        ));
+    }
+
+    #[test]
+    fn enter_adds_a_file_link_and_a_page_given_a_name() {
+        let mut file = AddDialog::new(Some(&defaults()), Some("https://a.example/tool.zip"));
+        assert!(matches!(
+            press(&mut file, KeyCode::Enter),
+            DialogResult::Submit(Action::Add(_))
+        ));
+        let mut named = AddDialog::new(Some(&defaults()), Some("https://a.example/news.html"));
+        press(&mut named, KeyCode::Tab);
+        press(&mut named, KeyCode::Tab);
+        type_text(&mut named, "news.html");
+        assert!(matches!(
+            press(&mut named, KeyCode::Enter),
+            DialogResult::Submit(Action::Add(_))
+        ));
     }
 
     #[test]

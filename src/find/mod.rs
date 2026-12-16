@@ -7,6 +7,7 @@
 pub mod judge;
 pub mod links;
 pub mod parts;
+pub mod suggest;
 
 use crate::probe::{probe, Probe};
 use crate::template::{pick_name, sanitize_component};
@@ -41,6 +42,12 @@ pub struct FoundFile {
     /// Other links to the same file (same name and size) on the page.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mirrors: Vec<String>,
+    /// rustdm suggests it: see `suggest`.
+    #[serde(default)]
+    pub suggested: bool,
+    /// Why it is suggested or not, in a few words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 /// Numbered pieces of one big file.
@@ -160,11 +167,13 @@ pub async fn find_files_except(
         }
     }
     let grouped = parts::group(files, |file| file.name.as_str());
+    let mut singles = grouped.singles;
+    suggest::suggest(&mut singles, suggest::Computer::this());
     Ok(FoundFiles {
         page: page.to_string(),
         title,
         sets: grouped.sets.into_iter().map(file_set).collect(),
-        files: grouped.singles,
+        files: singles,
         host_pages,
         skipped,
     })
@@ -265,6 +274,8 @@ fn found_file(link: &PageLink, found: &Probe) -> FoundFile {
         host: link.url.host_str().unwrap_or_default().to_string(),
         link_text: link.text.clone(),
         mirrors: Vec::new(),
+        suggested: false,
+        why: None,
     }
 }
 
@@ -305,6 +316,8 @@ mod tests {
             host: "a.example".to_string(),
             link_text: String::new(),
             mirrors: Vec::new(),
+            suggested: false,
+            why: None,
         }
     }
 

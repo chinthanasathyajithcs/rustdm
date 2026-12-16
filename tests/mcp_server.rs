@@ -1856,7 +1856,7 @@ async fn find_files_lists_a_pages_parts_and_adds_nothing() {
     assert!(
         reply
             .text
-            .contains("Set tool.7z.*: 3 parts, 4.1 KiB in all; part 3 is not on the page."),
+            .contains("Set tool.7z.*: 3 parts, 4.1 KiB in all; part 3 is not on the page (suggested: the whole set)."),
         "{}",
         reply.text
     );
