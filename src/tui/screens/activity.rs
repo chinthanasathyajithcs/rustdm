@@ -36,6 +36,8 @@ pub fn action_text(action: &ActivityAction, app: Option<&str>) -> (String, Optio
         ActivityAction::Paused => ("paused", None),
         ActivityAction::Resumed => ("resumed", None),
         ActivityAction::Cancelled => ("cancelled", None),
+        ActivityAction::Unpacked => ("unpacked", None),
+        ActivityAction::Scanned => ("virus scan", None),
         ActivityAction::NewLink { host, waiting } => {
             let reason = match waiting {
                 true => format!("{host} · waiting"),

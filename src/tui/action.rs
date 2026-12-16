@@ -48,6 +48,10 @@ pub enum Action {
     /// Stop rdmd, which pauses active downloads until it starts again.
     StopDaemon,
     Remove(String),
+    /// Unpack this finished download into a new folder beside it.
+    Unpack(String),
+    /// Scan this finished download for viruses.
+    Scan(String),
     /// Show this download's file, or the folder it goes in, in the file manager.
     OpenFolder(PathBuf),
     /// Move a download one place up or down the queue.

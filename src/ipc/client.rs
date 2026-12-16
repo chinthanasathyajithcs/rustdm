@@ -152,6 +152,16 @@ impl DaemonClient {
         self.call("page.find_files", Some(params)).await
     }
 
+    /// Start unpacking a finished download.
+    pub async fn unpack(&mut self, id: &str) -> Result<DownloadSummary, ClientError> {
+        self.call("download.unpack", Some(id_param(id)?)).await
+    }
+
+    /// Start a virus scan of a finished download.
+    pub async fn scan(&mut self, id: &str) -> Result<DownloadSummary, ClientError> {
+        self.call("download.scan", Some(id_param(id)?)).await
+    }
+
     /// What AI apps did, newest first.
     pub async fn activity_list(&mut self) -> Result<ActivityList, ClientError> {
         self.call("activity.list", None).await

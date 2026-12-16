@@ -8,7 +8,9 @@ use crate::error::{
     is_sign_in_status, link_status_message, sign_in_expired_message, web_page_with_cookies_message,
     Error,
 };
-use crate::ipc::protocol::{AddedBy, ChecksumState, DownloadStatus, DownloadSummary, WaitReason};
+use crate::ipc::protocol::{
+    AddedBy, ChecksumState, DownloadStatus, DownloadSummary, ScanState, UnpackState, WaitReason,
+};
 use crate::limiter::RateLimiter;
 use crate::request_context::RequestContext;
 use crate::state::{part_path, state_path};
@@ -134,6 +136,33 @@ pub struct TaskRecord {
     /// The download once took a browser sign-in (never cleared): an AI may
     /// not give it a new link.
     pub signed_in: bool,
+    /// Unpacking the finished file, once asked for.
+    pub unpack: Option<UnpackState>,
+    /// How far a running unpack is (255 until known). Not saved.
+    pub unpack_percent: Option<Arc<AtomicU8>>,
+    /// The virus scan of the finished file, once asked for.
+    pub scan: Option<ScanState>,
+}
+
+/// An unpack or scan that was running when rdmd stopped did not finish.
+fn after_restart(
+    unpack: Option<UnpackState>,
+    scan: Option<ScanState>,
+) -> (Option<UnpackState>, Option<ScanState>) {
+    const STOPPED: &str = "rustdm stopped before it finished; start it again";
+    let unpack = match unpack {
+        Some(UnpackState::Running { .. }) => Some(UnpackState::Failed {
+            error: STOPPED.to_string(),
+        }),
+        other => other,
+    };
+    let scan = match scan {
+        Some(ScanState::Running) => Some(ScanState::Failed {
+            error: STOPPED.to_string(),
+        }),
+        other => other,
+    };
+    (unpack, scan)
 }
 
 impl TaskRecord {
@@ -203,6 +232,9 @@ impl TaskRecord {
             request: None,
             size_hint: None,
             signed_in: false,
+            unpack: None,
+            unpack_percent: None,
+            scan: None,
         }
     }
 
@@ -233,6 +265,7 @@ impl TaskRecord {
         rec.request = saved.request;
         rec.size_hint = saved.size_hint;
         rec.signed_in = saved.signed_in || saved.has_cookies;
+        (rec.unpack, rec.scan) = after_restart(saved.unpack, saved.scan);
         rec.video = saved.video;
         (rec.quality, rec.quality_text) = read_saved_quality(&rec.id, saved.quality);
         // Nothing runs right after a restart; anything that was running waits in the queue.
@@ -273,6 +306,8 @@ impl TaskRecord {
             request: self.request.clone(),
             size_hint: self.size_hint,
             signed_in: self.signed_in,
+            unpack: self.unpack.clone(),
+            scan: self.scan.clone(),
         }
     }
 
@@ -383,6 +418,18 @@ impl TaskRecord {
             checksum: self.checksum,
             ai_app: self.ai_app.clone(),
             request: self.request.clone(),
+            unpack: self.unpack_now(),
+            scan: self.scan.clone(),
+        }
+    }
+
+    /// The unpack state, with a running one's latest percent.
+    fn unpack_now(&self) -> Option<UnpackState> {
+        match (&self.unpack, &self.unpack_percent) {
+            (Some(UnpackState::Running { .. }), Some(percent)) => Some(UnpackState::Running {
+                percent: Some(percent.load(Ordering::Relaxed)).filter(|p| *p <= 100),
+            }),
+            (state, _) => state.clone(),
         }
     }
 
@@ -655,6 +702,26 @@ fn retrying_text(e: &Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unpack_or_scan_cut_off_by_a_restart_says_so_and_results_stay() {
+        let (unpack, scan) = after_restart(
+            Some(UnpackState::Running { percent: Some(40) }),
+            Some(ScanState::Running),
+        );
+        assert!(
+            matches!(unpack, Some(UnpackState::Failed { error }) if error.contains("rustdm stopped"))
+        );
+        assert!(matches!(scan, Some(ScanState::Failed { .. })));
+        let done = Some(UnpackState::Done {
+            folder: "/d/a".into(),
+            files: 2,
+        });
+        let clean = Some(ScanState::Clean {
+            scanner: "ClamAV".into(),
+        });
+        assert_eq!(after_restart(done.clone(), clean.clone()), (done, clean));
+    }
     use crate::video::{ChosenQuality, Container, VideoChoice, VideoStep};
 
     fn record(status: DownloadStatus) -> TaskRecord {

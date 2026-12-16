@@ -226,6 +226,14 @@ pub(crate) async fn perform(
             conn.shutdown().await?;
             return Ok(message("rdmd stopped".to_string()));
         }
+        Action::Unpack(id) => {
+            let s = conn.unpack(id).await?;
+            return Ok(message(format!("Unpacking {}…", s.filename)));
+        }
+        Action::Scan(id) => {
+            let s = conn.scan(id).await?;
+            return Ok(message(format!("Scanning {} for viruses…", s.filename)));
+        }
         Action::Remove(id) => {
             let s = conn.remove(id).await?;
             return Ok(message(format!("Removed {}", s.id)));
