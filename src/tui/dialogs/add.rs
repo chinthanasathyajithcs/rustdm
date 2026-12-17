@@ -764,6 +764,7 @@ mod tests {
                 suggested: false,
                 why: None,
                 sha256: None,
+                via: None,
             }],
             host_pages: Vec::new(),
             skipped: Default::default(),
