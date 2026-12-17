@@ -459,6 +459,7 @@ mod tests {
             suggested: false,
             why: None,
             sha256: None,
+            via: None,
         }
     }
 

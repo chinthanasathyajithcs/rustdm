@@ -145,6 +145,9 @@ fn file_line(file: &FoundFile, marked: bool) -> String {
     if let Some(hash) = &file.sha256 {
         line.push_str(&format!(" · sha256 {hash}"));
     }
+    if let Some(via) = &file.via {
+        line.push_str(&format!(" · found on {via}"));
+    }
     if marked {
         let why = file.why.as_deref().unwrap_or("");
         let mark = match (file.suggested, why.is_empty()) {
@@ -211,6 +214,7 @@ mod tests {
             suggested: false,
             why: None,
             sha256: None,
+            via: None,
         }
     }
 
@@ -290,6 +294,17 @@ mod tests {
         assert!(text.contains("(also at https://b.example/a.zip)"), "{text}");
         assert!(text.contains("- b.zip: https://host.example/f/x"), "{text}");
         assert!(!text.contains("Other files:"), "{text}");
+    }
+
+    #[test]
+    fn a_file_from_a_deeper_page_names_that_page() {
+        let mut one = file("a.zip", Some(10));
+        one.via = Some("https://tools.example/download/7".to_string());
+        let text = page_text(&page(Vec::new(), vec![one]));
+        assert!(
+            text.contains(" · found on https://tools.example/download/7"),
+            "{text}"
+        );
     }
 
     #[test]

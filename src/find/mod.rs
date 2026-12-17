@@ -4,6 +4,7 @@
 //! and why. Nothing is downloaded; the caller (an AI app, or the dashboard)
 //! shows the result and adds the files the user picks.
 
+pub mod deeper;
 pub mod github;
 pub mod judge;
 pub mod links;
@@ -12,9 +13,11 @@ pub mod suggest;
 
 use crate::probe::{probe, Probe};
 use crate::template::{pick_name, sanitize_component};
-use judge::{judge, SkipReason, Verdict};
+pub use deeper::MAX_MIDDLE_PAGES;
+use judge::{judge_link, SkipReason, Verdict};
 use links::{page_links, PageLink, PageLinks};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Semaphore;
@@ -52,6 +55,10 @@ pub struct FoundFile {
     /// The SHA-256 the project publishes for it, lower case (N1e).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
+    /// The page it was found on, when that is a page the main page links to
+    /// (a "Download" button page): see `deeper`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
 }
 
 /// Numbered pieces of one big file.
@@ -132,47 +139,33 @@ pub async fn find_files_except(
 ) -> Result<FoundFiles, String> {
     let html = fetch_page(client, page).await?;
     // Parsed and dropped here: a parsed page can't be held across an await.
-    let PageLinks { title, links } = page_links(&html, page);
+    let PageLinks { title, links, .. } = page_links(&html, page);
     let mut skipped = Skipped::default();
-    let mut candidates = Vec::new();
-    for link in links {
-        if local(&link.url) {
-            skipped.local += 1;
-            continue;
-        }
-        match judge(&link.url) {
-            Verdict::Skip(SkipReason::Ad) => skipped.ads += 1,
-            Verdict::Skip(SkipReason::Shortener) => skipped.shorteners += 1,
-            Verdict::Skip(SkipReason::Page) => skipped.pages += 1,
-            _ => {
-                let named_like_file = judge::file_name_in(&link.url).is_some();
-                candidates.push((link, named_like_file));
-            }
-        }
-    }
-    skipped.not_checked = candidates.len().saturating_sub(MAX_CHECKS);
-    candidates.truncate(MAX_CHECKS);
+    let candidates = worth_checking(links, &local, &mut skipped);
+    let checked_urls: HashSet<Url> = candidates.iter().map(|(l, _)| l.url.clone()).collect();
 
     let checked = check_all(client, candidates).await;
     let mut files: Vec<FoundFile> = Vec::new();
-    let mut host_pages = Vec::new();
+    // Links that open a page, each with whether it is named like a file.
+    let mut pages: Vec<(PageLink, bool)> = Vec::new();
     for (link, named_like_file, answer) in checked {
         match answer {
             None => skipped.unreachable += 1,
             Some(found) if found.is_web_page_type() || found.is_unwanted_web_page() => {
-                if named_like_file {
-                    host_pages.push(HostPage {
-                        name: judge::file_name_in(&link.url).unwrap_or_default(),
-                        url: link.url.to_string(),
-                        link_text: link.text,
-                    });
-                } else {
-                    skipped.not_files += 1;
-                }
+                pages.push((link, named_like_file));
             }
             Some(found) => add_or_mirror(&mut files, found_file(&link, &found)),
         }
     }
+    let host_pages = look_deeper(
+        client,
+        pages,
+        &checked_urls,
+        &mut files,
+        &mut skipped,
+        &local,
+    )
+    .await;
     let grouped = parts::group(files, |file| file.name.as_str());
     let mut singles = grouped.singles;
     suggest::suggest(&mut singles, suggest::Computer::this());
@@ -185,6 +178,87 @@ pub async fn find_files_except(
         skipped,
         release: None,
     })
+}
+
+/// The links worth a check on the network, each with whether it is named
+/// like a file (at most `MAX_CHECKS`); the rest counted in `skipped`.
+fn worth_checking(
+    links: Vec<PageLink>,
+    local: &impl Fn(&Url) -> bool,
+    skipped: &mut Skipped,
+) -> Vec<(PageLink, bool)> {
+    let mut candidates = Vec::new();
+    for link in links {
+        if local(&link.url) {
+            skipped.local += 1;
+            continue;
+        }
+        match judge_link(&link.url, &link.text) {
+            Verdict::Skip(SkipReason::Ad) => skipped.ads += 1,
+            Verdict::Skip(SkipReason::Shortener) => skipped.shorteners += 1,
+            Verdict::Skip(SkipReason::Page) => skipped.pages += 1,
+            Verdict::File | Verdict::Maybe => {
+                let named_like_file = judge::file_name_in(&link.url).is_some();
+                candidates.push((link, named_like_file));
+            }
+        }
+    }
+    skipped.not_checked = candidates.len().saturating_sub(MAX_CHECKS);
+    candidates.truncate(MAX_CHECKS);
+    candidates
+}
+
+/// Open the links that turned out to be pages, one step deeper, and add the
+/// files found there to `files`. A page that gave nothing is a file host's
+/// page (when named like a file, returned) or not a file (counted).
+async fn look_deeper(
+    client: &reqwest::Client,
+    pages: Vec<(PageLink, bool)>,
+    checked: &HashSet<Url>,
+    files: &mut Vec<FoundFile>,
+    skipped: &mut Skipped,
+    local: &impl Fn(&Url) -> bool,
+) -> Vec<HostPage> {
+    // A page named after a file already found is about that file (its
+    // statistics, its comments): neither opened nor listed.
+    let (pages, about_known): (Vec<_>, Vec<_>) = pages.into_iter().partition(|(link, _)| {
+        judge::file_name_in(&link.url)
+            .is_none_or(|name| !files.iter().any(|f| f.name.eq_ignore_ascii_case(&name)))
+    });
+    skipped.pages += about_known.len();
+    let file_urls: HashSet<Url> = files
+        .iter()
+        .flat_map(|f| std::iter::once(&f.url).chain(&f.mirrors))
+        .filter_map(|u| Url::parse(u).ok())
+        .collect();
+    let links: Vec<PageLink> = pages.iter().map(|(link, _)| link.clone()).collect();
+    let known = deeper::Known {
+        files: &file_urls,
+        checked,
+    };
+    let deeper = deeper::open_pages(client, &links, known, local).await;
+    skipped.local += deeper.local;
+    let mut host_pages = Vec::new();
+    for ((link, named_like_file), finds) in pages.into_iter().zip(deeper.found) {
+        let finds = finds.unwrap_or_default();
+        let gave_something = finds.had_known_file || !finds.files.is_empty();
+        for file in finds.files {
+            add_or_mirror(files, file);
+        }
+        if gave_something {
+            continue;
+        }
+        if named_like_file {
+            host_pages.push(HostPage {
+                name: judge::file_name_in(&link.url).unwrap_or_default(),
+                url: link.url.to_string(),
+                link_text: link.text,
+            });
+        } else {
+            skipped.not_files += 1;
+        }
+    }
+    host_pages
 }
 
 /// The page's HTML, read up to `MAX_PAGE_BYTES`.
@@ -285,6 +359,7 @@ fn found_file(link: &PageLink, found: &Probe) -> FoundFile {
         suggested: false,
         why: None,
         sha256: None,
+        via: None,
     }
 }
 
@@ -328,6 +403,7 @@ mod tests {
             suggested: false,
             why: None,
             sha256: None,
+            via: None,
         }
     }
 

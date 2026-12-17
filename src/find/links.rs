@@ -18,11 +18,13 @@ pub struct PageLink {
     pub text: String,
 }
 
-/// What the page holds: its title and its links in page order.
+/// What the page holds: its title, its links in page order, and where it
+/// sends the browser by itself (`<meta http-equiv="refresh">`), if anywhere.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PageLinks {
     pub title: Option<String>,
     pub links: Vec<PageLink>,
+    pub refresh: Option<Url>,
 }
 
 /// Read `html`, served at `page`.
@@ -55,7 +57,31 @@ pub fn page_links(html: &str, page: &Url) -> PageLinks {
                 .collect()
         })
         .unwrap_or_default();
-    PageLinks { title, links }
+    let refresh = refresh_target(&document, &base, page);
+    PageLinks {
+        title,
+        links,
+        refresh,
+    }
+}
+
+/// Where `<meta http-equiv="refresh" content="3; url=…">` sends the browser.
+fn refresh_target(document: &Html, base: &Url, page: &Url) -> Option<Url> {
+    let s = selector("meta[http-equiv][content]")?;
+    let content = document.select(&s).find_map(|meta| {
+        let equiv = meta.value().attr("http-equiv")?;
+        equiv
+            .eq_ignore_ascii_case("refresh")
+            .then(|| meta.value().attr("content"))
+            .flatten()
+    })?;
+    let (_, target) = content.split_once(';')?;
+    let target = target.trim();
+    let (key, value) = target.split_once('=')?;
+    if !key.trim().eq_ignore_ascii_case("url") {
+        return None;
+    }
+    whole_link(value.trim().trim_matches(['\'', '"']), base, page)
 }
 
 /// `href` made whole, when it can lead to a file: http or https, and not a
@@ -106,6 +132,18 @@ mod tests {
 
     fn urls(found: &PageLinks) -> Vec<String> {
         found.links.iter().map(|l| l.url.to_string()).collect()
+    }
+
+    #[test]
+    fn a_page_that_sends_you_on_names_where() {
+        let html = r#"<meta http-equiv="REFRESH" content="5; URL='/cdn/tool.zip'">"#;
+        let found = page_links(html, &page());
+        assert_eq!(
+            found.refresh.map(|u| u.to_string()).as_deref(),
+            Some("https://games.example/cdn/tool.zip")
+        );
+        let plain = page_links(r#"<meta http-equiv="refresh" content="30">"#, &page());
+        assert_eq!(plain.refresh, None, "a reload of the same page");
     }
 
     #[test]

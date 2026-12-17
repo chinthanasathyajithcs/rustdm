@@ -201,6 +201,7 @@ mod tests {
             suggested: false,
             why: None,
             sha256: None,
+            via: None,
         };
         let found = crate::find::FoundFiles {
             page: "https://a.example/".to_string(),

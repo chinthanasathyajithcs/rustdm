@@ -91,6 +91,27 @@ const DOWNLOAD_WORDS: &[&str] = &[
     "attachment",
 ];
 
+/// Words on a link that offer a download, though its address doesn't say so.
+const DOWNLOAD_TEXT_WORDS: &[&str] = &["mirror", "dl"];
+
+/// Judge one link by its address and, when the address looks like an
+/// ordinary page, by its words ("Download", "Mirror 2").
+pub fn judge_link(url: &Url, text: &str) -> Verdict {
+    match judge(url) {
+        Verdict::Skip(SkipReason::Page) if text_offers_download(text) => Verdict::Maybe,
+        verdict => verdict,
+    }
+}
+
+/// Whether a link's words offer a download.
+pub fn text_offers_download(text: &str) -> bool {
+    let text = text.to_lowercase();
+    text.contains("download")
+        || text
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|word| DOWNLOAD_TEXT_WORDS.contains(&word))
+}
+
 /// Judge one link.
 pub fn judge(url: &Url) -> Verdict {
     let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
@@ -163,6 +184,27 @@ fn talks_about_downloads(url: &Url) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_link_that_offers_a_download_is_worth_a_look() {
+        let url = Url::parse("https://tools.example/go/9").unwrap();
+        for text in ["Download", "Free DOWNLOAD (64-bit)", "Mirror 2", "DL link"] {
+            assert_eq!(judge_link(&url, text), Verdict::Maybe, "{text}");
+        }
+        for text in ["Home", "Mirrored posts", "Handle", ""] {
+            assert_eq!(
+                judge_link(&url, text),
+                Verdict::Skip(SkipReason::Page),
+                "{text}"
+            );
+        }
+        let ad = Url::parse("https://ad.doubleclick.net/click").unwrap();
+        assert_eq!(
+            judge_link(&ad, "Download"),
+            Verdict::Skip(SkipReason::Ad),
+            "words never undo an ad"
+        );
+    }
 
     fn verdict(link: &str) -> Verdict {
         judge(&Url::parse(link).unwrap())

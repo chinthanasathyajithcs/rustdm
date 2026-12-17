@@ -306,6 +306,7 @@ pub async fn release_files(
                 suggested: false,
                 why: None,
                 sha256: hashes.get(&asset.name).cloned(),
+                via: None,
             })
         })
         .collect();
