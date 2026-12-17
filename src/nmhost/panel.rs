@@ -5,8 +5,9 @@
 
 use super::message::{HostErrorKind, HostReply};
 use super::relay::{failure_for, trimmed_status, RDM_EXE, SPAWN_TIMEOUT};
+use crate::find::links::SeenPage;
 use crate::ipc::client::{connect_or_spawn, DaemonClient};
-use crate::ipc::protocol::{AddedBy, DownloadStatus, DownloadSummary};
+use crate::ipc::protocol::{AddedBy, DownloadStatus, DownloadSummary, FindFilesParams};
 use crate::ipc::transport::IpcEndpoint;
 use serde_json::{json, Value};
 use std::io;
@@ -126,13 +127,19 @@ pub async fn open(id: u64, endpoint: &IpcEndpoint) -> HostReply {
 pub async fn find_files<S: Fn() -> io::Result<()>>(
     id: u64,
     url: &str,
+    seen: Option<SeenPage>,
     endpoint: &IpcEndpoint,
     spawn: &S,
 ) -> HostReply {
     let asked = async {
         let mut client = connect_or_spawn(endpoint, spawn, SPAWN_TIMEOUT).await?;
+        let params = FindFilesParams {
+            url: url.to_string(),
+            ai: false,
+            seen,
+        };
         client
-            .call::<Value>("ui.find_page", Some(json!({ "url": url })))
+            .call::<Value>("ui.find_page", Some(json!(params)))
             .await
     }
     .await;

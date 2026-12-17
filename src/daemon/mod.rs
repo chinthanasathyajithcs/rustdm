@@ -23,6 +23,7 @@ pub mod run;
 mod saved_answers;
 pub mod seal;
 pub mod secrets;
+mod seen_pages;
 pub mod server;
 pub mod service;
 pub mod sign_in;

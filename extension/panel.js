@@ -2,6 +2,7 @@
 // textContent only; nothing from the host or the pages is parsed as HTML.
 
 import { describeError, hostState, request } from './lib/native.js';
+import { readLinks, seenPage } from './lib/seen.js';
 import { downloadLine, isPaused, pauseEnd, pausedText, siteOf, withSiteOff, withSiteOn } from './lib/catching.js';
 
 const ALL_URLS = { origins: ['<all_urls>'] };
@@ -96,11 +97,22 @@ async function showPage() {
   };
   $('find').onclick = async () => {
     $('find').disabled = true;
-    const reply = await ask({ type: 'find_files', url: tab.url });
+    const reply = await ask({ type: 'find_files', url: tab.url, ...(await pageAsShown(tab)) });
     $('find').disabled = false;
     if (reply.ok) window.close();
     else showMessage($('host'), describeError(reply.error));
   };
+}
+
+// The page's links as the browser shows it, for pages rustdm can't read by
+// itself. Needs the all-sites permission; without it, rustdm reads the page.
+async function pageAsShown(tab) {
+  try {
+    const [result] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: readLinks });
+    return seenPage(result?.result);
+  } catch {
+    return {};
+  }
 }
 
 // The sites where catching is off, each with Turn on.
