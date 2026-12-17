@@ -16,6 +16,17 @@ pub struct PageLink {
     pub url: Url,
     /// The words of the link, spaces tidied; may be empty (an image link).
     pub text: String,
+    /// The file name written after the link's `#`, which `url` no longer
+    /// holds: see `judge::file_name_in_fragment`.
+    pub name_hint: Option<String>,
+}
+
+impl PageLink {
+    /// The name of the file the link is named after: in its path, else after
+    /// its `#`.
+    pub fn file_name(&self) -> Option<String> {
+        super::judge::file_name_in(&self.url).or_else(|| self.name_hint.clone())
+    }
 }
 
 /// What the page holds: its title, its links in page order, and where it
@@ -44,6 +55,10 @@ pub fn page_links(html: &str, page: &Url) -> PageLinks {
                 .select(&s)
                 .filter_map(|a| {
                     let href = a.value().attr("href")?;
+                    let name_hint = base
+                        .join(href.trim())
+                        .ok()
+                        .and_then(|u| super::judge::file_name_in_fragment(&u));
                     let url = whole_link(href, &base, page)?;
                     let text = tidy(&a.text().collect::<String>());
                     let text = if text.is_empty() {
@@ -51,7 +66,11 @@ pub fn page_links(html: &str, page: &Url) -> PageLinks {
                     } else {
                         text
                     };
-                    Some(PageLink { url, text })
+                    Some(PageLink {
+                        url,
+                        text,
+                        name_hint,
+                    })
                 })
                 .filter(|link| seen.insert(link.url.clone()))
                 .collect()

@@ -5,7 +5,7 @@
 //! captcha or a sign-in give nothing here; the user opens them in the
 //! browser.
 
-use super::judge::{judge, judge_link, SkipReason, Verdict};
+use super::judge::{judge, SkipReason, Verdict};
 use super::links::{page_links, PageLink, PageLinks};
 use super::{check_all, fetch_page, found_file, FoundFile, CHECKS_AT_ONCE, CHECK_TIMEOUT};
 use std::collections::{HashMap, HashSet};
@@ -85,7 +85,9 @@ pub(super) async fn open_pages(
         .map(|(link, _)| (link.clone(), false))
         .collect();
     for (link, _, answer) in check_all(client, candidates).await {
-        let Some(found) = answer else { continue };
+        let super::Answer::Got(found) = answer else {
+            continue;
+        };
         if found.is_web_page_type() || found.is_unwanted_web_page() {
             continue; // never two steps deep
         }
@@ -122,13 +124,12 @@ fn worth_checking(page: PageLinks) -> Vec<PageLink> {
         .map(|url| PageLink {
             url,
             text: SENDS_ON_TEXT.to_string(),
+            name_hint: None,
         });
-    let links = page.links.into_iter().filter(|link| {
-        matches!(
-            judge_link(&link.url, &link.text),
-            Verdict::File | Verdict::Maybe
-        )
-    });
+    let links = page
+        .links
+        .into_iter()
+        .filter(|link| matches!(super::verdict(link), Verdict::File | Verdict::Maybe));
     sends_on.into_iter().chain(links).collect()
 }
 
