@@ -34,6 +34,10 @@ pub fn step_text(d: &DownloadSummary) -> Option<String> {
         (Some(step), _) => Some(step.clone()),
         (None, DownloadStatus::Choosing) => Some("Choose a quality (Enter)".to_string()),
         (None, DownloadStatus::Waiting) => Some(waiting_text(d)),
+        (None, DownloadStatus::Queued) => d
+            .schedule
+            .and_then(|s| s.start_at)
+            .map(|at| format!("Starts {}", crate::when::local_text(at))),
         (None, _) => None,
     }
 }
@@ -145,6 +149,12 @@ pub fn format_row(d: &DownloadSummary) -> String {
             "  [cap {}]",
             format_speed_cap(d.max_bytes_per_sec)
         ));
+    }
+    let schedule = d.schedule.unwrap_or_default();
+    for (word, at) in [("starts", schedule.start_at), ("pauses", schedule.pause_at)] {
+        if let Some(at) = at {
+            row.push_str(&format!("  [{word} {}]", crate::when::local_text(at)));
+        }
     }
     if let Some(err) = &d.error_message {
         row.push_str(&format!("  ({err})"));

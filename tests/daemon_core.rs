@@ -775,6 +775,7 @@ fn core_restored_with(data: &std::path::Path, saved: Vec<SavedDownload>) -> Daem
         limits: DaemonLimits {
             max_active: 1,
             max_bytes_per_sec: 0,
+            speed_until: None,
         },
         defaults: SavedDefaults::default(),
         downloads: saved,

@@ -6,6 +6,7 @@ use crate::ipc::protocol::{ActivityAction, ActivityEntry, WaitReason};
 use crate::tui::format::format_bytes;
 use crate::tui::state::App;
 use crate::tui::theme;
+use crate::when::when_text;
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use ratatui::layout::{Alignment, Constraint, Rect};
@@ -38,6 +39,14 @@ pub fn action_text(action: &ActivityAction, app: Option<&str>) -> (String, Optio
         ActivityAction::Cancelled => ("cancelled", None),
         ActivityAction::Unpacked => ("unpacked", None),
         ActivityAction::Scanned => ("virus scan", None),
+        ActivityAction::Scheduled { start_at, pause_at } => {
+            ("scheduled", Some(schedule_reason(*start_at, *pause_at)))
+        }
+        ActivityAction::SpeedCap {
+            bytes_per_sec,
+            for_secs,
+        } => ("speed cap", Some(cap_reason(*bytes_per_sec, *for_secs))),
+        ActivityAction::MovedFirst => ("moved first", None),
         ActivityAction::NewLink { host, waiting } => {
             let reason = match waiting {
                 true => format!("{host} · waiting"),
@@ -47,6 +56,31 @@ pub fn action_text(action: &ActivityAction, app: Option<&str>) -> (String, Optio
         }
     };
     (word.to_string(), reason)
+}
+
+/// "starts 23:30 · pauses 06:00", or "cleared".
+fn schedule_reason(start_at: Option<u64>, pause_at: Option<u64>) -> String {
+    let (now, tz) = (crate::when::now_unix(), crate::when::local_zone());
+    let parts: Vec<String> = [("starts", start_at), ("pauses", pause_at)]
+        .into_iter()
+        .filter_map(|(word, at)| at.map(|at| format!("{word} {}", when_text(at, now, &tz))))
+        .collect();
+    match parts.is_empty() {
+        true => "cleared".to_string(),
+        false => parts.join(" · "),
+    }
+}
+
+/// "1.0 MiB/s · 1 hour", or "no cap".
+fn cap_reason(bytes_per_sec: u64, for_secs: Option<u64>) -> String {
+    let cap = match bytes_per_sec {
+        0 => "no cap".to_string(),
+        bps => crate::tui::format::format_speed_cap(bps),
+    };
+    match for_secs {
+        Some(secs) => format!("{cap} · {}", crate::when::span_text(secs)),
+        None => cap,
+    }
 }
 
 fn short_reason(reason: &WaitReason) -> String {

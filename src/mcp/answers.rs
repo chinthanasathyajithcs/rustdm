@@ -94,6 +94,9 @@ pub struct DownloadView {
     pub unpack: Option<UnpackState>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub virus_scan: Option<ScanState>,
+    /// Set start and pause times and a speed cap that ends, in unix seconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<crate::ipc::protocol::Schedule>,
 }
 
 pub fn view(d: &DownloadSummary) -> DownloadView {
@@ -112,6 +115,7 @@ pub fn view(d: &DownloadSummary) -> DownloadView {
         checksum: d.checksum,
         unpack: d.unpack.clone(),
         virus_scan: d.scan.clone(),
+        schedule: d.schedule,
     }
 }
 
@@ -173,6 +177,9 @@ pub fn status_line(d: &DownloadSummary) -> String {
                 parts.push(why.clone());
             }
         }
+    }
+    if d.status != DownloadStatus::Completed {
+        parts.extend(super::timing::schedule_words(d));
     }
     parts.join(" · ")
 }

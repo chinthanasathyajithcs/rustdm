@@ -57,6 +57,7 @@ fn settings_app() -> App {
         limits: Some(DaemonLimits {
             max_active: 3,
             max_bytes_per_sec: 0,
+            speed_until: None,
         }),
         defaults: Some(DownloadDefaults {
             folder: PathBuf::from("/data/downloads"),
@@ -239,6 +240,7 @@ fn the_total_speed_cap_saves_as_a_limit() {
         Some(Action::SetLimits(SetLimitsParams {
             max_active: None,
             max_bytes_per_sec: Some(2 * 1024 * 1024),
+            ..Default::default()
         }))
     );
 }

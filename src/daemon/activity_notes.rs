@@ -6,8 +6,12 @@ use super::ai_rules;
 use super::core::DaemonCore;
 use crate::ipc::protocol::{
     ActivityAction, ActivityEntry, ActivityList, AddedBy, CancelDownloadParams, ControlParams,
-    DownloadStatus, DownloadSummary, RpcError,
+    DaemonLimits, DownloadStatus, DownloadSummary, MoveDownloadParams, QueuePosition, RpcError,
+    ScheduleParams, SetDownloadSpeedParams, SetLimitsParams,
 };
+
+/// What the log names for a cap on every download.
+const ALL_DOWNLOADS: &str = "all downloads";
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Who an AI app is in the log: the name it gave, or just "AI".
@@ -134,6 +138,68 @@ impl DaemonCore {
         if let Some(app) = ai_actor(p.by, p.ai_app.as_deref()) {
             self.note(Some(app), action, d);
         }
+    }
+
+    /// `download.move`; an AI's move to the front is written down.
+    pub fn move_by(&self, p: MoveDownloadParams) -> Result<DownloadSummary, RpcError> {
+        let actor = ai_actor(p.by, p.ai_app.as_deref());
+        let first = p.position == QueuePosition::Top;
+        let d = self.move_download(p)?;
+        if let Some(app) = actor.filter(|_| first) {
+            self.note(Some(app), ActivityAction::MovedFirst, &d);
+        }
+        Ok(d)
+    }
+
+    /// `download.set_speed`, written down when an AI asks.
+    pub fn set_speed_by(&self, p: SetDownloadSpeedParams) -> Result<DownloadSummary, RpcError> {
+        let actor = ai_actor(p.by, p.ai_app.as_deref());
+        let action = ActivityAction::SpeedCap {
+            bytes_per_sec: p.max_bytes_per_sec,
+            for_secs: p.for_secs,
+        };
+        let d = self.set_download_speed(p)?;
+        if let Some(app) = actor {
+            self.note(Some(app), action, &d);
+        }
+        Ok(d)
+    }
+
+    /// `download.schedule`, written down when an AI asks.
+    pub fn schedule_by(&self, p: ScheduleParams) -> Result<DownloadSummary, RpcError> {
+        let d = self.set_schedule(&p)?;
+        if let Some(app) = ai_actor(p.by, p.ai_app.as_deref()) {
+            let schedule = d.schedule.unwrap_or_default();
+            let action = ActivityAction::Scheduled {
+                start_at: schedule.start_at,
+                pause_at: schedule.pause_at,
+            };
+            self.note(Some(app), action, &d);
+        }
+        Ok(d)
+    }
+
+    /// `daemon.set_limits`; an AI's cap on every download is written down.
+    pub fn set_limits_by(&self, p: SetLimitsParams) -> Result<DaemonLimits, RpcError> {
+        let actor = ai_actor(p.by, p.ai_app.as_deref());
+        let cap = p
+            .max_bytes_per_sec
+            .map(|bytes_per_sec| ActivityAction::SpeedCap {
+                bytes_per_sec,
+                for_secs: p.speed_for_secs,
+            });
+        let limits = self.set_limits(p)?;
+        if let (Some(app), Some(action)) = (actor, cap) {
+            self.activity.lock().unwrap().push(ActivityEntry {
+                at_ms: now_ms(),
+                app: Some(app),
+                action,
+                download_id: None,
+                name: ALL_DOWNLOADS.to_string(),
+                size_bytes: None,
+            });
+        }
+        Ok(limits)
     }
 
     pub fn cancel_by(&self, p: CancelDownloadParams) -> Result<DownloadSummary, RpcError> {

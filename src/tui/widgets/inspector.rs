@@ -10,6 +10,7 @@ use crate::tui::widgets::lanes::{lane_lines, render_lanes};
 use crate::tui::widgets::segment_map::render_segment_map;
 use crate::tui::widgets::speed_graph::render_speed;
 use crate::tui::widgets::table::size_text;
+use crate::when::local_text;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
@@ -179,8 +180,20 @@ fn status_line(
         ("Speed", Span::raw(format_speed(d.speed_bps))),
         ("ETA", Span::raw(format_eta(d.eta_secs))),
     ]);
+    let schedule = d.schedule.unwrap_or_default();
     if d.max_bytes_per_sec > 0 {
-        items.push(("Cap", Span::raw(format_speed_cap(d.max_bytes_per_sec))));
+        let cap = format_speed_cap(d.max_bytes_per_sec);
+        let cap = match schedule.speed_until {
+            Some(timed) => format!("{cap} until {}", local_text(timed.until)),
+            None => cap,
+        };
+        items.push(("Cap", Span::raw(cap)));
+    }
+    if let Some(at) = schedule.start_at {
+        items.push(("Starts", Span::raw(local_text(at))));
+    }
+    if let Some(at) = schedule.pause_at {
+        items.push(("Pauses", Span::raw(local_text(at))));
     }
     if let Some(t) = tick {
         items.push(("Connections", Span::raw(t.active_connections.to_string())));
