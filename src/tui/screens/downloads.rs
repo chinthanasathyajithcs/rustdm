@@ -102,8 +102,8 @@ fn handle_key(app: &mut App, key: &KeyEvent) -> Option<Action> {
                 .filter(|d| d.status == DownloadStatus::Waiting)
             {
                 Some(d) if crate::tui::state::waits_for_folder(d) => {
-                    let dialog = AddDialog::place(d, app.defaults.as_ref());
-                    app.dialogs.push(Dialog::Add(Box::new(dialog)));
+                    let dialog = crate::tui::dialogs::save::SaveDialog::new(d);
+                    app.dialogs.push(Dialog::Save(Box::new(dialog)));
                 }
                 Some(d) => {
                     let siblings = waiting_siblings(&app.downloads, d);

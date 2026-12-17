@@ -6,6 +6,7 @@ mod clipboard;
 mod cursor_resync;
 pub mod daemon_link;
 pub mod dialogs;
+pub mod folder_picker;
 pub mod format;
 pub mod open_folder;
 pub mod paste;

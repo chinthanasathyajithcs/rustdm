@@ -9,6 +9,7 @@ use crate::tui::daemon_link::{ActionError, Outcome};
 use crate::tui::dialogs::add::AddDialog;
 use crate::tui::dialogs::files::{note_text, FilesDialog};
 use crate::tui::dialogs::quality::QualityDialog;
+use crate::tui::dialogs::save::SaveDialog;
 use crate::tui::dialogs::{Dialog, DialogTarget};
 use crate::tui::screens::logs::LogsState;
 use crate::tui::screens::settings::{SettingsField, SettingsState};
@@ -397,11 +398,28 @@ impl App {
         else {
             return;
         };
-        let dialog = AddDialog::place(d, self.defaults.as_ref());
+        let dialog = SaveDialog::new(d);
         self.asked_folders.insert(d.id.clone());
         self.selected = Some(d.id.clone());
-        self.dialogs.push(Dialog::Add(Box::new(dialog)));
+        self.dialogs.push(Dialog::Save(Box::new(dialog)));
         self.wants_front = true;
+    }
+
+    /// The folder picker answered: it goes to the "Save this download" box
+    /// that asked, if that is still open.
+    pub fn apply_picked(&mut self, answer: Picked) {
+        let open = self.dialogs.iter_mut().rev().find_map(|d| match d {
+            Dialog::Save(save) => Some(save),
+            _ => None,
+        });
+        match open {
+            Some(save) => save.picked(answer),
+            None => {
+                if let Err(why) = answer {
+                    self.notify(why, true);
+                }
+            }
+        }
     }
 
     /// An own add that failed because its link is a web page with no video
@@ -907,7 +925,7 @@ mod tests {
         assert_eq!(app.selected.as_deref(), Some("dl_2"));
         assert!(app.wants_front);
         match app.dialogs.as_slice() {
-            [Dialog::Add(d)] => assert_eq!(d.placing(), Some("dl_2")),
+            [Dialog::Save(d)] => assert_eq!(d.id(), "dl_2"),
             other => panic!("expected the where-to-save dialog, got {}", other.len()),
         }
         // Esc leaves it waiting; it does not open again by itself.
@@ -1239,6 +1257,10 @@ mod tests {
         assert!(app.notice.is_none());
     }
 }
+
+/// What the folder picker gave: a folder, nothing (cancelled), or why it
+/// couldn't open.
+pub type Picked = Result<Option<std::path::PathBuf>, String>;
 
 /// A browser download that waits for the user to pick its folder.
 pub fn waits_for_folder(d: &DownloadSummary) -> bool {

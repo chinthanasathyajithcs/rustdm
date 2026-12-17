@@ -477,8 +477,17 @@ async fn running_pieces_show_how_far_they_are() {
     let counter = Arc::clone(&r.counter);
 
     let running = tokio::spawn(download(r.request));
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    let midway = counter.activity();
+    // Wait until both pieces have their first bytes: a slow runner may take
+    // longer than any fixed pause to get there.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let midway = loop {
+        let now = counter.activity();
+        let started = now.running.len() == 2 && now.running.values().all(|p| p.got > 0);
+        if started || Instant::now() > deadline {
+            break now;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
     running.await.unwrap().unwrap();
 
     assert_eq!(midway.running.keys().copied().collect::<Vec<_>>(), [0, 1]);

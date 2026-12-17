@@ -34,6 +34,10 @@ enum WireRequest {
         choice_id: Option<String>,
         #[serde(default)]
         page: Option<bool>,
+        /// The file's size as the browser was told it, for the "Save this
+        /// download" box; display only.
+        #[serde(default)]
+        size: Option<u64>,
     },
     LookUp {
         id: u64,
@@ -68,6 +72,8 @@ pub enum HostRequest {
         choice_id: Option<String>,
         /// The link is a page: look it up without checking the link first.
         page: bool,
+        /// The size the browser was told, shown until rdmd learns the real one.
+        size: Option<u64>,
     },
     /// Look a video up before the click, adding nothing (spec 1f).
     LookUp {
@@ -113,6 +119,7 @@ impl HostRequest {
                 context,
                 choice_id,
                 page,
+                size,
             } => {
                 let context = check_add(&url, filename.as_deref(), context)
                     .map_err(|message| (Some(id), message))?;
@@ -126,6 +133,7 @@ impl HostRequest {
                     context,
                     choice_id,
                     page: page == Some(true),
+                    size: size.filter(|s| *s > 0),
                 })
             }
             WireRequest::LookUp { id, url, context } => {
@@ -493,6 +501,28 @@ mod tests {
         assert!(context.cookies[0].secure);
         assert_eq!(context.referer.as_deref(), Some("https://example.com/page"));
         assert_eq!(context.user_agent.as_deref(), Some("UA"));
+    }
+
+    #[test]
+    fn an_add_carries_the_size_the_browser_knows() {
+        let size_of = |message: serde_json::Value| match parse(message).unwrap() {
+            HostRequest::Add { size, .. } => size,
+            _ => panic!("not an add"),
+        };
+        let add = |extra: serde_json::Value| {
+            let mut m = json!({"type": "add", "id": 1, "url": "https://example.com/x"});
+            m.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            m
+        };
+        assert_eq!(
+            size_of(add(json!({"size": 6_442_450_944u64}))),
+            Some(6_442_450_944)
+        );
+        assert_eq!(size_of(add(json!({"size": 0}))), None);
+        assert_eq!(size_of(add(json!({}))), None);
+        assert!(parse(add(json!({"size": "big"}))).is_err());
     }
 
     #[test]

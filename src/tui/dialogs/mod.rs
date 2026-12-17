@@ -5,6 +5,7 @@ pub mod add;
 pub mod confirm;
 pub mod files;
 pub mod quality;
+pub mod save;
 pub mod speed;
 
 use crate::tui::action::Action;
@@ -20,6 +21,7 @@ use ratatui::style::Style;
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use ratatui::Frame;
+use save::SaveDialog;
 use speed::SpeedDialog;
 
 /// What a dialog did with an event.
@@ -54,6 +56,8 @@ pub enum Dialog {
     Speed(SpeedDialog),
     // Boxed: it holds the whole list of files.
     Files(Box<FilesDialog>),
+    // Boxed: two text fields and the file's details.
+    Save(Box<SaveDialog>),
 }
 
 impl Dialog {
@@ -64,6 +68,7 @@ impl Dialog {
             Dialog::Confirm(d) => d.handle_event(event),
             Dialog::Speed(d) => d.handle_event(event),
             Dialog::Files(d) => d.handle_event(event),
+            Dialog::Save(d) => d.handle_event(event),
         }
     }
 
@@ -74,6 +79,7 @@ impl Dialog {
             Dialog::Confirm(d) => d.click(target),
             Dialog::Speed(d) => d.click(target),
             Dialog::Files(d) => d.click(target),
+            Dialog::Save(d) => d.click(target),
         }
     }
 
@@ -85,6 +91,7 @@ impl Dialog {
             Dialog::Confirm(d) => d.render(frame, area),
             Dialog::Speed(d) => d.render(frame, area),
             Dialog::Files(d) => d.render(frame, area),
+            Dialog::Save(d) => d.render(frame, area),
         }
     }
 
@@ -96,6 +103,7 @@ impl Dialog {
             Dialog::Confirm(d) => d.set_error(err),
             Dialog::Speed(d) => d.set_error(err),
             Dialog::Files(d) => d.set_error(err),
+            Dialog::Save(d) => d.set_error(err),
         }
     }
 
@@ -107,6 +115,7 @@ impl Dialog {
             Dialog::Confirm(d) => d.is_pending(),
             Dialog::Speed(d) => d.is_pending(),
             Dialog::Files(d) => d.is_pending(),
+            Dialog::Save(d) => d.is_pending(),
         }
     }
 }
