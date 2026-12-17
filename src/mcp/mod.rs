@@ -10,6 +10,7 @@ mod control;
 mod download;
 pub mod extension;
 pub mod fence;
+pub mod find_cli;
 pub mod folder;
 pub mod icon;
 pub mod install;

@@ -1897,6 +1897,155 @@ async fn find_files_on_a_file_says_to_download_it_as_it_is() {
     assert!(reply.text.contains("not a page"), "{}", reply.text);
 }
 
+// What the AI is told for each kind of download page (N1f checks). The
+// finding itself is tested in tests/find_*.rs; these check the words.
+
+/// A page whose file sits behind a "Download" button page.
+async fn button_page_site() -> TestServer {
+    TestServer::start_routes(vec![
+        (
+            "/post".to_string(),
+            page_route(r#"<title>Tool 3</title><a href="/download/7">Download</a>"#),
+        ),
+        (
+            "/download/7".to_string(),
+            page_route(r#"<a href="/cdn/tool-3.zip">Click here if it doesn't start</a>"#),
+        ),
+        ("/cdn/tool-3.zip".to_string(), Route::ok(pattern_bytes(512))),
+    ])
+    .await
+}
+
+/// A paste of two parts, each on a page behind a browser check.
+async fn browser_parts_site() -> TestServer {
+    let check = || {
+        Route::status(403)
+            .with_header("cf-mitigated", "challenge")
+            .with_header("Content-Type", "text/html")
+    };
+    TestServer::start_routes(vec![
+        (
+            "/paste".to_string(),
+            page_route(
+                r#"<title>Game links</title>
+                <a href="/f/aa#Game.part01.rar">part 1</a>
+                <a href="/f/bb#Game.part02.rar">part 2</a>"#,
+            ),
+        ),
+        ("/f/aa".to_string(), check()),
+        ("/f/bb".to_string(), check()),
+    ])
+    .await
+}
+
+#[tokio::test]
+async fn the_ai_is_told_which_page_a_file_behind_a_button_was_on() {
+    let w = world().await;
+    let s = button_page_site().await;
+    let reply = call(&w.claude, "find_files", json!({ "page": at(&s, "/post") })).await;
+    assert!(!reply.is_error, "{}", reply.text);
+    assert!(reply.text.contains("tool-3.zip, 512 B"), "{}", reply.text);
+    assert!(
+        reply
+            .text
+            .contains(&format!(" · found on {}", at(&s, "/download/7"))),
+        "{}",
+        reply.text
+    );
+}
+
+#[tokio::test]
+async fn the_ai_is_told_to_open_parts_behind_a_browser_check_in_the_browser() {
+    let w = world().await;
+    let s = browser_parts_site().await;
+    let reply = call(&w.claude, "find_files", json!({ "page": at(&s, "/paste") })).await;
+    assert!(!reply.is_error, "{}", reply.text);
+    assert!(
+        reply
+            .text
+            .contains("Set Game.part*.rar: 2 parts, each on a page for the browser."),
+        "{}",
+        reply.text
+    );
+    assert!(reply.text.contains("open_in_browser"), "{}", reply.text);
+}
+
+#[tokio::test]
+async fn a_page_with_nothing_tells_the_ai_about_find_files_in_the_browser() {
+    let w = world().await;
+    let s = TestServer::start_routes(vec![(
+        "/empty".to_string(),
+        page_route("<title>Loading</title><p>Loading…</p>"),
+    )])
+    .await;
+    let reply = call(&w.claude, "find_files", json!({ "page": at(&s, "/empty") })).await;
+    assert!(
+        reply.text.contains("Find files on this page"),
+        "{}",
+        reply.text
+    );
+}
+
+#[tokio::test]
+async fn parts_opened_in_the_browser_are_caught_for_the_ai_that_asked() {
+    let w = world().await;
+    let s = browser_parts_site().await;
+    let paste = at(&s, "/paste");
+    call(&w.claude, "find_files", json!({ "page": paste })).await;
+    let reply = call(
+        &w.claude,
+        "open_in_browser",
+        json!({ "page": paste, "set": "Game.part*.rar" }),
+    )
+    .await;
+    assert!(!reply.is_error, "{}", reply.text);
+    assert!(
+        reply.text.contains("2 pages of Game.part*.rar"),
+        "{}",
+        reply.text
+    );
+    assert!(reply.text.contains("Open the parts"), "{}", reply.text);
+    let list = reply.data["id"].as_str().unwrap().to_string();
+    let folder = PathBuf::from(reply.data["folder"].as_str().unwrap());
+    assert!(folder.starts_with(w.folder.path()), "{folder:?}");
+
+    // The extension opens the pages, and the user presses part 1's button.
+    let pages = w
+        .core
+        .next_parts(rustdm::ipc::protocol::NextPartsParams { id: list, want: 3 })
+        .unwrap();
+    assert_eq!(pages, [at(&s, "/f/aa"), at(&s, "/f/bb")]);
+    let caught = w
+        .core
+        .add_download(AddDownloadParams {
+            url: at(&s, "/cdn/Game.part01.rar"),
+            added_by: Some(AddedBy::Browser),
+            parts_page: Some(at(&s, "/f/aa")),
+            ..AddDownloadParams::default()
+        })
+        .unwrap();
+    assert_eq!(caught.destination, folder, "straight to the set's folder");
+    assert!(
+        caught.wait_reason.is_none(),
+        "no save box: {:?}",
+        caught.wait_reason
+    );
+
+    let listed = call(&w.claude, "list", json!({})).await;
+    assert!(
+        listed
+            .text
+            .contains("Parts in the browser: Game.part*.rar, 1 of 2 caught"),
+        "{}",
+        listed.text
+    );
+    assert!(
+        listed.text.contains(&caught.id),
+        "the part is the AI's: {}",
+        listed.text
+    );
+}
+
 /// A zip with two files, one in a folder.
 fn zip_bytes() -> Vec<u8> {
     use std::io::Write;
