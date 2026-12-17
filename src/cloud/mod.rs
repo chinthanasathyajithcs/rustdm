@@ -174,6 +174,10 @@ pub struct CloudHosts {
     /// The host of Google's sign-in page.
     pub sign_in: String,
     pub limits: folder::FolderLimits,
+    /// GitHub, whose project links give a release's files (N1e).
+    pub github: Url,
+    /// GitHub's API.
+    pub github_api: Url,
 }
 
 impl Default for CloudHosts {
@@ -185,6 +189,8 @@ impl Default for CloudHosts {
             dropbox: site("https://www.dropbox.com/"),
             sign_in: "accounts.google.com".to_string(),
             limits: folder::FolderLimits::default(),
+            github: site("https://github.com/"),
+            github_api: site("https://api.github.com/"),
         }
     }
 }

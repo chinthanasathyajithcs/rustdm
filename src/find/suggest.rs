@@ -107,9 +107,13 @@ fn arch_of(lower: &str) -> Option<Arch> {
         Some(Arch::Arm64)
     } else if has(&["x64", "x86_64", "amd64", "win64", "64bit"]) || lower.contains("x86_64") {
         Some(Arch::X64)
-    } else if has(&["x86", "i386", "i686", "win32", "32bit"]) {
+    } else if has(&[
+        "x86", "386", "i386", "i586", "i686", "ia32", "win32", "32bit",
+    ]) {
         Some(Arch::X86)
-    } else if has(&["arm", "armhf", "armv7", "armv7l"]) {
+    } else if has(&[
+        "arm", "armhf", "armel", "armv5", "armv6", "armv6l", "armv7", "armv7l",
+    ]) {
         Some(Arch::Arm)
     } else if has(&[
         "ia64",
@@ -118,13 +122,18 @@ fn arch_of(lower: &str) -> Option<Arch> {
         "ppc64",
         "ppc64le",
         "powerpc",
+        "powerpc64",
+        "powerpc64le",
         "s390x",
         "riscv64",
         "mips",
         "mips64",
         "mipsel",
         "loongarch64",
+        "loong64",
+        "riscv64gc",
         "sparc",
+        "sparc64",
     ]) {
         Some(Arch::Other)
     } else {
@@ -353,6 +362,7 @@ mod tests {
                 mirrors: Vec::new(),
                 suggested: false,
                 why: None,
+                sha256: None,
             })
             .collect()
     }
@@ -469,6 +479,23 @@ mod tests {
         assert_eq!(
             shape("7z2606-x64.exe"),
             ("#z#-x#.exe".into(), vec![7, 2606, 64])
+        );
+    }
+
+    #[test]
+    fn go_and_rust_style_arch_names_are_read() {
+        assert_eq!(arch_of("gh_2.108.0_linux_386.deb"), Some(Arch::X86));
+        assert_eq!(arch_of("gh_2.108.0_linux_armv6.tar.gz"), Some(Arch::Arm));
+        assert_eq!(arch_of("tool-armel.deb"), Some(Arch::Arm));
+        assert_eq!(arch_of("gh_2.108.0_linux_amd64.deb"), Some(Arch::X64));
+        assert_eq!(
+            arch_of("rg-riscv64gc-unknown-linux-gnu.tar.gz"),
+            Some(Arch::Other)
+        );
+        assert_eq!(arch_of("tool_linux_loong64.tar.gz"), Some(Arch::Other));
+        assert_eq!(
+            arch_of("ripgrep-14.1.1-powerpc64-unknown-linux-gnu.tar.gz"),
+            Some(Arch::Other)
         );
     }
 }

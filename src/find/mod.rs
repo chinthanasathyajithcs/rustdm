@@ -4,6 +4,7 @@
 //! and why. Nothing is downloaded; the caller (an AI app, or the dashboard)
 //! shows the result and adds the files the user picks.
 
+pub mod github;
 pub mod judge;
 pub mod links;
 pub mod parts;
@@ -48,6 +49,9 @@ pub struct FoundFile {
     /// Why it is suggested or not, in a few words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
+    /// The SHA-256 the project publishes for it, lower case (N1e).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
 }
 
 /// Numbered pieces of one big file.
@@ -108,6 +112,9 @@ pub struct FoundFiles {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub host_pages: Vec<HostPage>,
     pub skipped: Skipped,
+    /// For a GitHub project: the release the files are from (N1e).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release: Option<github::Release>,
 }
 
 /// Find the files on the page at `page`.
@@ -176,6 +183,7 @@ pub async fn find_files_except(
         files: singles,
         host_pages,
         skipped,
+        release: None,
     })
 }
 
@@ -276,6 +284,7 @@ fn found_file(link: &PageLink, found: &Probe) -> FoundFile {
         mirrors: Vec::new(),
         suggested: false,
         why: None,
+        sha256: None,
     }
 }
 
@@ -290,7 +299,7 @@ fn add_or_mirror(files: &mut Vec<FoundFile>, file: FoundFile) {
     }
 }
 
-fn file_set(set: parts::Set<FoundFile>) -> FileSet {
+pub(super) fn file_set(set: parts::Set<FoundFile>) -> FileSet {
     let size_bytes = set
         .pieces
         .iter()
@@ -318,6 +327,7 @@ mod tests {
             mirrors: Vec::new(),
             suggested: false,
             why: None,
+            sha256: None,
         }
     }
 

@@ -25,11 +25,24 @@ impl DaemonCore {
                 ));
             }
         }
-        find_files_except(&self.client, &page, |link| {
-            keep_local_out && ai_rules::local_host(link).is_some()
-        })
-        .await
-        .map_err(|why| {
+        let found = match crate::find::github::target(&page, &self.cloud.github) {
+            Some(target) => {
+                crate::find::github::release_files(
+                    &self.client,
+                    &self.cloud.github_api,
+                    &page,
+                    &target,
+                )
+                .await
+            }
+            None => {
+                find_files_except(&self.client, &page, |link| {
+                    keep_local_out && ai_rules::local_host(link).is_some()
+                })
+                .await
+            }
+        };
+        found.map_err(|why| {
             RpcError::new(
                 CODE_NETWORK_ERROR,
                 format!("Couldn't read the page: {why}"),
