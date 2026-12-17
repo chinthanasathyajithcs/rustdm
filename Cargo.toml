@@ -3,6 +3,8 @@ name = "rustdm"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
+description = "Resilient download manager with a browser extension and an MCP server for AI apps"
+repository = "https://github.com/chinthanasathyajithcs/rustdm"
 
 [lib]
 name = "rustdm"
@@ -70,3 +72,62 @@ debug = false # no debug info for third-party dependencies
 lto = true
 codegen-units = 1
 strip = true
+
+# Linux packages (N2): `cargo deb` and `cargo generate-rpm` after a release
+# build. rdm goes in /usr/bin; the browser host manifest is installed for
+# Chrome, Chromium and Edge for every user; the extension folder is there to
+# "Load unpacked".
+[package.metadata.deb]
+maintainer = "Chinthana Sathyajith"
+copyright = "2026, Chinthana Sathyajith"
+license-file = ["LICENSE", "0"]
+extended-description = """\
+rustdm splits large files across up to 16 connections and picks up where it \
+left off when the network drops. It catches the browser's downloads through \
+its extension, and AI apps such as Claude can start and watch downloads \
+through its built-in MCP server. Run rdm to open the dashboard."""
+depends = "$auto"
+suggests = "zenity | kdialog"
+section = "net"
+priority = "optional"
+assets = [
+    ["target/release/rdm", "usr/bin/", "755"],
+    ["packaging/linux/rustdm.desktop", "usr/share/applications/", "644"],
+    ["extension/icons/icon16.png", "usr/share/icons/hicolor/16x16/apps/rustdm.png", "644"],
+    ["extension/icons/icon32.png", "usr/share/icons/hicolor/32x32/apps/rustdm.png", "644"],
+    ["extension/icons/icon48.png", "usr/share/icons/hicolor/48x48/apps/rustdm.png", "644"],
+    ["extension/icons/icon128.png", "usr/share/icons/hicolor/128x128/apps/rustdm.png", "644"],
+    ["packaging/linux/rustdm.nmhost.json", "etc/opt/chrome/native-messaging-hosts/", "644"],
+    ["packaging/linux/rustdm.nmhost.json", "etc/chromium/native-messaging-hosts/", "644"],
+    ["packaging/linux/rustdm.nmhost.json", "etc/opt/edge/native-messaging-hosts/", "644"],
+    ["extension/manifest.json", "usr/share/rustdm/extension/", "644"],
+    ["extension/*.js", "usr/share/rustdm/extension/", "644"],
+    ["extension/*.html", "usr/share/rustdm/extension/", "644"],
+    ["extension/icons/*", "usr/share/rustdm/extension/icons/", "644"],
+    ["extension/lib/*", "usr/share/rustdm/extension/lib/", "644"],
+    ["extension/content/*", "usr/share/rustdm/extension/content/", "644"],
+]
+
+[package.metadata.generate-rpm]
+summary = "Resilient download manager with a browser extension and an MCP server"
+assets = [
+    { source = "target/release/rdm", dest = "/usr/bin/rdm", mode = "755" },
+    { source = "packaging/linux/rustdm.desktop", dest = "/usr/share/applications/rustdm.desktop", mode = "644" },
+    { source = "extension/icons/icon16.png", dest = "/usr/share/icons/hicolor/16x16/apps/rustdm.png", mode = "644" },
+    { source = "extension/icons/icon32.png", dest = "/usr/share/icons/hicolor/32x32/apps/rustdm.png", mode = "644" },
+    { source = "extension/icons/icon48.png", dest = "/usr/share/icons/hicolor/48x48/apps/rustdm.png", mode = "644" },
+    { source = "extension/icons/icon128.png", dest = "/usr/share/icons/hicolor/128x128/apps/rustdm.png", mode = "644" },
+    { source = "packaging/linux/rustdm.nmhost.json", dest = "/etc/opt/chrome/native-messaging-hosts/rustdm.nmhost.json", mode = "644", config = true },
+    { source = "packaging/linux/rustdm.nmhost.json", dest = "/etc/chromium/native-messaging-hosts/rustdm.nmhost.json", mode = "644", config = true },
+    { source = "packaging/linux/rustdm.nmhost.json", dest = "/etc/opt/edge/native-messaging-hosts/rustdm.nmhost.json", mode = "644", config = true },
+    { source = "extension/manifest.json", dest = "/usr/share/rustdm/extension/manifest.json", mode = "644" },
+    { source = "extension/*.js", dest = "/usr/share/rustdm/extension/", mode = "644" },
+    { source = "extension/*.html", dest = "/usr/share/rustdm/extension/", mode = "644" },
+    { source = "extension/icons/*", dest = "/usr/share/rustdm/extension/icons/", mode = "644" },
+    { source = "extension/lib/*", dest = "/usr/share/rustdm/extension/lib/", mode = "644" },
+    { source = "extension/content/*", dest = "/usr/share/rustdm/extension/content/", mode = "644" },
+    { source = "LICENSE", dest = "/usr/share/licenses/rustdm/LICENSE", mode = "644", doc = true },
+]
+
+[package.metadata.generate-rpm.suggests]
+zenity = "*"

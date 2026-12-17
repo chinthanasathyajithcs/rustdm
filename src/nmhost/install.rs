@@ -325,6 +325,15 @@ mod platform {
 mod tests {
     use super::*;
 
+    /// The .deb and .rpm install this file for Chrome, Chromium and Edge for
+    /// every user; it must say what `rdm browser install` would write.
+    #[test]
+    fn the_packaged_manifest_matches_the_one_rdm_writes() {
+        let packaged: Value =
+            serde_json::from_str(include_str!("../../packaging/linux/rustdm.nmhost.json")).unwrap();
+        assert_eq!(packaged, manifest_value(Path::new("/usr/bin/rdm")));
+    }
+
     #[test]
     fn the_manifest_names_the_host_and_every_allowed_extension() {
         let value = manifest_value(Path::new("/opt/rustdm/rdm-nmhost"));

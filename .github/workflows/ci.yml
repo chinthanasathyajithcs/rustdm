@@ -119,3 +119,57 @@ jobs:
 
       - name: Measure coverage (80% minimum)
         run: cargo llvm-cov --features testing --fail-under-lines 80
+
+  linux-packages:
+    name: Linux packages (.deb, .rpm)
+    # The oldest supported Ubuntu, so the packages need no newer glibc than
+    # Debian 12, Ubuntu 22.04 and current Fedora have.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install the packaging tools
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deb,cargo-generate-rpm
+
+      - name: Build rdm
+        run: cargo build --release --bin rdm
+
+      - name: Build the .deb and the .rpm
+        run: |
+          cargo deb --no-build
+          cargo generate-rpm
+
+      - name: Install the .deb and run it
+        run: |
+          sudo apt-get install -y ./target/debian/*.deb
+          rdm --version
+          test -f /etc/opt/chrome/native-messaging-hosts/rustdm.nmhost.json
+          test -f /usr/share/applications/rustdm.desktop
+          test -f /usr/share/rustdm/extension/manifest.json
+
+      - name: Install the .rpm on Fedora and run it
+        run: |
+          docker run --rm -v "$PWD/target/generate-rpm:/pkg:ro" fedora:latest sh -ec '
+            dnf install -y /pkg/*.rpm
+            rdm --version
+            test -f /etc/opt/edge/native-messaging-hosts/rustdm.nmhost.json
+            test -f /usr/share/icons/hicolor/128x128/apps/rustdm.png
+            test -f /usr/share/rustdm/extension/manifest.json'
+
+      - name: Upload the Linux packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustdm-linux
+          path: |
+            target/debian/*.deb
+            target/generate-rpm/*.rpm
