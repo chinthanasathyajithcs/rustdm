@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=rustdm
+GenericName=Download manager
+Comment=Fast, resumable downloads from the browser and AI apps
+Exec=rdm
+Icon=rustdm
+Terminal=true
+Categories=Network;FileTransfer;
+Keywords=download;manager;resume;

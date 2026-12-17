@@ -1,0 +1,9 @@
+{
+  "name": "rustdm.nmhost",
+  "description": "rustdm download manager",
+  "path": "/usr/bin/rdm",
+  "type": "stdio",
+  "allowed_origins": [
+    "chrome-extension://hmigjmjgnoafbhaojjodabckpddomkdi/"
+  ]
+}

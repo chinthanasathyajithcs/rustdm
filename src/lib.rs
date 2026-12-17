@@ -25,6 +25,7 @@ pub mod scheduler;
 pub mod shortcut;
 pub mod state;
 pub mod template;
+pub mod terminal;
 #[cfg(feature = "testing")]
 pub mod testing;
 pub mod tools;

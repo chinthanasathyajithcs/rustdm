@@ -82,13 +82,21 @@ pub async fn pause_all(id: u64, endpoint: &IpcEndpoint, pause: bool) -> HostRepl
     }
 }
 
-/// Start the dashboard. One already open comes to the front instead
-/// (it keeps itself to one window).
-fn start_dashboard(endpoint: &IpcEndpoint) -> io::Result<()> {
+/// Start the dashboard. On Windows one already open comes to the front
+/// instead (it keeps itself to one window); elsewhere a terminal is only
+/// opened when no dashboard is open, as each terminal may run its own.
+async fn start_dashboard(endpoint: &IpcEndpoint) -> io::Result<()> {
     // Tests check the request, not a real window.
     #[cfg(feature = "testing")]
     if std::env::var_os("RUSTDM_NO_DASHBOARD").is_some() {
         return Ok(());
+    }
+    if !cfg!(windows) {
+        if let Ok(mut client) = DaemonClient::connect(endpoint).await {
+            if client.ping().await.is_ok_and(|p| p.dashboards > 0) {
+                return Ok(());
+            }
+        }
     }
     let rdm = std::env::current_exe()?.with_file_name(RDM_EXE);
     crate::mcp::open_dashboard(&rdm, endpoint)
@@ -107,7 +115,7 @@ fn dashboard_failed(id: u64, e: io::Error) -> HostReply {
 
 /// `open`.
 pub async fn open(id: u64, endpoint: &IpcEndpoint) -> HostReply {
-    match start_dashboard(endpoint) {
+    match start_dashboard(endpoint).await {
         Ok(()) => HostReply::success(id, json!({})),
         Err(e) => dashboard_failed(id, e),
     }
@@ -131,7 +139,7 @@ pub async fn find_files<S: Fn() -> io::Result<()>>(
     if let Err(e) = asked {
         return failure_for(id, e);
     }
-    match start_dashboard(endpoint) {
+    match start_dashboard(endpoint).await {
         Ok(()) => HostReply::success(id, json!({})),
         Err(e) => dashboard_failed(id, e),
     }

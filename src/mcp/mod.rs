@@ -46,12 +46,23 @@ fn dashboard_opener(endpoint: IpcEndpoint) -> tools::Opener {
     Arc::new(move || open_dashboard(&install::this_rdm()?, &endpoint))
 }
 
-/// Open `rdm`'s dashboard in a window of its own (Windows only; elsewhere
-/// there is no window to open). Also used by the browser host.
+/// Open `rdm`'s dashboard in a window of its own: a console on Windows, the
+/// user's terminal elsewhere. Also used by the browser host.
 pub fn open_dashboard(rdm: &std::path::Path, endpoint: &IpcEndpoint) -> std::io::Result<()> {
-    if !cfg!(windows) {
-        return Ok(());
+    #[cfg(unix)]
+    {
+        // Tests and test builds open no terminals unless asked to.
+        if cfg!(feature = "testing") && std::env::var_os("RUSTDM_OPEN_DASHBOARD").is_none() {
+            return Ok(());
+        }
+        crate::terminal::open_dashboard(rdm, &endpoint.to_string())
     }
+    #[cfg(windows)]
+    open_console_dashboard(rdm, endpoint)
+}
+
+#[cfg(windows)]
+fn open_console_dashboard(rdm: &std::path::Path, endpoint: &IpcEndpoint) -> std::io::Result<()> {
     crate::console::keep_std_handles_to_self();
     let host = crate::console::this_host_exe();
     std::process::Command::new("cmd")
@@ -65,6 +76,7 @@ pub fn open_dashboard(rdm: &std::path::Path, endpoint: &IpcEndpoint) -> std::io:
 
 /// `cmd`'s arguments that start the dashboard: `rdm` inside the console
 /// `host`, started in `rdm`'s folder.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn dashboard_args(
     host: &std::path::Path,
     rdm: &std::path::Path,
