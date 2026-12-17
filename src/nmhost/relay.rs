@@ -23,7 +23,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 /// How long one request may take, including starting the daemon.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long `add` waits for a daemon it started to begin listening.
-const SPAWN_TIMEOUT: Duration = Duration::from_secs(5);
+pub(super) const SPAWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Where this machine's named pipes live.
 const LOCAL_PIPE_PREFIX: &str = r"\\.\pipe\";
@@ -198,6 +198,13 @@ async fn handle<S: Fn() -> io::Result<()>>(
             download_id,
             choice_id,
         } => choose_quality(id, &download_id, &choice_id, endpoint).await,
+        HostRequest::List { id } => super::panel::list(id, endpoint).await,
+        HostRequest::PauseAll { id } => super::panel::pause_all(id, endpoint, true).await,
+        HostRequest::ResumeAll { id } => super::panel::pause_all(id, endpoint, false).await,
+        HostRequest::Open { id } => super::panel::open(id, endpoint).await,
+        HostRequest::FindFiles { id, url } => {
+            super::panel::find_files(id, &url, endpoint, spawn).await
+        }
     }
 }
 
@@ -263,7 +270,7 @@ async fn show_dashboard(endpoint: &IpcEndpoint) {
 }
 
 /// `rdm`, beside the browser host in rustdm's folder.
-const RDM_EXE: &str = if cfg!(windows) { "rdm.exe" } else { "rdm" };
+pub(super) const RDM_EXE: &str = if cfg!(windows) { "rdm.exe" } else { "rdm" };
 
 /// Look a video up before the click (spec 1f). Never starts the daemon: a
 /// pointer resting on a video is not a request to run rustdm.
@@ -380,7 +387,7 @@ async fn browser_download(
 
 /// What the browser may know of a download: no folder, path, link, cookie or
 /// stream, and nothing about any other download.
-fn trimmed_status(summary: &DownloadSummary) -> Value {
+pub(super) fn trimmed_status(summary: &DownloadSummary) -> Value {
     let mut out = Map::new();
     out.insert("download_id".into(), json!(summary.id));
     out.insert("status".into(), json!(summary.status));
@@ -468,7 +475,7 @@ fn log_failure(url: &str, reply: &HostReply) {
     }
 }
 
-fn failure_for(id: u64, error: ClientError) -> HostReply {
+pub(super) fn failure_for(id: u64, error: ClientError) -> HostReply {
     let id = Some(id);
     match error {
         ClientError::NotRunning => {

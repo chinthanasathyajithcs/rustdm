@@ -214,6 +214,13 @@ impl DaemonCore {
             "download.schedule" => {
                 respond(id, parse_params(params).and_then(|p| self.schedule_by(p)))
             }
+            "ui.find_page" => respond(
+                id,
+                parse_params(params)
+                    .and_then(|p| self.ask_find_page(p))
+                    .map(|()| serde_json::json!({})),
+            ),
+            "ui.take_page" => respond(id, Ok(serde_json::json!({ "url": self.take_page_ask() }))),
             "disk.space" => respond(id, parse_params(params).and_then(|p| self.disk_space(p))),
             "download.list" => respond(id, Ok(self.list_downloads())),
             "download.status" => respond(

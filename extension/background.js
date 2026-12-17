@@ -19,14 +19,19 @@ const send = (host, message) => chrome.runtime.sendNativeMessage(host, message);
 
 async function loadSettings() {
   let enabled = true;
+  let offSites = [];
   try {
-    const stored = await chrome.storage.local.get({ enabled: true });
+    const stored = await chrome.storage.local.get({ enabled: true, catchOffSites: [] });
     enabled = stored.enabled !== false;
+    offSites = Array.isArray(stored.catchOffSites) ? stored.catchOffSites : [];
   } catch {
-    // Storage unavailable: keep the default (on).
+    // Storage unavailable: keep the defaults (on, every site).
   }
+  // A pause lives in session storage, so a browser restart ends it.
+  const session = await chrome.storage.session.get('pausedUntil').catch(() => ({}));
+  const pausedUntil = session?.pausedUntil;
   const granted = await chrome.permissions.contains(ALL_URLS).catch(() => false);
-  return { enabled, granted };
+  return { enabled, granted, pausedUntil, offSites };
 }
 
 async function clearOkBadge() {

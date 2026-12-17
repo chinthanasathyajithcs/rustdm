@@ -232,6 +232,8 @@ pub struct DaemonCore {
     pub(super) dashboards: Arc<std::sync::atomic::AtomicUsize>,
     /// What AI apps did (spec MCP2b, section 6).
     pub(super) activity: Arc<Mutex<super::activity::ActivityLog>>,
+    /// A page the browser asked to find files on, until the dashboard takes it.
+    pub(super) page_ask: Arc<Mutex<Option<String>>>,
 }
 
 impl Default for DaemonCore {
@@ -345,6 +347,7 @@ impl DaemonCore {
             cloud: crate::cloud::CloudHosts::default(),
             dashboards: Arc::default(),
             activity: Arc::new(Mutex::new(activity)),
+            page_ask: Arc::default(),
         };
         if restored_changes {
             core.persist();

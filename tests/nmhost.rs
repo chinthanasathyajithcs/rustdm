@@ -52,6 +52,7 @@ impl Env {
             .env("USERPROFILE", &home)
             .env("RUSTDM_DATA_DIR", self.dir.path().join("data"))
             .env("RUSTDM_ENDPOINT", self.endpoint.to_string())
+            .env("RUSTDM_NO_DASHBOARD", "1")
             .kill_on_drop(true);
     }
 
@@ -751,6 +752,76 @@ async fn a_look_up_reaches_the_daemon_and_adds_nothing() {
         .await;
     assert_eq!(page["error"]["kind"], "lookup_failed", "{page}");
     assert!(client.list().await.unwrap().is_empty());
+
+    assert!(host.finish().await.success());
+    client.shutdown().await.unwrap();
+    let _ = daemon.wait().await;
+}
+
+#[tokio::test]
+async fn the_panel_sees_and_pauses_only_the_browsers_downloads_and_asks_for_a_pages_files() {
+    let server = slow_file_server().await;
+    let env = Env::new();
+    let mut daemon = env.spawn_rdmd();
+    let mut client = env.wait_for_daemon().await;
+    let mut host = env.spawn_host(&[&allowed_origin()]);
+
+    let added = host
+        .call(json!({"type": "add", "id": 1, "url": server.url().join("/b.bin").unwrap().to_string()}))
+        .await;
+    let browser_id = added["result"]["download_id"].as_str().unwrap().to_string();
+    let mine = client
+        .add(rustdm::ipc::protocol::AddDownloadParams {
+            url: server.url().join("/mine.bin").unwrap().to_string(),
+            destination: Some(env.downloads()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    let listed = host.call(json!({"type": "list", "id": 2})).await;
+    let ids: Vec<&str> = listed["result"]["downloads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["download_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, [browser_id.as_str()], "{listed}");
+    let text = listed.to_string();
+    let folder = env.downloads().display().to_string();
+    assert!(!text.contains("http") && !text.contains(&folder), "{text}");
+
+    let paused = host.call(json!({"type": "pause_all", "id": 3})).await;
+    assert_eq!(paused["ok"], true, "{paused}");
+    let start = Instant::now();
+    while client.status(&browser_id).await.unwrap().status != DownloadStatus::Paused {
+        assert!(start.elapsed() < Duration::from_secs(10), "never paused");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_ne!(
+        client.status(&mine.id).await.unwrap().status,
+        DownloadStatus::Paused
+    );
+    let resumed = host.call(json!({"type": "resume_all", "id": 4})).await;
+    assert_eq!(resumed["ok"], true, "{resumed}");
+    assert_ne!(
+        client.status(&browser_id).await.unwrap().status,
+        DownloadStatus::Paused
+    );
+
+    let page = "https://releases.example/download";
+    let asked = host
+        .call(json!({"type": "find_files", "id": 5, "url": page}))
+        .await;
+    assert_eq!(asked["ok"], true, "{asked}");
+    let taken: Value = client.call("ui.take_page", None).await.unwrap();
+    assert_eq!(taken["url"], page);
+    let bad = host
+        .call(json!({"type": "find_files", "id": 6, "url": "file:///etc/passwd"}))
+        .await;
+    assert_eq!(bad["ok"], false, "{bad}");
+    let opened = host.call(json!({"type": "open", "id": 7})).await;
+    assert_eq!(opened["ok"], true, "{opened}");
 
     assert!(host.finish().await.success());
     client.shutdown().await.unwrap();

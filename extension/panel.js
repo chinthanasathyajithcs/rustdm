@@ -2,6 +2,7 @@
 // textContent only; nothing from the host or the pages is parsed as HTML.
 
 import { describeError, hostState, request } from './lib/native.js';
+import { downloadLine, isPaused, pauseEnd, pausedText, siteOf, withSiteOff, withSiteOn } from './lib/catching.js';
 
 const ALL_URLS = { origins: ['<all_urls>'] };
 const $ = (id) => document.getElementById(id);
@@ -26,6 +27,17 @@ function showMessage(node, text) {
 }
 
 const BEAD_CLASS = { running: 'bead', idle: 'bead idle', problem: 'bead red' };
+/** How often the list of downloads is asked for while the panel is open. */
+const LIST_EVERY_MS = 1500;
+let nextId = 100;
+
+const ask = (message) =>
+  request({ ...message, id: nextId++ }, { send: (host, m) => chrome.runtime.sendNativeMessage(host, m) });
+
+async function currentTab() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => []);
+  return tab;
+}
 
 function bindSwitch(id, key) {
   return chrome.storage.local.get({ [key]: true }).then((stored) => {
@@ -68,6 +80,106 @@ async function showOffSites() {
   $('off-sites-box').hidden = sites.length === 0;
 }
 
+// The page in the current tab: catch on this site, and find its files.
+async function showPage() {
+  const tab = await currentTab();
+  const site = siteOf(tab?.url);
+  $('page-box').hidden = !site;
+  if (!site) return;
+  $('site-label').textContent = `Catch downloads on ${site}`;
+  const { catchOffSites } = await chrome.storage.local.get({ catchOffSites: [] });
+  $('site-on').checked = !(Array.isArray(catchOffSites) && catchOffSites.includes(site));
+  $('site-on').onchange = async (event) => {
+    const { catchOffSites: now } = await chrome.storage.local.get({ catchOffSites: [] });
+    const next = event.target.checked ? withSiteOn(now, site) : withSiteOff(now, site);
+    await chrome.storage.local.set({ catchOffSites: next });
+  };
+  $('find').onclick = async () => {
+    $('find').disabled = true;
+    const reply = await ask({ type: 'find_files', url: tab.url });
+    $('find').disabled = false;
+    if (reply.ok) window.close();
+    else showMessage($('host'), describeError(reply.error));
+  };
+}
+
+// The sites where catching is off, each with Turn on.
+async function showCatchOff() {
+  const { catchOffSites } = await chrome.storage.local.get({ catchOffSites: [] });
+  const sites = Array.isArray(catchOffSites) ? catchOffSites : [];
+  $('catch-off').replaceChildren(
+    ...sites.map((site) => {
+      const row = document.createElement('li');
+      const name = document.createElement('span');
+      name.textContent = site;
+      const on = document.createElement('button');
+      on.type = 'button';
+      on.textContent = 'Turn on';
+      on.setAttribute('aria-label', `Catch downloads on ${site} again`);
+      on.addEventListener('click', () => {
+        void chrome.storage.local.set({ catchOffSites: withSiteOn(sites, site) });
+      });
+      row.append(name, on);
+      return row;
+    }),
+  );
+  $('catch-off-box').hidden = sites.length === 0;
+}
+
+const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+async function showPause() {
+  const { pausedUntil } = await chrome.storage.session.get('pausedUntil').catch(() => ({}));
+  const paused = isPaused(pausedUntil, Date.now());
+  $('pause-row').hidden = paused;
+  $('paused-row').hidden = !paused;
+  if (paused) $('paused-text').textContent = pausedText(pausedUntil, clock);
+}
+
+function showDownloads(reply) {
+  $('downloads-box').hidden = !reply.ok;
+  if (!reply.ok) return;
+  const downloads = Array.isArray(reply.result?.downloads) ? reply.result.downloads : [];
+  $('no-downloads').hidden = downloads.length > 0;
+  $('downloads').replaceChildren(
+    ...downloads.map((d) => {
+      const row = document.createElement('li');
+      const name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = String(d.filename ?? '');
+      const line = document.createElement('span');
+      line.className = 'line';
+      line.textContent = downloadLine(d, globalThis.rdmHover.formatBytes);
+      row.append(name, line);
+      return row;
+    }),
+  );
+}
+
+async function refreshDownloads() {
+  showDownloads(await ask({ type: 'list' }));
+}
+
+function bindDownloadButtons() {
+  $('pause-all').addEventListener('click', async () => showDownloads(await ask({ type: 'pause_all' })));
+  $('resume-all').addEventListener('click', async () => showDownloads(await ask({ type: 'resume_all' })));
+  $('open').addEventListener('click', async () => {
+    const reply = await ask({ type: 'open' });
+    if (reply.ok) window.close();
+    else showMessage($('host'), describeError(reply.error));
+  });
+  for (const button of document.querySelectorAll('[data-pause]')) {
+    button.addEventListener('click', async () => {
+      await chrome.storage.session.set({ pausedUntil: pauseEnd(button.dataset.pause, Date.now()) });
+      await showPause();
+    });
+  }
+  $('resume-catching').addEventListener('click', async () => {
+    await chrome.storage.session.remove('pausedUntil');
+    await showPause();
+  });
+}
+
 async function showPermission() {
   const granted = await chrome.permissions.contains(ALL_URLS).catch(() => false);
   $('permission').hidden = granted;
@@ -96,8 +208,23 @@ async function init() {
   });
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && 'barOffSites' in changes) void showOffSites();
+    if (area === 'local' && 'catchOffSites' in changes) {
+      void showCatchOff();
+      void showPage();
+    }
   });
-  await Promise.all([showPermission(), showLastError(), showHost(), showOffSites()]);
+  bindDownloadButtons();
+  await Promise.all([
+    showPermission(),
+    showLastError(),
+    showHost(),
+    showOffSites(),
+    showCatchOff(),
+    showPage(),
+    showPause(),
+    refreshDownloads(),
+  ]);
+  setInterval(() => void refreshDownloads(), LIST_EVERY_MS);
 }
 
 void init();

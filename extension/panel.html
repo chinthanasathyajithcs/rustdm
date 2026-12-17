@@ -52,6 +52,14 @@
       box-shadow: inset 0 1px 0 var(--rdm-bead-hi), 0 1px 2px rgb(0 0 0 / 60%); }
     .chrome:hover { filter: brightness(1.06); }
     #permission { display: grid; gap: 10px; justify-items: start; }
+    .row { display: flex; align-items: center; gap: 8px; min-height: 44px; flex-wrap: wrap; }
+    .row span { flex: 1; min-width: 120px; }
+    .buttons { display: flex; gap: 6px; flex-wrap: wrap; }
+    .downloads { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+    .downloads li { display: grid; gap: 1px; }
+    .downloads .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .downloads .line { font-size: 12px; color: var(--rdm-muted); }
+    .muted { color: var(--rdm-muted); }
 
     .well { display: grid; gap: 5px; padding: 11px 12px; border-radius: 8px;
       background: linear-gradient(180deg, var(--rdm-well-top) 0%, var(--rdm-well-bottom) 100%);
@@ -71,10 +79,43 @@
 
   <div class="status"><span id="bead" class="bead idle"></span><span id="host">Checking rustdm…</span></div>
 
+  <div class="group" id="page-box" hidden>
+    <label class="switch"><span id="site-label">Catch downloads on this site</span><input type="checkbox" class="sw" id="site-on"></label>
+    <div class="rule"></div>
+    <div class="row"><span>See the files this page links to</span><button type="button" class="ghost" id="find">Find files</button></div>
+  </div>
+
   <div class="group">
     <label class="switch"><span>Catch downloads from this browser</span><input type="checkbox" class="sw" id="enabled"></label>
     <div class="rule"></div>
     <label class="switch"><span>Show the download button on videos</span><input type="checkbox" class="sw" id="videoBar"></label>
+  </div>
+
+  <div class="group">
+    <div class="row" id="pause-row"><span>Pause catching</span>
+      <div class="buttons">
+        <button type="button" class="ghost" data-pause="15m">15 min</button>
+        <button type="button" class="ghost" data-pause="1h">1 hour</button>
+        <button type="button" class="ghost" data-pause="restart">Until restart</button>
+      </div>
+    </div>
+    <div class="row" id="paused-row" hidden><span id="paused-text"></span><button type="button" class="ghost" id="resume-catching">Resume</button></div>
+  </div>
+
+  <section id="downloads-box" hidden>
+    <p class="label">Downloads from this browser</p>
+    <ul id="downloads" class="downloads"></ul>
+    <p id="no-downloads" class="muted" hidden>None running right now.</p>
+    <div class="buttons" style="margin-top: 8px">
+      <button type="button" class="ghost" id="pause-all">Pause all</button>
+      <button type="button" class="ghost" id="resume-all">Resume all</button>
+      <button type="button" class="chrome" id="open">Open rustdm</button>
+    </div>
+  </section>
+
+  <div id="catch-off-box" hidden>
+    <p class="label">Downloads not caught on</p>
+    <ul id="catch-off" class="sites"></ul>
   </div>
 
   <div id="off-sites-box" hidden>
