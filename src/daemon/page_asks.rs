@@ -19,6 +19,13 @@ impl DaemonCore {
                 "Only http and https pages can be read",
             ));
         }
+        if let Some(seen) = &params.seen {
+            let links = crate::find::links::seen_links(&parsed, seen);
+            self.seen_pages
+                .lock()
+                .unwrap()
+                .remember(&parsed, links, std::time::Instant::now());
+        }
         *self.page_ask.lock().unwrap() = Some(url.to_string());
         Ok(())
     }
@@ -37,6 +44,7 @@ mod tests {
         DaemonCore::new().ask_find_page(FindFilesParams {
             url: url.to_string(),
             ai: false,
+            seen: None,
         })
     }
 
@@ -46,6 +54,7 @@ mod tests {
         let p = |url: &str| FindFilesParams {
             url: url.into(),
             ai: false,
+            seen: None,
         };
         core.ask_find_page(p("https://a.example/one")).unwrap();
         core.ask_find_page(p("https://a.example/two")).unwrap();

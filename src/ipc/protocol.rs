@@ -625,6 +625,9 @@ pub struct FindFilesParams {
     /// Asked for an AI: nothing on the home network is opened.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ai: bool,
+    /// `ui.find_page` only: the page as the user's browser showed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<crate::find::links::SeenPage>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

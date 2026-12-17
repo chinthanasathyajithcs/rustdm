@@ -2,7 +2,7 @@
 //! adding any. Never sends a sign-in.
 
 use super::{ai_rules, DaemonCore};
-use crate::find::{find_files_except, FoundFiles};
+use crate::find::{find_files_except, find_in_links, FoundFiles};
 use crate::ipc::protocol::{FindFilesParams, RpcError, CODE_INVALID_PARAMS, CODE_NETWORK_ERROR};
 use url::Url;
 
@@ -36,10 +36,18 @@ impl DaemonCore {
                 .await
             }
             None => {
-                find_files_except(&self.client, &page, |link| {
-                    keep_local_out && ai_rules::local_host(link).is_some()
-                })
-                .await
+                let local = |link: &Url| keep_local_out && ai_rules::local_host(link).is_some();
+                // The page as the user's browser showed it, when they asked
+                // for it there a short while ago.
+                let seen = self
+                    .seen_pages
+                    .lock()
+                    .unwrap()
+                    .recall(&page, std::time::Instant::now());
+                match seen {
+                    Some(links) => Ok(find_in_links(&self.client, &page, links, local).await),
+                    None => find_files_except(&self.client, &page, local).await,
+                }
             }
         };
         found.map_err(|why| {

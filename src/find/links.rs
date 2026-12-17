@@ -4,11 +4,36 @@
 //! dropped, and a link seen twice is kept once.
 
 use scraper::{Html, Selector};
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use url::Url;
 
 /// Longest link text kept: enough to tell "Part 07 (Mirror 2)" from an ad.
 const MAX_TEXT_CHARS: usize = 120;
+/// Most links taken from a page the browser read: a paste of parts or a big
+/// download page holds far fewer.
+pub const MAX_SEEN_LINKS: usize = 1000;
+/// Longest title kept from a page the browser read.
+const MAX_TITLE_CHARS: usize = 300;
+
+/// One link as the user's browser showed it (`a.href`, already whole, and
+/// its words). From the extension: checked again before use.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeenLink {
+    pub url: String,
+    #[serde(default)]
+    pub text: String,
+}
+
+/// A page as the user's browser showed it: what scripts built, what a
+/// sign-in shows, what an encrypted paste holds once opened.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeenPage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub links: Vec<SeenLink>,
+}
 
 /// One link as the page shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,22 +80,13 @@ pub fn page_links(html: &str, page: &Url) -> PageLinks {
                 .select(&s)
                 .filter_map(|a| {
                     let href = a.value().attr("href")?;
-                    let name_hint = base
-                        .join(href.trim())
-                        .ok()
-                        .and_then(|u| super::judge::file_name_in_fragment(&u));
-                    let url = whole_link(href, &base, page)?;
-                    let text = tidy(&a.text().collect::<String>());
-                    let text = if text.is_empty() {
-                        tidy(a.value().attr("title").unwrap_or_default())
+                    let text = a.text().collect::<String>();
+                    let text = if text.trim().is_empty() {
+                        a.value().attr("title").unwrap_or_default().to_string()
                     } else {
                         text
                     };
-                    Some(PageLink {
-                        url,
-                        text,
-                        name_hint,
-                    })
+                    page_link(href, &text, &base, page)
                 })
                 .filter(|link| seen.insert(link.url.clone()))
                 .collect()
@@ -101,6 +117,45 @@ fn refresh_target(document: &Html, base: &Url, page: &Url) -> Option<Url> {
         return None;
     }
     whole_link(value.trim().trim_matches(['\'', '"']), base, page)
+}
+
+/// The links of a page the browser read, kept by the same rules as links
+/// read from HTML: whole http or https links only, names after `#` kept,
+/// each link once, at most `MAX_SEEN_LINKS`.
+pub fn seen_links(page: &Url, seen: &SeenPage) -> PageLinks {
+    let mut kept = HashSet::new();
+    let links = seen
+        .links
+        .iter()
+        .filter_map(|link| page_link(&link.url, &link.text, page, page))
+        .filter(|link| kept.insert(link.url.clone()))
+        .take(MAX_SEEN_LINKS)
+        .collect();
+    let title = seen
+        .title
+        .as_deref()
+        .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+        .map(|t| t.chars().take(MAX_TITLE_CHARS).collect::<String>())
+        .filter(|t| !t.is_empty());
+    PageLinks {
+        title,
+        links,
+        refresh: None,
+    }
+}
+
+/// One link from `href` and its words, made whole against `base`.
+fn page_link(href: &str, text: &str, base: &Url, page: &Url) -> Option<PageLink> {
+    let name_hint = base
+        .join(href.trim())
+        .ok()
+        .and_then(|u| super::judge::file_name_in_fragment(&u));
+    let url = whole_link(href, base, page)?;
+    Some(PageLink {
+        url,
+        text: tidy(text),
+        name_hint,
+    })
 }
 
 /// `href` made whole, when it can lead to a file: http or https, and not a
@@ -151,6 +206,64 @@ mod tests {
 
     fn urls(found: &PageLinks) -> Vec<String> {
         found.links.iter().map(|l| l.url.to_string()).collect()
+    }
+
+    #[test]
+    fn links_the_browser_saw_are_kept_by_the_same_rules() {
+        let seen = SeenPage {
+            title: Some("  Big   Game  ".to_string()),
+            links: vec![
+                SeenLink {
+                    url: "https://host.example/f/pz8s#Big_Game.part01.rar".to_string(),
+                    text: " https://host.example/f/pz8s ".to_string(),
+                },
+                SeenLink {
+                    url: "https://host.example/f/pz8s#other-anchor".to_string(),
+                    text: "again".to_string(),
+                },
+                SeenLink {
+                    url: "javascript:void(0)".to_string(),
+                    text: "Menu".to_string(),
+                },
+                SeenLink {
+                    url: "https://games.example/posts/big-game.html#comments".to_string(),
+                    text: "Comments".to_string(),
+                },
+                SeenLink {
+                    url: "/relative/part02.rar".to_string(),
+                    text: "Part 2".to_string(),
+                },
+            ],
+        };
+        let found = seen_links(&page(), &seen);
+        assert_eq!(found.title.as_deref(), Some("Big Game"));
+        assert_eq!(
+            urls(&found),
+            [
+                "https://host.example/f/pz8s",
+                "https://games.example/relative/part02.rar"
+            ],
+            "whole http links once; not this page; not script links"
+        );
+        assert_eq!(
+            found.links[0].name_hint.as_deref(),
+            Some("Big_Game.part01.rar")
+        );
+        assert_eq!(found.links[0].text, "https://host.example/f/pz8s");
+    }
+
+    #[test]
+    fn a_page_the_browser_read_gives_at_most_the_limit() {
+        let seen = SeenPage {
+            title: None,
+            links: (0..MAX_SEEN_LINKS + 50)
+                .map(|n| SeenLink {
+                    url: format!("https://a.example/f{n}.zip"),
+                    text: String::new(),
+                })
+                .collect(),
+        };
+        assert_eq!(seen_links(&page(), &seen).links.len(), MAX_SEEN_LINKS);
     }
 
     #[test]

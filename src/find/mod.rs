@@ -160,7 +160,19 @@ pub async fn find_files_except(
 ) -> Result<FoundFiles, String> {
     let html = fetch_page(client, page).await?;
     // Parsed and dropped here: a parsed page can't be held across an await.
-    let PageLinks { title, links, .. } = page_links(&html, page);
+    let links = page_links(&html, page);
+    Ok(find_in_links(client, page, links, local).await)
+}
+
+/// Find the files among `links`, the links of the page at `page` (read by
+/// rustdm, or as the user's browser showed it: `links::seen_links`).
+pub async fn find_in_links(
+    client: &reqwest::Client,
+    page: &Url,
+    links: PageLinks,
+    local: impl Fn(&Url) -> bool,
+) -> FoundFiles {
+    let PageLinks { title, links, .. } = links;
     let mut skipped = Skipped::default();
     let candidates = worth_checking(links, &local, &mut skipped);
     let checked_urls: HashSet<Url> = candidates.iter().map(|(l, _)| l.url.clone()).collect();
@@ -194,7 +206,7 @@ pub async fn find_files_except(
     let grouped = parts::group(files, |file| file.name.as_str());
     let mut singles = grouped.singles;
     suggest::suggest(&mut singles, suggest::Computer::this());
-    Ok(FoundFiles {
+    FoundFiles {
         page: page.to_string(),
         title,
         sets: grouped.sets.into_iter().map(file_set).collect(),
@@ -202,7 +214,7 @@ pub async fn find_files_except(
         host_pages,
         skipped,
         release: None,
-    })
+    }
 }
 
 /// The links worth a check on the network, each with whether it is named

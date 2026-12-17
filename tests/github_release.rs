@@ -47,6 +47,7 @@ async fn find(
     core.find_page_files(FindFilesParams {
         url: server.url().join(path).unwrap().to_string(),
         ai: true,
+        seen: None,
     })
     .await
     .map_err(|e| e.message)

@@ -234,6 +234,7 @@ pub struct DaemonCore {
     pub(super) activity: Arc<Mutex<super::activity::ActivityLog>>,
     /// A page the browser asked to find files on, until the dashboard takes it.
     pub(super) page_ask: Arc<Mutex<Option<String>>>,
+    pub(super) seen_pages: Arc<Mutex<super::seen_pages::SeenPages>>,
 }
 
 impl Default for DaemonCore {
@@ -348,6 +349,7 @@ impl DaemonCore {
             dashboards: Arc::default(),
             activity: Arc::new(Mutex::new(activity)),
             page_ask: Arc::default(),
+            seen_pages: Arc::default(),
         };
         if restored_changes {
             core.persist();

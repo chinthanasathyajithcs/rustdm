@@ -1,6 +1,7 @@
 //! What the extension and the host say to each other, and the shape checks on it.
 //! Content limits for cookies, Referer and User-Agent belong to the daemon.
 
+use crate::find::links::{SeenLink, SeenPage, MAX_SEEN_LINKS};
 use crate::ipc::protocol::{AddDownloadParams, AddedBy};
 use crate::request_context::RequestContext;
 use serde::{Deserialize, Serialize};
@@ -69,6 +70,10 @@ enum WireRequest {
     FindFiles {
         id: u64,
         url: String,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        links: Option<Vec<SeenLink>>,
     },
 }
 
@@ -124,10 +129,12 @@ pub enum HostRequest {
     Open {
         id: u64,
     },
-    /// Show the files a page links to in the dashboard.
+    /// Show the files a page links to in the dashboard; `seen`, the page as
+    /// the browser showed it, when the extension could read it.
     FindFiles {
         id: u64,
         url: String,
+        seen: Option<SeenPage>,
     },
 }
 
@@ -198,9 +205,18 @@ impl HostRequest {
             WireRequest::PauseAll { id } => Ok(Self::PauseAll { id }),
             WireRequest::ResumeAll { id } => Ok(Self::ResumeAll { id }),
             WireRequest::Open { id } => Ok(Self::Open { id }),
-            WireRequest::FindFiles { id, url } => {
+            WireRequest::FindFiles {
+                id,
+                url,
+                title,
+                links,
+            } => {
                 check_add(&url, None, None).map_err(|m| (Some(id), m))?;
-                Ok(Self::FindFiles { id, url })
+                let seen = links
+                    .map(|links| check_seen(title, links))
+                    .transpose()
+                    .map_err(|m| (Some(id), m))?;
+                Ok(Self::FindFiles { id, url, seen })
             }
         }
     }
@@ -299,6 +315,28 @@ impl HostReply {
         // A reply is plain data; serialising it cannot fail.
         serde_json::to_vec(self).unwrap_or_default()
     }
+}
+
+/// The links the browser saw: at most `MAX_SEEN_LINKS`, each one a link
+/// `check_add` would take. rdmd keeps only http and https links of them.
+fn check_seen(title: Option<String>, links: Vec<SeenLink>) -> Result<SeenPage, String> {
+    if links.len() > MAX_SEEN_LINKS {
+        return Err(format!("more than {MAX_SEEN_LINKS} links"));
+    }
+    for link in &links {
+        if link.url.len() > MAX_URL_BYTES {
+            return Err(format!("a link is longer than {MAX_URL_BYTES} bytes"));
+        }
+        if link.text.len() > MAX_URL_BYTES {
+            return Err(format!(
+                "a link's text is longer than {MAX_URL_BYTES} bytes"
+            ));
+        }
+    }
+    if title.as_ref().is_some_and(|t| t.len() > MAX_URL_BYTES) {
+        return Err(format!("the title is longer than {MAX_URL_BYTES} bytes"));
+    }
+    Ok(SeenPage { title, links })
 }
 
 fn check_add(
@@ -418,6 +456,47 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(add.id(), 2);
+    }
+
+    #[test]
+    fn find_files_carries_the_links_the_browser_saw() {
+        let found = parse(json!({
+            "type": "find_files", "id": 4, "url": "https://p.example/?a#key",
+            "title": "Big Game",
+            "links": [{"url": "https://h.example/f/1#Game.part01.rar", "text": "part 1"}]
+        }))
+        .unwrap();
+        let HostRequest::FindFiles { id, url, seen } = found else {
+            panic!("{found:?}");
+        };
+        assert_eq!((id, url.as_str()), (4, "https://p.example/?a#key"));
+        let seen = seen.unwrap();
+        assert_eq!(seen.title.as_deref(), Some("Big Game"));
+        assert_eq!(seen.links[0].text, "part 1");
+
+        let plain = parse(json!({"type": "find_files", "id": 5, "url": "https://p.example/"}));
+        assert!(matches!(
+            plain,
+            Ok(HostRequest::FindFiles { seen: None, .. })
+        ));
+    }
+
+    #[test]
+    fn find_files_refuses_too_many_or_too_long_links() {
+        let link = json!({"url": "https://h.example/f.zip", "text": ""});
+        let many = vec![link; crate::find::links::MAX_SEEN_LINKS + 1];
+        let (id, why) = parse(json!({
+            "type": "find_files", "id": 6, "url": "https://p.example/", "links": many
+        }))
+        .unwrap_err();
+        assert_eq!(id, Some(6));
+        assert!(why.contains("links"), "{why}");
+        let long = format!("https://h.example/{}", "x".repeat(MAX_URL_BYTES));
+        assert!(parse(json!({
+            "type": "find_files", "id": 7, "url": "https://p.example/",
+            "links": [{"url": long, "text": ""}]
+        }))
+        .is_err());
     }
 
     #[test]

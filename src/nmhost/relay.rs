@@ -202,8 +202,8 @@ async fn handle<S: Fn() -> io::Result<()>>(
         HostRequest::PauseAll { id } => super::panel::pause_all(id, endpoint, true).await,
         HostRequest::ResumeAll { id } => super::panel::pause_all(id, endpoint, false).await,
         HostRequest::Open { id } => super::panel::open(id, endpoint).await,
-        HostRequest::FindFiles { id, url } => {
-            super::panel::find_files(id, &url, endpoint, spawn).await
+        HostRequest::FindFiles { id, url, seen } => {
+            super::panel::find_files(id, &url, seen, endpoint, spawn).await
         }
     }
 }

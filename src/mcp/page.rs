@@ -16,7 +16,7 @@ const HOST_PAGE_HINT: &str = "These open a page only the user's browser can use 
 const BROWSER_NEXT: &str = "rustdm can't fetch these itself. Show the user the list and ask them to open the pages in their browser and press each download button; the rustdm extension catches every file.";
 const CHECKED_HINT: &str = "Files with a published SHA-256 are checked when they finish if you pass it: call download with that one link and its `sha256`.";
 const NO_FILES_IN_RELEASE: &str = "This release has no files of its own (GitHub's source code archives aside). Tell the user, and offer the project page.";
-const NOTHING_FOUND: &str = "No downloadable files found on this page. If the files are behind a button, ask the user to press it in the browser, or to paste the direct links.";
+const NOTHING_FOUND: &str = "No downloadable files found on this page. If the page only shows its links in a browser (an encrypted paste, a page built by scripts, a page behind a sign-in), ask the user to open it in Chrome or Edge, press the rustdm button and choose Find files on this page, then call find_files on the same link again: for 10 minutes rustdm uses the links their browser saw. If the files are behind a button, ask the user to press it in the browser, or to paste the direct links.";
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct PageParam {
