@@ -178,6 +178,19 @@ pub(crate) async fn perform(
     let summary = match action {
         Action::Add(downloads) => return add_each(conn, downloads).await,
         Action::AllowAll(ids) => return allow_each(conn, ids).await,
+        Action::OpenParts(page) => {
+            let params = crate::ipc::protocol::StartPartsParams {
+                page: page.clone(),
+                set: None,
+                subfolder: None,
+                ai: false,
+                ai_app: None,
+            };
+            let list: crate::ipc::protocol::PartsSummary = conn
+                .call("parts.start", Some(serde_json::json!(params)))
+                .await?;
+            return Ok(message(parts_ready_text(&list)));
+        }
         Action::ChooseQuality(params) => {
             let s = conn.choose_quality(params.clone()).await?;
             return Ok(Outcome {
@@ -275,6 +288,16 @@ pub(crate) async fn perform(
         | Action::BrowseFolder(_) => return Ok(Outcome::default()),
     };
     Ok(changed(&summary))
+}
+
+/// "76 parts of Game.part*.rar are on pages only your browser can open…"
+pub fn parts_ready_text(list: &crate::ipc::protocol::PartsSummary) -> String {
+    format!(
+        "{} parts of {} are on pages only your browser can open. In Chrome or Edge, press the rustdm button and choose Open the parts; each part is saved in {}.",
+        list.total,
+        list.name,
+        list.folder.display()
+    )
 }
 
 /// Set an AI app up for this rdm, or remove rustdm from it.

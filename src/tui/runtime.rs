@@ -96,7 +96,12 @@ pub async fn run_app<B: Backend>(
                 }
             }
             Some(tick) = tick_rx.recv() => app.apply_tick(tick),
-            Some((url, answer)) = found_rx.recv() => app.apply_found(&url, answer),
+            Some((url, answer)) = found_rx.recv() => {
+                if let Some(action) = app.apply_found(&url, answer) {
+                    let result = perform(&mut client, &action).await;
+                    app.apply_outcome(result);
+                }
+            }
             Some(answer) = picked_rx.recv() => app.apply_picked(answer),
             _ = refresh_timer.tick() => {
                 refresh(&mut client, endpoint, &mut app).await;

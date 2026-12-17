@@ -50,6 +50,13 @@ impl DaemonCore {
                 }
             }
         };
+        if let Ok(found) = &found {
+            self.found_pages.lock().unwrap().remember(
+                &page,
+                found.clone(),
+                std::time::Instant::now(),
+            );
+        }
         found.map_err(|why| {
             RpcError::new(
                 CODE_NETWORK_ERROR,

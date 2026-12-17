@@ -2,7 +2,8 @@
 //! page"): kept a short while so that finding files on that page, from the
 //! dashboard or an AI app, uses the links the browser saw instead of reading
 //! the page again, which may show nothing (an encrypted paste, a page built
-//! by scripts, a signed-in page).
+//! by scripts, a signed-in page). The same store keeps the last files
+//! found on a page, so opening its parts as tabs needn't check them again.
 
 use crate::find::links::PageLinks;
 use std::collections::VecDeque;
@@ -14,14 +15,28 @@ pub const SEEN_FOR: Duration = Duration::from_secs(10 * 60);
 /// Most pages kept; the oldest goes first.
 const MAX_PAGES: usize = 20;
 
-#[derive(Debug, Default)]
-pub struct SeenPages {
-    pages: VecDeque<(String, Instant, PageLinks)>,
+/// Pages as the browser showed them.
+pub type SeenPages = Recent<PageLinks>;
+/// The last files found on a page.
+pub type FoundPages = Recent<crate::find::FoundFiles>;
+
+/// Something about a page, kept for `SEEN_FOR`, at most `MAX_PAGES` pages.
+#[derive(Debug)]
+pub struct Recent<T> {
+    pages: VecDeque<(String, Instant, T)>,
 }
 
-impl SeenPages {
+impl<T> Default for Recent<T> {
+    fn default() -> Self {
+        Self {
+            pages: VecDeque::new(),
+        }
+    }
+}
+
+impl<T: Clone> Recent<T> {
     /// Keep `links` for `page`, replacing what was kept for it.
-    pub fn remember(&mut self, page: &Url, links: PageLinks, now: Instant) {
+    pub fn remember(&mut self, page: &Url, links: T, now: Instant) {
         let key = key_of(page);
         self.pages.retain(|(k, ..)| *k != key);
         self.pages.push_back((key, now, links));
@@ -32,7 +47,7 @@ impl SeenPages {
 
     /// The links kept for `page`, if the browser read it in the last
     /// `SEEN_FOR`.
-    pub fn recall(&mut self, page: &Url, now: Instant) -> Option<PageLinks> {
+    pub fn recall(&mut self, page: &Url, now: Instant) -> Option<T> {
         self.pages
             .retain(|(_, at, _)| now.saturating_duration_since(*at) < SEEN_FOR);
         let key = key_of(page);

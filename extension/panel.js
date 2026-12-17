@@ -3,6 +3,7 @@
 
 import { describeError, hostState, request } from './lib/native.js';
 import { readLinks, seenPage } from './lib/seen.js';
+import { partsLine } from './lib/parts.js';
 import { downloadLine, isPaused, pauseEnd, pausedText, siteOf, withSiteOff, withSiteOn } from './lib/catching.js';
 
 const ALL_URLS = { origins: ['<all_urls>'] };
@@ -168,8 +169,42 @@ function showDownloads(reply) {
   );
 }
 
+// Parts lists (N1f B): each with its progress and Open the parts.
+function showParts(reply) {
+  const lists = reply.ok && Array.isArray(reply.result?.parts) ? reply.result.parts : [];
+  $('parts-box').hidden = lists.length === 0;
+  $('parts').replaceChildren(
+    ...lists.map((list) => {
+      const row = document.createElement('li');
+      const name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = String(list.name ?? '');
+      const line = document.createElement('span');
+      line.className = 'line';
+      line.textContent = partsLine(list);
+      row.append(name, line);
+      if (list.caught < list.total) {
+        const open = document.createElement('button');
+        open.type = 'button';
+        open.className = 'chrome';
+        open.textContent = 'Open the parts';
+        open.addEventListener('click', async () => {
+          open.disabled = true;
+          const answer = await chrome.runtime.sendMessage({ type: 'open_parts', list: String(list.id) });
+          open.disabled = false;
+          if (!answer?.ok) showMessage($('host'), describeError(answer?.error));
+        });
+        row.append(open);
+      }
+      return row;
+    }),
+  );
+}
+
 async function refreshDownloads() {
-  showDownloads(await ask({ type: 'list' }));
+  const reply = await ask({ type: 'list' });
+  showDownloads(reply);
+  showParts(reply);
 }
 
 function bindDownloadButtons() {

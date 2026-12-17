@@ -7,7 +7,9 @@ use super::message::{HostErrorKind, HostReply};
 use super::relay::{failure_for, trimmed_status, RDM_EXE, SPAWN_TIMEOUT};
 use crate::find::links::SeenPage;
 use crate::ipc::client::{connect_or_spawn, DaemonClient};
-use crate::ipc::protocol::{AddedBy, DownloadStatus, DownloadSummary, FindFilesParams};
+use crate::ipc::protocol::{
+    AddedBy, DownloadStatus, DownloadSummary, FindFilesParams, NextPartsParams, PartsSummary,
+};
 use crate::ipc::transport::IpcEndpoint;
 use serde_json::{json, Value};
 use std::io;
@@ -37,8 +39,27 @@ fn panel_rows(all: &[DownloadSummary]) -> Vec<Value> {
         .collect()
 }
 
-fn listed(id: u64, all: &[DownloadSummary]) -> HostReply {
-    HostReply::success(id, json!({ "downloads": panel_rows(all) }))
+fn listed(id: u64, all: &[DownloadSummary], lists: &[PartsSummary]) -> HostReply {
+    HostReply::success(
+        id,
+        json!({ "downloads": panel_rows(all), "parts": parts_rows(lists) }),
+    )
+}
+
+/// The parts lists for the panel: name and counts, never the folder.
+fn parts_rows(lists: &[PartsSummary]) -> Vec<Value> {
+    lists
+        .iter()
+        .map(|l| {
+            json!({
+                "id": l.id,
+                "name": l.name,
+                "total": l.total,
+                "caught": l.caught,
+                "open": l.open,
+            })
+        })
+        .collect()
 }
 
 /// `list`. Never starts the daemon: a closed rustdm has no downloads running.
@@ -47,8 +68,38 @@ pub async fn list(id: u64, endpoint: &IpcEndpoint) -> HostReply {
         Ok(client) => client,
         Err(e) => return failure_for(id, e),
     };
-    match client.list().await {
-        Ok(all) => listed(id, &all),
+    let all = match client.list().await {
+        Ok(all) => all,
+        Err(e) => return failure_for(id, e),
+    };
+    listed(id, &all, &parts_lists(&mut client).await)
+}
+
+/// rdmd's parts lists; none from an older rdmd that has no such lists.
+async fn parts_lists(client: &mut DaemonClient) -> Vec<PartsSummary> {
+    client
+        .call::<Value>("parts.list", None)
+        .await
+        .ok()
+        .and_then(|v| serde_json::from_value::<Vec<PartsSummary>>(v["lists"].clone()).ok())
+        .unwrap_or_default()
+}
+
+/// `parts_next`: the next pages of a parts list to open as tabs.
+pub async fn parts_next(id: u64, list: &str, want: usize, endpoint: &IpcEndpoint) -> HostReply {
+    let mut client = match DaemonClient::connect(endpoint).await {
+        Ok(client) => client,
+        Err(e) => return failure_for(id, e),
+    };
+    let params = NextPartsParams {
+        id: list.to_string(),
+        want,
+    };
+    match client
+        .call::<Value>("parts.next", Some(json!(params)))
+        .await
+    {
+        Ok(v) => HostReply::success(id, json!({ "pages": v["pages"] })),
         Err(e) => failure_for(id, e),
     }
 }
@@ -78,7 +129,7 @@ pub async fn pause_all(id: u64, endpoint: &IpcEndpoint, pause: bool) -> HostRepl
         }
     }
     match client.list().await {
-        Ok(all) => listed(id, &all),
+        Ok(all) => listed(id, &all, &parts_lists(&mut client).await),
         Err(e) => failure_for(id, e),
     }
 }
@@ -170,6 +221,25 @@ mod tests {
             added_by: by,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn the_panel_sees_parts_lists_without_their_folder() {
+        let lists = [PartsSummary {
+            id: "parts_1".into(),
+            name: "G.part*.rar".into(),
+            folder: PathBuf::from("/home/me/private/G"),
+            total: 76,
+            caught: 23,
+            open: 3,
+            downloads: vec!["dl_1".into()],
+            for_ai: true,
+        }];
+        let rows = parts_rows(&lists);
+        assert_eq!(
+            rows,
+            [json!({"id": "parts_1", "name": "G.part*.rar", "total": 76, "caught": 23, "open": 3})]
+        );
     }
 
     #[test]

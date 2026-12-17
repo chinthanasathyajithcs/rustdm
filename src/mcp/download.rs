@@ -426,6 +426,7 @@ impl RustdmServer {
                     request: Some(request.to_string()),
                     size_hint: size,
                     start_at,
+                    parts_page: None,
                 })),
             )
             .await;

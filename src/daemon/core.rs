@@ -235,6 +235,8 @@ pub struct DaemonCore {
     /// A page the browser asked to find files on, until the dashboard takes it.
     pub(super) page_ask: Arc<Mutex<Option<String>>>,
     pub(super) seen_pages: Arc<Mutex<super::seen_pages::SeenPages>>,
+    pub(super) found_pages: Arc<Mutex<super::seen_pages::FoundPages>>,
+    pub(super) parts_tabs: Arc<Mutex<super::parts_tabs::PartsTabs>>,
 }
 
 impl Default for DaemonCore {
@@ -350,6 +352,8 @@ impl DaemonCore {
             activity: Arc::new(Mutex::new(activity)),
             page_ask: Arc::default(),
             seen_pages: Arc::default(),
+            found_pages: Arc::default(),
+            parts_tabs: Arc::default(),
         };
         if restored_changes {
             core.persist();
@@ -418,6 +422,26 @@ impl DaemonCore {
     }
 
     pub fn add_download(&self, params: AddDownloadParams) -> Result<DownloadSummary, RpcError> {
+        // A download caught from a part page opened as a tab (N1f B) goes to
+        // its list's folder.
+        match self.parts_catch_for(&params) {
+            Some(catch) => {
+                let added =
+                    self.add_download_as(super::parts_rpc::as_part(params, &catch), true)?;
+                self.parts_caught(&catch, &added.id);
+                Ok(added)
+            }
+            None => self.add_download_as(params, false),
+        }
+    }
+
+    /// Add a download; `part` (from a parts list) skips every wait: the user
+    /// pressed the download button and the folder is chosen.
+    fn add_download_as(
+        &self,
+        params: AddDownloadParams,
+        part: bool,
+    ) -> Result<DownloadSummary, RpcError> {
         Url::parse(&params.url)
             .map_err(|e| RpcError::invalid_params(format!("Invalid URL: {}", e)))?;
         let params = self.cloud_add(params)?;
@@ -450,6 +474,7 @@ impl DaemonCore {
         let asked_folder = params.destination.clone();
         let mut directory = super::place::folder_for(&params, &defaults);
         let wait = match params.added_by {
+            _ if part => None,
             Some(AddedBy::Ai) => self
                 .ai_wait(&params, &directory, &defaults.folder)
                 .inspect_err(|e| self.note_refused(&params.url, params.ai_app.as_deref(), e))?

@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-const INSTRUCTIONS: &str = "rustdm downloads files for the user with its own fast engine (many connections, resume, retries). Use check_link when you are not sure what a link is, and find_files for a download page or a GitHub project; never guess links. To do it later or slower, use start_at, schedule and speed. For a video, ask the user which quality unless they already said. Every answer gives each download's size, so tell the user when something is big. When rustdm can't reach a file, ask the user for a direct download link.";
+const INSTRUCTIONS: &str = "rustdm downloads files for the user with its own fast engine (many connections, resume, retries). Use check_link when you are not sure what a link is, and find_files for a download page or a GitHub project (parts it lists for the browser go there with open_in_browser); never guess links. To do it later or slower, use start_at, schedule and speed. For a video, ask the user which quality unless they already said. Every answer gives each download's size, so tell the user when something is big. When rustdm can't reach a file, ask the user for a direct download link.";
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct LinkParam {
@@ -199,6 +199,18 @@ impl RustdmServer {
     }
 
     #[tool(
+        description = "Open the pages find_files listed for the browser (numbered parts on a file host with a download button or a browser check) in the user's own browser as tabs, a few at a time, after the user agreed to download them. The user presses the rustdm button in Chrome or Edge, chooses Open the parts, then presses each site's download button; rustdm catches every part into one folder, closes its tab and opens the next. Give the same `page` as find_files and the `set` name it showed. Nothing is clicked for the user."
+    )]
+    async fn open_in_browser(
+        &self,
+        Parameters(p): Parameters<super::parts::OpenPartsParam>,
+        peer: Peer<RoleServer>,
+    ) -> CallToolResult {
+        self.learn_app(&peer);
+        self.open_parts(p).await
+    }
+
+    #[tool(
         description = "Download one or more links (up to 100) with rustdm's fast engine. One link goes to the user's download folder; several go into one new folder named by `subfolder` (use the page or shared folder's title). A video link without `quality` is not downloaded: you get its qualities with sizes to ask the user from. A `folder` outside the download folder, or a link on the user's own network, waits for the user's OK. Each line says what happened and the size. A shared Google Drive folder goes alone, as the only link: up to 20 files start, more than that adds nothing and you ask the user. Never set `all` unless the user said to download everything; use `files` for only some."
     )]
     async fn download(
@@ -367,14 +379,22 @@ impl RustdmServer {
 impl RustdmServer {
     async fn list_answer(&self) -> CallToolResult {
         match self.ai_downloads().await {
-            Ok(list) if list.is_empty() => answer(
-                "You have not added any downloads yet.".to_string(),
-                json!({ "downloads": [] }),
-            ),
-            Ok(list) => answer(
-                list.iter().map(status_line).collect::<Vec<_>>().join("\n"),
-                json!({ "downloads": list.iter().map(view).collect::<Vec<_>>() }),
-            ),
+            Ok(list) if list.is_empty() => {
+                let parts = self.parts_lines().await;
+                let text = match parts.is_empty() {
+                    true => "You have not added any downloads yet.".to_string(),
+                    false => parts.join("\n"),
+                };
+                answer(text, json!({ "downloads": [] }))
+            }
+            Ok(list) => {
+                let mut lines: Vec<String> = list.iter().map(status_line).collect();
+                lines.extend(self.parts_lines().await);
+                answer(
+                    lines.join("\n"),
+                    json!({ "downloads": list.iter().map(view).collect::<Vec<_>>() }),
+                )
+            }
             Err(f) => failed(&f),
         }
     }

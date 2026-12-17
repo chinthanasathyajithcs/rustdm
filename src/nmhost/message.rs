@@ -39,6 +39,9 @@ enum WireRequest {
         /// download" box; display only.
         #[serde(default)]
         size: Option<u64>,
+        /// The part page (opened as a tab for a parts list) it came from.
+        #[serde(default)]
+        parts_page: Option<String>,
     },
     LookUp {
         id: u64,
@@ -75,6 +78,11 @@ enum WireRequest {
         #[serde(default)]
         links: Option<Vec<SeenLink>>,
     },
+    PartsNext {
+        id: u64,
+        list: String,
+        want: u64,
+    },
 }
 
 /// A checked request. The context is already the daemon's own type, so its
@@ -95,6 +103,8 @@ pub enum HostRequest {
         page: bool,
         /// The size the browser was told, shown until rdmd learns the real one.
         size: Option<u64>,
+        /// The part page it came from, for rdmd's parts lists.
+        parts_page: Option<String>,
     },
     /// Look a video up before the click, adding nothing (spec 1f).
     LookUp {
@@ -136,6 +146,12 @@ pub enum HostRequest {
         url: String,
         seen: Option<SeenPage>,
     },
+    /// The next pages of a parts list to open as tabs (at most 10).
+    PartsNext {
+        id: u64,
+        list: String,
+        want: usize,
+    },
 }
 
 impl HostRequest {
@@ -164,9 +180,13 @@ impl HostRequest {
                 choice_id,
                 page,
                 size,
+                parts_page,
             } => {
                 let context = check_add(&url, filename.as_deref(), context)
                     .map_err(|message| (Some(id), message))?;
+                if let Some(page) = &parts_page {
+                    check_add(page, None, None).map_err(|m| (Some(id), m))?;
+                }
                 if let Some(choice) = &choice_id {
                     check_choice_id(choice).map_err(|m| (Some(id), m))?;
                 }
@@ -178,6 +198,7 @@ impl HostRequest {
                     choice_id,
                     page: page == Some(true),
                     size: size.filter(|s| *s > 0),
+                    parts_page,
                 })
             }
             WireRequest::LookUp { id, url, context } => {
@@ -218,6 +239,15 @@ impl HostRequest {
                     .map_err(|m| (Some(id), m))?;
                 Ok(Self::FindFiles { id, url, seen })
             }
+            WireRequest::PartsNext { id, list, want } => {
+                check_download_id(&list)
+                    .map_err(|m| (Some(id), m.replace("download_id", "list")))?;
+                Ok(Self::PartsNext {
+                    id,
+                    list,
+                    want: want.min(10) as usize,
+                })
+            }
         }
     }
 
@@ -232,7 +262,8 @@ impl HostRequest {
             | Self::PauseAll { id }
             | Self::ResumeAll { id }
             | Self::Open { id }
-            | Self::FindFiles { id, .. } => *id,
+            | Self::FindFiles { id, .. }
+            | Self::PartsNext { id, .. } => *id,
         }
     }
 }
@@ -456,6 +487,35 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(add.id(), 2);
+    }
+
+    #[test]
+    fn an_add_names_its_part_page_and_parts_next_asks_for_a_few() {
+        let add = parse(json!({
+            "type": "add", "id": 8, "url": "https://cdn.example/G.part01.rar",
+            "parts_page": "https://h.example/f/1"
+        }))
+        .unwrap();
+        assert!(
+            matches!(add, HostRequest::Add { parts_page: Some(ref p), .. } if p == "https://h.example/f/1")
+        );
+        assert!(parse(json!({
+            "type": "add", "id": 9, "url": "https://cdn.example/x", "parts_page": "file:///etc/passwd"
+        }))
+        .is_err());
+
+        let next =
+            parse(json!({"type": "parts_next", "id": 10, "list": "parts_1", "want": 50})).unwrap();
+        assert_eq!(
+            next,
+            HostRequest::PartsNext {
+                id: 10,
+                list: "parts_1".to_string(),
+                want: 10
+            },
+            "at most 10 at once"
+        );
+        assert!(parse(json!({"type": "parts_next", "id": 11, "list": "../x", "want": 1})).is_err());
     }
 
     #[test]

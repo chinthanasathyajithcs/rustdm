@@ -15,6 +15,8 @@ mod link_check;
 pub mod log;
 mod page_asks;
 mod page_files;
+mod parts_rpc;
+pub mod parts_tabs;
 mod place;
 pub mod queue_order;
 pub mod queue_store;
