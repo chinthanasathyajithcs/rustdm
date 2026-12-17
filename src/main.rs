@@ -96,6 +96,19 @@ enum Commands {
         #[arg(long)]
         quality: Option<String>,
     },
+    /// Show what an AI app is told about the files on a page: checks the
+    /// links (names, sizes, parts), downloads nothing
+    Find {
+        /// Page links
+        pages: Vec<String>,
+        /// A file of page links to check, one per line (# starts a note):
+        /// one line per page
+        #[arg(long)]
+        list: Option<PathBuf>,
+        /// Print the whole result as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// List the background daemon's downloads in queue order
     List,
     /// Pause a background download (a queued one stays out of the queue)
@@ -504,6 +517,19 @@ async fn run(cli: Cli) -> CliResult {
             };
             let mut client = start_daemon(&endpoint).await?;
             run_tools(&mut client, command, &mut std::io::stdout(), UPDATE_WAIT).await
+        }
+        Commands::Find { pages, list, json } => {
+            use rustdm::mcp::find_cli::{pages_in, run as run_find, Show};
+            let (pages, show) = match list {
+                Some(file) => (pages_in(&std::fs::read_to_string(file)?), Show::Summary),
+                None if json => (pages, Show::Json),
+                None => (pages, Show::Answer),
+            };
+            if pages.is_empty() {
+                return Err("give a page link, or --list with a file of them".into());
+            }
+            let mut client = start_daemon(&endpoint).await?;
+            run_find(&mut client, &pages, show, &mut std::io::stdout()).await
         }
         Commands::Tui { plain } => tui(&endpoint, plain).await,
         Commands::Daemon { action } => match action {
