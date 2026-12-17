@@ -255,7 +255,10 @@ function onBeforeRequest(details) {
   if (details.method === 'POST') recordPost(recentPosts, details.url, Date.now());
 }
 
-function watchPosts() {
+// Only with the all-sites grant: without it Chrome warns that the extension
+// asked for requests it may not see. Called again on the grant.
+async function watchPosts() {
+  if (!(await chrome.permissions.contains(ALL_URLS).catch(() => false))) return;
   try {
     if (!chrome.webRequest.onBeforeRequest.hasListener(onBeforeRequest)) {
       chrome.webRequest.onBeforeRequest.addListener(onBeforeRequest, {
@@ -268,10 +271,10 @@ function watchPosts() {
   }
 }
 
-watchPosts();
+void watchPosts();
 const video = installVideo({ chrome, setInterval, clearInterval, now: Date.now, collectCookies, flashOk, showFailure });
 void clearStaleOkBadge(); // the worker may have stopped before the 4 s timer fired
-chrome.permissions.onAdded.addListener(watchPosts);
+chrome.permissions.onAdded.addListener(() => void watchPosts());
 
 chrome.runtime.onInstalled.addListener((details) => {
   chrome.contextMenus.create({

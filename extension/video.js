@@ -129,7 +129,10 @@ export function installVideo(deps) {
     });
   }
 
-  function watchStreams() {
+  // Only with the all-sites grant: without it Chrome warns that the
+  // extension asked for requests it may not see. Called again on the grant.
+  async function watchStreams() {
+    if (!(await chrome.permissions.contains(ALL_URLS).catch(() => false))) return;
     try {
       if (!chrome.webRequest.onHeadersReceived.hasListener(onHeaders)) {
         chrome.webRequest.onHeadersReceived.addListener(onHeaders, { urls: ['<all_urls>'], types: STREAM_TYPES }, [
@@ -230,11 +233,11 @@ export function installVideo(deps) {
     void updateTab(tabId, () => undefined);
   });
   chrome.permissions.onAdded.addListener(() => {
-    watchStreams();
+    void watchStreams();
     void syncHoverScripts();
   });
   chrome.permissions.onRemoved.addListener(() => void syncHoverScripts());
-  watchStreams();
+  void watchStreams();
   void syncHoverScripts();
 
   // Both switches on. A page opened before a switch went off still has the

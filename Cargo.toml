@@ -63,6 +63,10 @@ tempfile = "3.17"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# The tray icon on Linux desktops (StatusNotifierItem over D-Bus).
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3.9", default-features = false, features = ["tokio"] }
+
 
 # Keep debug builds small: target/ was regrowing to ~18 GB within days.
 [profile.dev]
@@ -99,6 +103,7 @@ priority = "optional"
 assets = [
     ["target/release/rdm", "usr/bin/", "755"],
     ["packaging/linux/rustdm.desktop", "usr/share/applications/", "644"],
+    ["packaging/linux/rustdm-autostart.desktop", "etc/xdg/autostart/rustdm.desktop", "644"],
     ["extension/icons/icon16.png", "usr/share/icons/hicolor/16x16/apps/rustdm.png", "644"],
     ["extension/icons/icon32.png", "usr/share/icons/hicolor/32x32/apps/rustdm.png", "644"],
     ["extension/icons/icon48.png", "usr/share/icons/hicolor/48x48/apps/rustdm.png", "644"],
@@ -119,6 +124,7 @@ summary = "Resilient download manager with a browser extension and an MCP server
 assets = [
     { source = "target/release/rdm", dest = "/usr/bin/rdm", mode = "755" },
     { source = "packaging/linux/rustdm.desktop", dest = "/usr/share/applications/rustdm.desktop", mode = "644" },
+    { source = "packaging/linux/rustdm-autostart.desktop", dest = "/etc/xdg/autostart/rustdm.desktop", mode = "644", config = true },
     { source = "extension/icons/icon16.png", dest = "/usr/share/icons/hicolor/16x16/apps/rustdm.png", mode = "644" },
     { source = "extension/icons/icon32.png", dest = "/usr/share/icons/hicolor/32x32/apps/rustdm.png", mode = "644" },
     { source = "extension/icons/icon48.png", dest = "/usr/share/icons/hicolor/48x48/apps/rustdm.png", mode = "644" },

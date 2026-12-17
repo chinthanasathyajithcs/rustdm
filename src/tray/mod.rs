@@ -11,6 +11,8 @@ use crate::tui::format::format_speed;
 use std::collections::HashMap;
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(windows)]
 mod win;
 
@@ -141,24 +143,28 @@ pub async fn apply(client: &mut DaemonClient, command: Command) {
     }
 }
 
-/// Run the tray until rdmd stops or the user quits. Windows only.
+/// Run the tray until rdmd stops or the user quits. Windows and Linux.
 pub fn run(endpoint: IpcEndpoint) -> Result<(), String> {
     #[cfg(windows)]
     {
         win::run(endpoint)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        linux::run(endpoint)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = endpoint;
-        Err("the tray icon is only on Windows".to_string())
+        Err("the tray icon is only on Windows and Linux".to_string())
     }
 }
 
 /// Start the tray (`rdm tray`, with no console window) beside the daemon,
 /// for the usual pipe only: a daemon on a pipe of its own (tests, a second
-/// copy) gets no icon. Windows only.
+/// copy) gets no icon. Windows, and Linux with a desktop session (D-Bus).
 pub fn start_beside_daemon(endpoint: &IpcEndpoint) {
-    if !cfg!(windows) || *endpoint != IpcEndpoint::default_endpoint() {
+    if *endpoint != IpcEndpoint::default_endpoint() || !has_desktop() {
         return;
     }
     let Ok(exe) = std::env::current_exe() else {
@@ -180,6 +186,15 @@ pub fn start_beside_daemon(endpoint: &IpcEndpoint) {
     if let Err(e) = command.spawn() {
         tracing::warn!("could not start the tray icon: {e}");
     }
+}
+
+/// Whether there is a desktop to show a tray icon on: always on Windows; on
+/// Linux, a D-Bus session (none over SSH or on a server).
+fn has_desktop() -> bool {
+    if cfg!(windows) {
+        return true;
+    }
+    cfg!(target_os = "linux") && std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some()
 }
 
 #[cfg(test)]
