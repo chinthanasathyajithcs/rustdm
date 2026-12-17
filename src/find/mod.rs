@@ -124,6 +124,27 @@ pub struct FoundFiles {
     pub release: Option<github::Release>,
 }
 
+/// What a link probably is, by its address and words; a link named after a
+/// file only after its `#` is checked like a file.
+fn verdict(link: &PageLink) -> Verdict {
+    match judge_link(&link.url, &link.text) {
+        Verdict::Skip(SkipReason::Page) | Verdict::Maybe if link.name_hint.is_some() => {
+            Verdict::File
+        }
+        verdict => verdict,
+    }
+}
+
+/// What checking one link on the network gave.
+#[derive(Debug)]
+enum Answer {
+    Got(Box<Probe>),
+    /// A check only a real browser passes: the user opens it there.
+    BrowserCheck,
+    /// No answer, or one that says the link is dead.
+    Unreachable,
+}
+
 /// Find the files on the page at `page`.
 pub async fn find_files(client: &reqwest::Client, page: &Url) -> Result<FoundFiles, String> {
     find_files_except(client, page, |_| false).await
@@ -148,16 +169,19 @@ pub async fn find_files_except(
     let mut files: Vec<FoundFile> = Vec::new();
     // Links that open a page, each with whether it is named like a file.
     let mut pages: Vec<(PageLink, bool)> = Vec::new();
+    // Links only a real browser gets through: never opened here.
+    let mut for_browser = Vec::new();
     for (link, named_like_file, answer) in checked {
         match answer {
-            None => skipped.unreachable += 1,
-            Some(found) if found.is_web_page_type() || found.is_unwanted_web_page() => {
+            Answer::Unreachable => skipped.unreachable += 1,
+            Answer::BrowserCheck => for_browser.push(host_page(link)),
+            Answer::Got(found) if found.is_web_page_type() || found.is_unwanted_web_page() => {
                 pages.push((link, named_like_file));
             }
-            Some(found) => add_or_mirror(&mut files, found_file(&link, &found)),
+            Answer::Got(found) => add_or_mirror(&mut files, found_file(&link, &found)),
         }
     }
-    let host_pages = look_deeper(
+    let mut host_pages = look_deeper(
         client,
         pages,
         &checked_urls,
@@ -166,6 +190,7 @@ pub async fn find_files_except(
         &local,
     )
     .await;
+    host_pages.extend(for_browser);
     let grouped = parts::group(files, |file| file.name.as_str());
     let mut singles = grouped.singles;
     suggest::suggest(&mut singles, suggest::Computer::this());
@@ -193,12 +218,12 @@ fn worth_checking(
             skipped.local += 1;
             continue;
         }
-        match judge_link(&link.url, &link.text) {
+        match verdict(&link) {
             Verdict::Skip(SkipReason::Ad) => skipped.ads += 1,
             Verdict::Skip(SkipReason::Shortener) => skipped.shorteners += 1,
             Verdict::Skip(SkipReason::Page) => skipped.pages += 1,
             Verdict::File | Verdict::Maybe => {
-                let named_like_file = judge::file_name_in(&link.url).is_some();
+                let named_like_file = link.file_name().is_some();
                 candidates.push((link, named_like_file));
             }
         }
@@ -222,7 +247,7 @@ async fn look_deeper(
     // A page named after a file already found is about that file (its
     // statistics, its comments): neither opened nor listed.
     let (pages, about_known): (Vec<_>, Vec<_>) = pages.into_iter().partition(|(link, _)| {
-        judge::file_name_in(&link.url)
+        link.file_name()
             .is_none_or(|name| !files.iter().any(|f| f.name.eq_ignore_ascii_case(&name)))
     });
     skipped.pages += about_known.len();
@@ -249,16 +274,22 @@ async fn look_deeper(
             continue;
         }
         if named_like_file {
-            host_pages.push(HostPage {
-                name: judge::file_name_in(&link.url).unwrap_or_default(),
-                url: link.url.to_string(),
-                link_text: link.text,
-            });
+            host_pages.push(host_page(link));
         } else {
             skipped.not_files += 1;
         }
     }
     host_pages
+}
+
+/// A link the user opens in the browser, named after its file (or, with no
+/// file name, its words).
+fn host_page(link: PageLink) -> HostPage {
+    HostPage {
+        name: link.file_name().unwrap_or_else(|| link.text.clone()),
+        url: link.url.to_string(),
+        link_text: link.text,
+    }
 }
 
 /// The page's HTML, read up to `MAX_PAGE_BYTES`.
@@ -315,7 +346,7 @@ fn is_a_file(response: &reqwest::Response, page: &Url) -> bool {
 async fn check_all(
     client: &reqwest::Client,
     candidates: Vec<(PageLink, bool)>,
-) -> Vec<(PageLink, bool, Option<Probe>)> {
+) -> Vec<(PageLink, bool, Answer)> {
     let gate = Arc::new(Semaphore::new(CHECKS_AT_ONCE));
     let mut tasks = tokio::task::JoinSet::new();
     for (index, (link, named_like_file)) in candidates.into_iter().enumerate() {
@@ -323,10 +354,12 @@ async fn check_all(
         let gate = Arc::clone(&gate);
         tasks.spawn(async move {
             let _turn = gate.acquire_owned().await.ok();
-            let answer = tokio::time::timeout(CHECK_TIMEOUT, probe(&client, &link.url))
-                .await
-                .ok()
-                .and_then(Result::ok);
+            let answer = match tokio::time::timeout(CHECK_TIMEOUT, probe(&client, &link.url)).await
+            {
+                Ok(Ok(found)) => Answer::Got(Box::new(found)),
+                Ok(Err(crate::error::Error::BrowserCheck)) => Answer::BrowserCheck,
+                _ => Answer::Unreachable,
+            };
             (index, link, named_like_file, answer)
         });
     }

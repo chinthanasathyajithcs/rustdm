@@ -168,6 +168,9 @@ pub async fn probe_for(
             }
         };
 
+        if is_browser_check(response.headers()) {
+            return Err(Error::BrowserCheck);
+        }
         let status_code = response.status().as_u16();
         if status_code == 429 || status_code == 503 {
             attempt += 1;
@@ -266,6 +269,15 @@ pub async fn probe_for(
         content_disposition,
         content_type,
     })
+}
+
+/// Whether the answer is a check only a real browser passes: Cloudflare
+/// marks its "Just a moment…" pages with `cf-mitigated: challenge`.
+pub fn is_browser_check(headers: &reqwest::header::HeaderMap) -> bool {
+    headers
+        .get("cf-mitigated")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("challenge"))
 }
 
 #[cfg(test)]

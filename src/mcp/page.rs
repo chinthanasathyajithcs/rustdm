@@ -5,14 +5,15 @@ use super::answers::{at_most, count_text, size_text};
 use super::link::McpFailure;
 use super::tools::{answer, failed, RustdmServer};
 use crate::find::github::Release;
-use crate::find::{FileSet, FoundFile, FoundFiles, Skipped};
+use crate::find::{parts, FileSet, FoundFile, FoundFiles, HostPage, Skipped};
 use rmcp::model::CallToolResult;
 use rmcp::schemars::{self, JsonSchema};
 use serde::Deserialize;
 use serde_json::json;
 
 const NEXT_STEP: &str = "Show the user this list and ask which to download, offering the suggested ones (sets of parts, and the newest files for this computer). Then call download with those links (every part of a set) and `subfolder` set to the page's title.";
-const HOST_PAGE_HINT: &str = "These open a file host's page with its own wait or button, so rustdm can't fetch them; the user opens them in the browser, where the rustdm extension catches the download:";
+const HOST_PAGE_HINT: &str = "These open a page only the user's browser can use (a file host's wait or button, or a check for a real browser), so rustdm can't fetch them; the user opens them in the browser, where the rustdm extension catches the download:";
+const BROWSER_NEXT: &str = "rustdm can't fetch these itself. Show the user the list and ask them to open the pages in their browser and press each download button; the rustdm extension catches every file.";
 const CHECKED_HINT: &str = "Files with a published SHA-256 are checked when they finish if you pass it: call download with that one link and its `sha256`.";
 const NO_FILES_IN_RELEASE: &str = "This release has no files of its own (GitHub's source code archives aside). Tell the user, and offer the project page.";
 const NOTHING_FOUND: &str = "No downloadable files found on this page. If the files are behind a button, ask the user to press it in the browser, or to paste the direct links.";
@@ -65,18 +66,12 @@ pub fn page_text(found: &FoundFiles) -> String {
         ));
     }
     if !found.host_pages.is_empty() {
-        lines.push(HOST_PAGE_HINT.to_string());
-        lines.extend(at_most(
-            found
-                .host_pages
-                .iter()
-                .map(|p| format!("- {}: {}", p.name, p.url))
-                .collect(),
-        ));
+        lines.extend(host_page_lines(&found.host_pages));
     }
     lines.extend(skipped_text(&found.skipped));
     let next = match (count, &found.release) {
         (0, Some(_)) => NO_FILES_IN_RELEASE,
+        (0, None) if !found.host_pages.is_empty() => BROWSER_NEXT,
         (0, None) => NOTHING_FOUND,
         _ => NEXT_STEP,
     };
@@ -115,19 +110,49 @@ fn set_line(set: &FileSet) -> String {
         count_text(set.files.len(), "part"),
         size_text(set.size_bytes)
     );
-    match set.missing.as_slice() {
-        [] => {}
-        [one] => line.push_str(&format!("; part {one} is not on the page")),
-        many => {
-            let numbers: Vec<String> = many.iter().map(u32::to_string).collect();
-            line.push_str(&format!(
-                "; parts {} are not on the page",
-                numbers.join(", ")
-            ));
-        }
-    }
+    line.push_str(&missing_text(&set.missing));
     line.push_str(" (suggested: the whole set).");
     line
+}
+
+/// "; part 3 is not on the page", or nothing when none is missing.
+fn missing_text(missing: &[u32]) -> String {
+    match missing {
+        [] => String::new(),
+        [one] => format!("; part {one} is not on the page"),
+        many => {
+            let numbers: Vec<String> = many.iter().map(u32::to_string).collect();
+            format!("; parts {} are not on the page", numbers.join(", "))
+        }
+    }
+}
+
+/// The pages for the browser, numbered parts grouped into sets.
+fn host_page_lines(pages: &[HostPage]) -> Vec<String> {
+    let grouped = parts::group(pages.to_vec(), |p| p.name.as_str());
+    let mut lines = vec![HOST_PAGE_HINT.to_string()];
+    for set in grouped.sets {
+        lines.push(format!(
+            "Set {}: {}, each on a page for the browser{}.",
+            set.name,
+            count_text(set.pieces.len(), "part"),
+            missing_text(&set.missing)
+        ));
+        lines.extend(at_most(
+            set.pieces
+                .iter()
+                .map(|(_, p)| format!("- {}: {}", p.name, p.url))
+                .collect(),
+        ));
+    }
+    lines.extend(at_most(
+        grouped
+            .singles
+            .iter()
+            .map(|p| format!("- {}: {}", p.name, p.url))
+            .collect(),
+    ));
+    lines
 }
 
 /// "- manual.pdf, 2.1 MiB: https://… (also at https://…) · suggested: newest";
@@ -305,6 +330,29 @@ mod tests {
             text.contains(" · found on https://tools.example/download/7"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn parts_on_pages_for_the_browser_are_one_set_with_its_gaps() {
+        let mut found = page(Vec::new(), Vec::new());
+        for n in [1, 2, 4] {
+            found.host_pages.push(HostPage {
+                url: format!("https://host.example/f/{n}"),
+                name: format!("Big_Game.part{n:02}.rar"),
+                link_text: String::new(),
+            });
+        }
+        let text = page_text(&found);
+        assert!(
+            text.contains("Set Big_Game.part*.rar: 3 parts, each on a page for the browser; part 3 is not on the page."),
+            "{text}"
+        );
+        assert!(
+            text.contains("- Big_Game.part04.rar: https://host.example/f/4"),
+            "{text}"
+        );
+        assert!(text.contains(BROWSER_NEXT), "{text}");
+        assert!(!text.contains(NOTHING_FOUND), "{text}");
     }
 
     #[test]

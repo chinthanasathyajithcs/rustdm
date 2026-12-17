@@ -148,6 +148,16 @@ pub fn file_name_in(url: &Url) -> Option<String> {
         })
 }
 
+/// The file name after the `#` (`…/pz8s3hqei9jc#Game.part01.rar`), as
+/// some pastes write it; the browser never sends it, so it names the link.
+pub fn file_name_in_fragment(url: &Url) -> Option<String> {
+    let name = percent_encoding::percent_decode_str(url.fragment()?)
+        .decode_utf8_lossy()
+        .into_owned();
+    let name = name.trim();
+    (!name.contains('/') && name_ending(name).is_some()).then(|| name.to_string())
+}
+
 /// The ending of `name` when it is a known file ending or a numbered piece.
 fn name_ending(name: &str) -> Option<String> {
     let name = name.to_ascii_lowercase();
@@ -184,6 +194,24 @@ fn talks_about_downloads(url: &Url) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_after_the_hash_names_the_file() {
+        let url = |s: &str| Url::parse(s).unwrap();
+        assert_eq!(
+            file_name_in_fragment(&url("https://h.example/pz8s#Big_Game.part01.rar")).as_deref(),
+            Some("Big_Game.part01.rar")
+        );
+        assert_eq!(
+            file_name_in_fragment(&url("https://h.example/p#My%20Game.7z")).as_deref(),
+            Some("My Game.7z")
+        );
+        assert_eq!(
+            file_name_in_fragment(&url("https://h.example/p#comments")),
+            None
+        );
+        assert_eq!(file_name_in_fragment(&url("https://h.example/p")), None);
+    }
 
     #[test]
     fn a_page_link_that_offers_a_download_is_worth_a_look() {

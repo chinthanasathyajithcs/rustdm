@@ -8,6 +8,10 @@ pub enum Error {
     LinkExpired { status: u16 },
     #[error("the link opened a web page, not a file")]
     WebPage,
+    /// The site answered with a check that only a real browser passes
+    /// (Cloudflare's "Just a moment…"). rustdm doesn't try to get past it.
+    #[error("the site checks for a real browser first; open the link in your browser and download it there")]
+    BrowserCheck,
     /// Google or Dropbox answered with a page instead of the file. Shown to the
     /// user as it is.
     #[error("{0}")]
@@ -123,6 +127,7 @@ mod tests {
         assert!(Error::Protocol("status 500".into()).is_transient());
         assert!(!Error::FileChanged.is_transient());
         assert!(!Error::LinkExpired { status: 404 }.is_transient());
+        assert!(!Error::BrowserCheck.is_transient(), "waiting won't pass it");
         assert!(!Error::Cancelled.is_transient());
         assert!(!Error::WebPage.is_transient());
         assert!(!Error::CloudPage("no").is_transient());
