@@ -80,15 +80,17 @@ async fn pause_takes_effect_while_a_connection_is_stalled() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
+    // Ignoring the pause would wait out the 30 s stall timeout; a busy
+    // Windows runner once took just over 1 s to pause, so allow 5.
     let paused_at = Instant::now();
     cancel_tx.send(true).unwrap();
-    let outcome = tokio::time::timeout(Duration::from_secs(2), handle)
+    let outcome = tokio::time::timeout(Duration::from_secs(10), handle)
         .await
         .expect("pause was ignored while the connection was silent")
         .unwrap()
         .unwrap();
     assert!(matches!(outcome, Outcome::Paused { .. }), "{outcome:?}");
-    assert!(paused_at.elapsed() < Duration::from_secs(1));
+    assert!(paused_at.elapsed() < Duration::from_secs(5));
 }
 
 #[tokio::test]
