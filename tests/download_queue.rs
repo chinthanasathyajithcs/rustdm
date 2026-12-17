@@ -769,7 +769,9 @@ async fn the_overall_cap_is_shared_fairly_between_downloads() {
     // Fair is judged against what the three got together: a busy test machine
     // (Windows CI runs this file's tests side by side) may not reach the cap,
     // but the cap must still be split evenly. One shared bucket, the bug this
-    // guards against, gave about 1.85, 0.23 and 0.92 MiB/s here.
+    // guards against, gave about 1.85, 0.23 and 0.92 MiB/s here: shares
+    // from 0.27 to 1.85 times even. A busy Windows runner gave 0.66 to 1.22
+    // times even with the fix in place, so 0.6 to 1.4 tells the two apart.
     let total: f64 = rates.iter().sum();
     let even = total / rates.len() as f64;
     assert!(
@@ -778,7 +780,7 @@ async fn the_overall_cap_is_shared_fairly_between_downloads() {
     );
     for rate in &rates {
         assert!(
-            (even * 2.0 / 3.0..=even * 4.0 / 3.0).contains(rate),
+            (even * 0.6..=even * 1.4).contains(rate),
             "each should get about a third of {total:.2} MiB/s, got {rates:.2?} MiB/s"
         );
         assert!(
