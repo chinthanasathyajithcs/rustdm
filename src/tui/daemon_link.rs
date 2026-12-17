@@ -181,7 +181,23 @@ pub(crate) async fn perform(
         }
         Action::Pause(id) => conn.pause(id).await?,
         Action::Allow(id) => conn.allow(id).await?,
-        Action::Place(params) => conn.place(params.clone()).await?,
+        Action::Place {
+            params,
+            stop_asking,
+        } => {
+            let s = conn.place(params.clone()).await?;
+            if *stop_asking {
+                conn.set_defaults(crate::ipc::protocol::SetDefaultsParams {
+                    ask_where_to_save: Some(false),
+                    ..Default::default()
+                })
+                .await?;
+            }
+            return Ok(Outcome {
+                select: Some(s.id.clone()),
+                ..message(format!("Downloading {}", s.filename))
+            });
+        }
         Action::Resume(id) => conn.resume(id).await?,
         Action::Cancel { id, delete_files } => conn.cancel(id, *delete_files).await?,
         Action::SetSpeed {
@@ -246,9 +262,11 @@ pub(crate) async fn perform(
                 position_word(*position)
             )));
         }
-        Action::Quit | Action::OpenFolder(_) | Action::Claude(..) | Action::FindFiles(_) => {
-            return Ok(Outcome::default())
-        }
+        Action::Quit
+        | Action::OpenFolder(_)
+        | Action::Claude(..)
+        | Action::FindFiles(_)
+        | Action::BrowseFolder(_) => return Ok(Outcome::default()),
     };
     Ok(changed(&summary))
 }

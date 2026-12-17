@@ -177,14 +177,18 @@ async fn handle<S: Fn() -> io::Result<()>>(
             context,
             choice_id,
             page,
+            size,
         } => {
-            let params = add_params(
-                &url,
-                filename.as_deref(),
-                context.as_ref(),
-                choice_id.as_deref(),
-                page,
-            );
+            let params = AddDownloadParams {
+                size_hint: size,
+                ..add_params(
+                    &url,
+                    filename.as_deref(),
+                    context.as_ref(),
+                    choice_id.as_deref(),
+                    page,
+                )
+            };
             add(id, params, endpoint, spawn).await
         }
         HostRequest::LookUp { id, url, context } => look_up(id, url, context, endpoint).await,

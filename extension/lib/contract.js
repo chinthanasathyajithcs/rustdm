@@ -69,6 +69,8 @@ export function buildDownloadMessage({ id, item, cookies, userAgent }) {
   };
   const filename = safeFilename(item.filename);
   if (filename) message.filename = filename;
+  const size = item.totalBytes > 0 ? item.totalBytes : item.fileSize;
+  if (Number.isSafeInteger(size) && size > 0) message.size = size;
   return message;
 }
 

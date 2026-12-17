@@ -89,6 +89,14 @@ test('missing pieces are left out rather than sent empty', () => {
   });
 });
 
+test('the size the browser knows is sent for the Save box', () => {
+  const at = (item) => buildDownloadMessage({ id: 1, item, cookies: [], userAgent: 'UA/1' }).size;
+  assert.equal(at({ url: 'https://e.com/x', totalBytes: 6442450944 }), 6442450944);
+  assert.equal(at({ url: 'https://e.com/x', totalBytes: -1, fileSize: 2048 }), 2048);
+  assert.equal(at({ url: 'https://e.com/x', totalBytes: 0, fileSize: 0 }), undefined);
+  assert.equal(at({ url: 'https://e.com/x', totalBytes: -1, fileSize: -1 }), undefined);
+});
+
 test('a non-web referrer is not sent', () => {
   const message = buildDownloadMessage({
     id: 1,

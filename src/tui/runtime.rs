@@ -34,6 +34,7 @@ pub async fn run_app<B: Backend>(
     let (tick_tx, mut tick_rx) = mpsc::channel(256);
     let telemetry = tokio::spawn(listen_for_telemetry(endpoint.clone(), tick_tx));
     let (found_tx, mut found_rx) = mpsc::channel(4);
+    let (picked_tx, mut picked_rx) = mpsc::channel(1);
     let mut refresh_timer = tokio::time::interval(REFRESH_INTERVAL);
     // Load the list before the first frame, so it never starts empty and early
     // keys have a download to act on.
@@ -71,6 +72,7 @@ pub async fn run_app<B: Backend>(
                     Some(Action::FindFiles(url)) => {
                         find_in_background(endpoint.clone(), url, found_tx.clone());
                     }
+                    Some(Action::BrowseFolder(start)) => pick_in_background(start, picked_tx.clone()),
                     Some(action) => {
                         let result = perform(&mut client, &action).await;
                         let stopped = action == Action::StopDaemon && result.is_ok();
@@ -92,6 +94,7 @@ pub async fn run_app<B: Backend>(
             }
             Some(tick) = tick_rx.recv() => app.apply_tick(tick),
             Some((url, answer)) = found_rx.recv() => app.apply_found(&url, answer),
+            Some(answer) = picked_rx.recv() => app.apply_picked(answer),
             _ = refresh_timer.tick() => {
                 refresh(&mut client, endpoint, &mut app).await;
                 read_page(&mut client, endpoint, &mut app, &found_tx).await;
@@ -104,6 +107,15 @@ pub async fn run_app<B: Backend>(
     };
     telemetry.abort();
     result
+}
+
+/// The folder picker blocks until the user is done, so it runs on a thread
+/// of its own while the dashboard keeps drawing.
+fn pick_in_background(start: std::path::PathBuf, done: mpsc::Sender<crate::tui::state::Picked>) {
+    std::thread::spawn(move || {
+        let answer = crate::tui::folder_picker::pick_folder(&start, "Save the download in");
+        let _ = done.blocking_send(answer);
+    });
 }
 
 /// A page link added here opened a web page with no video: its failed

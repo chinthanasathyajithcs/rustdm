@@ -15,8 +15,14 @@ pub enum Action {
     Add(Vec<AddDownloadParams>),
     /// List the files the page at this link links to; runs in the background.
     FindFiles(String),
-    /// Start a browser download that waits for its folder, there.
-    Place(crate::ipc::protocol::PlaceParams),
+    /// Start a browser download that waits for its folder, there;
+    /// `stop_asking` turns "Ask where to save" off for the next ones.
+    Place {
+        params: crate::ipc::protocol::PlaceParams,
+        stop_asking: bool,
+    },
+    /// Open the system's folder picker, starting here; runs in the background.
+    BrowseFolder(std::path::PathBuf),
     /// Pick the quality (and folder and name) of a video waiting for one.
     ChooseQuality(ChooseQualityParams),
     Pause(String),
