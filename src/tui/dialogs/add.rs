@@ -900,9 +900,11 @@ mod tests {
                 mirrors: Vec::new(),
                 suggested: false,
                 why: None,
+                sha256: None,
             }],
             host_pages: Vec::new(),
             skipped: Default::default(),
+            release: None,
         }
     }
 

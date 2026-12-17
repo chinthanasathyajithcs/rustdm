@@ -28,6 +28,7 @@ fn hosts(server: &TestServer) -> CloudHosts {
         dropbox: server.url(),
         sign_in: "localhost".to_string(),
         limits: FolderLimits::default(),
+        ..CloudHosts::default()
     }
 }
 

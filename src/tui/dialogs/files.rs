@@ -36,6 +36,8 @@ pub struct FileRow {
     pub text: String,
     pub urls: Vec<String>,
     pub ticked: bool,
+    /// The SHA-256 the project publishes, for a single file.
+    pub sha256: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -203,10 +205,11 @@ impl FilesDialog {
             .rows
             .iter()
             .filter(|r| r.ticked)
-            .flat_map(|r| r.urls.iter())
-            .map(|url| AddDownloadParams {
+            .flat_map(|r| r.urls.iter().map(|url| (url, r.sha256.clone())))
+            .map(|(url, sha256)| AddDownloadParams {
                 url: url.clone(),
                 destination: Some(folder.clone()),
+                sha256,
                 ..Default::default()
             })
             .collect();
@@ -354,21 +357,27 @@ fn set_row(set: &FileSet) -> FileRow {
         text,
         urls: set.files.iter().map(|f| f.url.clone()).collect(),
         ticked: true,
+        sha256: None,
     }
 }
 
 /// "7z2606-x64.exe · 1.6 MiB · newest, Windows 64-bit": the reason it is
 /// suggested or not, or the site when there is none.
 fn file_row(file: &FoundFile) -> FileRow {
+    let mut text = format!(
+        "{} · {} · {}",
+        file.name,
+        size_or_blank(file.size_bytes),
+        file.why.as_deref().unwrap_or(&file.host)
+    );
+    if file.sha256.is_some() {
+        text.push_str(" · checked");
+    }
     FileRow {
-        text: format!(
-            "{} · {} · {}",
-            file.name,
-            size_or_blank(file.size_bytes),
-            file.why.as_deref().unwrap_or(&file.host)
-        ),
+        text,
         urls: vec![file.url.clone()],
         ticked: file.suggested,
+        sha256: file.sha256.clone(),
     }
 }
 
@@ -449,6 +458,7 @@ mod tests {
             mirrors: Vec::new(),
             suggested: false,
             why: None,
+            sha256: None,
         }
     }
 
@@ -480,6 +490,7 @@ mod tests {
                 not_files: 1,
                 ..Skipped::default()
             },
+            release: None,
         }
     }
 
@@ -558,6 +569,25 @@ mod tests {
             .iter()
             .all(|p| p.destination.as_deref() == Some(&*folder)));
         assert!(dialog.is_pending());
+    }
+
+    #[test]
+    fn a_file_with_a_published_hash_is_added_with_it() {
+        let hash = "f".repeat(64);
+        let mut found = found();
+        found.sets.clear();
+        found.files[0].sha256 = Some(hash.clone());
+        let mut dialog = FilesDialog::new(&found, Some(&defaults())).unwrap();
+        assert!(
+            dialog.rows()[0].text.ends_with(" · checked"),
+            "{:?}",
+            dialog.rows()
+        );
+        let result = dialog.handle_event(&key(KeyCode::Enter));
+        let DialogResult::Submit(Action::Add(params)) = result else {
+            panic!("{result:?}");
+        };
+        assert_eq!(params[0].sha256.as_deref(), Some(hash.as_str()));
     }
 
     #[test]

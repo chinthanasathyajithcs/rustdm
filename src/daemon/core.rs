@@ -129,15 +129,17 @@ struct NewDownload {
 
 const SHA256_FORMAT: &str = "sha256 must be 64 hex digits.";
 
-/// The SHA-256 an add carries, lower case: only an AI download may carry
-/// one, and only as 64 hex digits (spaces around and either case allowed).
+/// The SHA-256 an add carries, lower case: an AI's, or the user's from the
+/// dashboard or `rdm`, never the browser's; only as 64 hex digits (spaces
+/// around and either case allowed).
 fn checked_sha256(params: &AddDownloadParams) -> Result<Option<String>, RpcError> {
     let Some(raw) = &params.sha256 else {
         return Ok(None);
     };
-    if params.added_by != Some(AddedBy::Ai) {
+    // The page a browser download came from is not the project's word on its hash.
+    if params.added_by == Some(AddedBy::Browser) {
         return Err(RpcError::invalid_params(
-            "only a download an AI adds can carry a sha256",
+            "a browser download can't carry a sha256",
         ));
     }
     crate::tools::checksum::normalize_hash(raw)

@@ -191,6 +191,7 @@ mod tests {
             mirrors: Vec::new(),
             suggested: false,
             why: None,
+            sha256: None,
         };
         let found = crate::find::FoundFiles {
             page: "https://a.example/".to_string(),
@@ -199,6 +200,7 @@ mod tests {
             files: (0..20).map(file).collect(),
             host_pages: Vec::new(),
             skipped: Default::default(),
+            release: None,
         };
         files::FilesDialog::new(&found, None).unwrap()
     }

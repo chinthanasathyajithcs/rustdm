@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-const INSTRUCTIONS: &str = "rustdm downloads files for the user with its own fast engine (many connections, resume, retries). Use check_link when you are not sure what a link is, and find_files for a download page; never guess links. To do it later or slower, use start_at, schedule and speed. For a video, ask the user which quality unless they already said. Every answer gives each download's size, so tell the user when something is big. When rustdm can't reach a file, ask the user for a direct download link.";
+const INSTRUCTIONS: &str = "rustdm downloads files for the user with its own fast engine (many connections, resume, retries). Use check_link when you are not sure what a link is, and find_files for a download page or a GitHub project; never guess links. To do it later or slower, use start_at, schedule and speed. For a video, ask the user which quality unless they already said. Every answer gives each download's size, so tell the user when something is big. When rustdm can't reach a file, ask the user for a direct download link.";
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct LinkParam {
@@ -188,7 +188,7 @@ impl RustdmServer {
     }
 
     #[tool(
-        description = "Read a download page (a game, software or release page) and list the files it links to, without downloading: names, sizes, numbered parts grouped into sets with any missing part named, the same file on other servers, and file-host pages the user must open in the browser. Ads, link shorteners and ordinary pages are left out and counted. Show the user the list and download only what they pick.",
+        description = "Read a download page (a game, software or release page) and list the files it links to, without downloading: names, sizes, numbered parts grouped into sets with any missing part named, the same file on other servers, and file-host pages the user must open in the browser. Ads, link shorteners and ordinary pages are left out and counted. For the newest version of a program on GitHub, give its project link (https://github.com/owner/name): you get the newest release's files with the SHA-256 the project publishes. Show the user the list and download only what they pick.",
         annotations(read_only_hint = true)
     )]
     async fn find_files(

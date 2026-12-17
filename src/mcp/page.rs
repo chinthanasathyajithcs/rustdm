@@ -4,6 +4,7 @@
 use super::answers::{at_most, count_text, size_text};
 use super::link::McpFailure;
 use super::tools::{answer, failed, RustdmServer};
+use crate::find::github::Release;
 use crate::find::{FileSet, FoundFile, FoundFiles, Skipped};
 use rmcp::model::CallToolResult;
 use rmcp::schemars::{self, JsonSchema};
@@ -12,6 +13,8 @@ use serde_json::json;
 
 const NEXT_STEP: &str = "Show the user this list and ask which to download, offering the suggested ones (sets of parts, and the newest files for this computer). Then call download with those links (every part of a set) and `subfolder` set to the page's title.";
 const HOST_PAGE_HINT: &str = "These open a file host's page with its own wait or button, so rustdm can't fetch them; the user opens them in the browser, where the rustdm extension catches the download:";
+const CHECKED_HINT: &str = "Files with a published SHA-256 are checked when they finish if you pass it: call download with that one link and its `sha256`.";
+const NO_FILES_IN_RELEASE: &str = "This release has no files of its own (GitHub's source code archives aside). Tell the user, and offer the project page.";
 const NOTHING_FOUND: &str = "No downloadable files found on this page. If the files are behind a button, ask the user to press it in the browser, or to paste the direct links.";
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -40,6 +43,7 @@ pub fn page_text(found: &FoundFiles) -> String {
     let title = found.title.as_deref().unwrap_or("Untitled page");
     let count = found.sets.iter().map(|s| s.files.len()).sum::<usize>() + found.files.len();
     let mut lines = vec![format!("\"{title}\": {}.", count_text(count, "file"))];
+    lines.extend(found.release.as_ref().map(release_line));
     for set in &found.sets {
         lines.push(set_line(set));
         lines.extend(at_most(
@@ -71,8 +75,36 @@ pub fn page_text(found: &FoundFiles) -> String {
         ));
     }
     lines.extend(skipped_text(&found.skipped));
-    lines.push(if count == 0 { NOTHING_FOUND } else { NEXT_STEP }.to_string());
+    let next = match (count, &found.release) {
+        (0, Some(_)) => NO_FILES_IN_RELEASE,
+        (0, None) => NOTHING_FOUND,
+        _ => NEXT_STEP,
+    };
+    lines.push(next.to_string());
+    let checked = found.files.iter().any(|f| f.sha256.is_some());
+    if checked {
+        lines.push(CHECKED_HINT.to_string());
+    }
     lines.join("\n")
+}
+
+/// "Newest release of BurntSushi/ripgrep: 14.1.1 ("ripgrep 14.1.1"), published 2024-09-08."
+fn release_line(r: &Release) -> String {
+    let which = match (r.latest, r.prerelease) {
+        (true, false) => "Newest release",
+        (true, true) => "Newest release (a test version; there is no full release yet)",
+        (false, false) => "Release",
+        (false, true) => "Release (a test version)",
+    };
+    let mut line = format!("{which} of {}: {}", r.project, r.version);
+    if let Some(name) = &r.name {
+        line.push_str(&format!(" (\"{name}\")"));
+    }
+    if let Some(date) = &r.published {
+        line.push_str(&format!(", published {date}"));
+    }
+    line.push('.');
+    line
 }
 
 /// "Set game.part*.rar: 4 parts, 3.9 GiB in all; part 3 is not on the page."
@@ -109,6 +141,9 @@ fn file_line(file: &FoundFile, marked: bool) -> String {
     );
     if !file.mirrors.is_empty() {
         line.push_str(&format!(" (also at {})", file.mirrors.join(", ")));
+    }
+    if let Some(hash) = &file.sha256 {
+        line.push_str(&format!(" · sha256 {hash}"));
     }
     if marked {
         let why = file.why.as_deref().unwrap_or("");
@@ -175,6 +210,7 @@ mod tests {
             mirrors: Vec::new(),
             suggested: false,
             why: None,
+            sha256: None,
         }
     }
 
@@ -186,6 +222,7 @@ mod tests {
             files,
             host_pages: Vec::new(),
             skipped: Skipped::default(),
+            release: None,
         }
     }
 
@@ -273,5 +310,31 @@ mod tests {
             "{text}"
         );
         assert!(text.ends_with(NOTHING_FOUND), "{text}");
+    }
+
+    #[test]
+    fn a_release_says_its_version_and_the_published_hashes() {
+        let hash = "e".repeat(64);
+        let mut tool = file("tool.zip", Some(2048));
+        tool.sha256 = Some(hash.clone());
+        let mut found = page(Vec::new(), vec![tool]);
+        found.release = Some(Release {
+            project: "me/tool".to_string(),
+            version: "v1.2".to_string(),
+            name: Some("Tool 1.2".to_string()),
+            published: Some("2026-12-01".to_string()),
+            prerelease: false,
+            latest: true,
+        });
+        let text = page_text(&found);
+        assert!(
+            text.contains("Newest release of me/tool: v1.2 (\"Tool 1.2\"), published 2026-12-01."),
+            "{text}"
+        );
+        assert!(text.contains(&format!("· sha256 {hash}")), "{text}");
+        assert!(text.ends_with(CHECKED_HINT), "{text}");
+
+        found.files.clear();
+        assert!(page_text(&found).ends_with(NO_FILES_IN_RELEASE));
     }
 }

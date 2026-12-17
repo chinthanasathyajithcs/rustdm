@@ -584,17 +584,27 @@ async fn a_sha256_that_is_not_64_hex_digits_is_refused() {
 }
 
 #[tokio::test]
-async fn only_an_ai_download_takes_a_sha256() {
+async fn a_browser_download_takes_no_sha256_and_the_users_own_does() {
     let s = setup();
-    let params = AddDownloadParams {
+    let with_hash = |url: &str, added_by| AddDownloadParams {
         sha256: Some(HASH.to_string()),
-        ..add_params(
-            "https://example.com/a.bin",
-            Some(s.folder.path().to_path_buf()),
-        )
+        added_by,
+        ..add_params(url, Some(s.folder.path().to_path_buf()))
     };
-    let err = s.core.add_download(params).unwrap_err();
+    let err = s
+        .core
+        .add_download(with_hash(
+            "https://example.com/a.bin",
+            Some(AddedBy::Browser),
+        ))
+        .unwrap_err();
     assert_eq!(err.code, CODE_INVALID_PARAMS);
+    // From the dashboard's file list (N1e): the project's published hash.
+    let mine = s
+        .core
+        .add_download(with_hash("https://example.com/b.bin", None))
+        .unwrap();
+    assert_eq!(mine.added_by, None);
 }
 
 const BODY_LEN: u64 = 64 * 1024;
