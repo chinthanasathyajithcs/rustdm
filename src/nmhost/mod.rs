@@ -5,6 +5,7 @@ pub mod frame;
 pub mod install;
 pub mod message;
 pub mod origin;
+mod panel;
 #[cfg(windows)]
 mod registry;
 pub mod relay;

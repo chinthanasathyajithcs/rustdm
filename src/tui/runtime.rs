@@ -88,6 +88,9 @@ pub async fn run_app<B: Backend>(
                         }
                         refresh(&mut client, endpoint, &mut app).await;
                         read_page(&mut client, endpoint, &mut app, &found_tx).await;
+                        if let Some(url) = app.start_page_ask() {
+                            find_in_background(endpoint.clone(), url, found_tx.clone());
+                        }
                     }
                     None => {}
                 }
@@ -98,6 +101,9 @@ pub async fn run_app<B: Backend>(
             _ = refresh_timer.tick() => {
                 refresh(&mut client, endpoint, &mut app).await;
                 read_page(&mut client, endpoint, &mut app, &found_tx).await;
+                if let Some(url) = app.start_page_ask() {
+                    find_in_background(endpoint.clone(), url, found_tx.clone());
+                }
                 if app.screen == Screen::Logs {
                     logs::reload(&mut app);
                 }

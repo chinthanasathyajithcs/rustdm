@@ -115,6 +115,12 @@ pub(crate) async fn refresh(
             }
             app.connected = true;
             app.refresh_downloads(list);
+            // A page the browser's panel sent; an older rdmd has none to give.
+            if let Ok(asked) = conn.call::<serde_json::Value>("ui.take_page", None).await {
+                if let Some(url) = asked["url"].as_str() {
+                    app.page_ask = Some(url.to_string());
+                }
+            }
             if std::mem::take(&mut app.wants_front) {
                 crate::tui::window::bring_to_front();
             }

@@ -220,6 +220,8 @@ pub struct App {
     pub asked_folders: HashSet<String>,
     /// The window should come forward: a browser download waits for the user.
     pub wants_front: bool,
+    /// A page the browser's panel asked to find files on, not yet shown.
+    pub page_ask: Option<String>,
     /// Index of the first visible table row.
     pub table_offset: usize,
     pub notice: Option<Notice>,
@@ -265,6 +267,7 @@ impl Default for App {
             pages_read: HashSet::new(),
             asked_folders: HashSet::new(),
             wants_front: false,
+            page_ask: None,
             table_offset: 0,
             notice: None,
             claude: Vec::new(),
@@ -403,6 +406,20 @@ impl App {
         self.selected = Some(d.id.clone());
         self.dialogs.push(Dialog::Save(Box::new(dialog)));
         self.wants_front = true;
+    }
+
+    /// The browser's panel asked for a page's files: open Add already
+    /// reading it, once no other dialog is open. Returns the page to read.
+    pub fn start_page_ask(&mut self) -> Option<String> {
+        if !self.dialogs.is_empty() || self.help_open || self.page_ask.is_none() {
+            return None;
+        }
+        let url = self.page_ask.take()?;
+        self.screen = Screen::Downloads;
+        let dialog = AddDialog::reading(&url, self.defaults.as_ref());
+        self.dialogs.push(Dialog::Add(Box::new(dialog)));
+        crate::tui::window::bring_to_front();
+        Some(url)
     }
 
     /// The folder picker answered: it goes to the "Save this download" box
@@ -844,6 +861,29 @@ pub(crate) mod test_support {
 mod tests {
     use super::test_support::*;
     use super::*;
+
+    #[test]
+    fn a_page_from_the_browser_opens_add_reading_it_when_nothing_else_is_open() {
+        let mut app = App::default();
+        assert_eq!(app.start_page_ask(), None);
+        app.page_ask = Some("https://a.example/post".into());
+        app.dialogs
+            .push(Dialog::Add(Box::new(AddDialog::new(None, None))));
+        // Not over another dialog: it waits.
+        assert_eq!(app.start_page_ask(), None);
+        app.dialogs.clear();
+        app.screen = Screen::Settings;
+        assert_eq!(
+            app.start_page_ask().as_deref(),
+            Some("https://a.example/post")
+        );
+        assert_eq!(app.screen, Screen::Downloads);
+        match app.dialogs.as_slice() {
+            [Dialog::Add(d)] => assert_eq!(d.finding(), Some("https://a.example/post")),
+            other => panic!("expected Add reading the page, got {}", other.len()),
+        }
+        assert_eq!(app.page_ask, None);
+    }
 
     #[test]
     fn downloads_keep_the_daemon_queue_order_and_the_first_is_selected() {

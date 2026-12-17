@@ -54,6 +54,22 @@ enum WireRequest {
         download_id: String,
         choice_id: String,
     },
+    List {
+        id: u64,
+    },
+    PauseAll {
+        id: u64,
+    },
+    ResumeAll {
+        id: u64,
+    },
+    Open {
+        id: u64,
+    },
+    FindFiles {
+        id: u64,
+        url: String,
+    },
 }
 
 /// A checked request. The context is already the daemon's own type, so its
@@ -91,6 +107,27 @@ pub enum HostRequest {
         id: u64,
         download_id: String,
         choice_id: String,
+    },
+    /// The browser's own downloads that are not done (N6 panel).
+    List {
+        id: u64,
+    },
+    /// Pause every one of the browser's running downloads.
+    PauseAll {
+        id: u64,
+    },
+    /// Resume every one of the browser's paused downloads.
+    ResumeAll {
+        id: u64,
+    },
+    /// Open the dashboard, or bring it to the front.
+    Open {
+        id: u64,
+    },
+    /// Show the files a page links to in the dashboard.
+    FindFiles {
+        id: u64,
+        url: String,
     },
 }
 
@@ -157,6 +194,14 @@ impl HostRequest {
                     choice_id,
                 })
             }
+            WireRequest::List { id } => Ok(Self::List { id }),
+            WireRequest::PauseAll { id } => Ok(Self::PauseAll { id }),
+            WireRequest::ResumeAll { id } => Ok(Self::ResumeAll { id }),
+            WireRequest::Open { id } => Ok(Self::Open { id }),
+            WireRequest::FindFiles { id, url } => {
+                check_add(&url, None, None).map_err(|m| (Some(id), m))?;
+                Ok(Self::FindFiles { id, url })
+            }
         }
     }
 
@@ -166,7 +211,12 @@ impl HostRequest {
             | Self::Add { id, .. }
             | Self::LookUp { id, .. }
             | Self::Status { id, .. }
-            | Self::ChooseQuality { id, .. } => *id,
+            | Self::ChooseQuality { id, .. }
+            | Self::List { id }
+            | Self::PauseAll { id }
+            | Self::ResumeAll { id }
+            | Self::Open { id }
+            | Self::FindFiles { id, .. } => *id,
         }
     }
 }

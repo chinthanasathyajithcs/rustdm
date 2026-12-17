@@ -13,6 +13,7 @@ mod hover_lookup;
 pub mod launch;
 mod link_check;
 pub mod log;
+mod page_asks;
 mod page_files;
 mod place;
 pub mod queue_order;
