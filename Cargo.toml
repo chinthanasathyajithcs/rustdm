@@ -25,9 +25,15 @@ testing = ["dep:tempfile"]
 
 [dependencies]
 aes = "0.8"
+# PrivateBin pastes (find::privatebin): AES-256-GCM with a 16-byte nonce,
+# which ring's AES-GCM does not take.
+aes-gcm = { version = "0.10.3", default-features = false, features = ["aes", "alloc"] }
+base64 = "0.22"
 cbc = { version = "0.1", features = ["alloc"] }
 clap = { version = "4.5", features = ["derive"] }
 fastrand = "2.3"
+# Same backend as zip's deflate (already built): PrivateBin pastes are raw deflate.
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 jiff = { version = "1.0.3", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform"] }
 percent-encoding = "2.3"
 ratatui = "0.30.2"

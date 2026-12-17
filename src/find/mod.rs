@@ -9,6 +9,7 @@ pub mod github;
 pub mod judge;
 pub mod links;
 pub mod parts;
+pub mod privatebin;
 pub mod suggest;
 
 use crate::probe::{probe, Probe};
@@ -158,6 +159,22 @@ pub async fn find_files_except(
     page: &Url,
     local: impl Fn(&Url) -> bool,
 ) -> Result<FoundFiles, String> {
+    if privatebin::is_paste_link(page) {
+        match privatebin::read_paste(client, page).await {
+            Ok(paste) => {
+                let mut seen = privatebin::paste_page(page, &paste);
+                if paste.burn_after_reading {
+                    seen.title = seen.title.map(|t| {
+                        format!("{t} (it deletes itself once read: this was its only read)")
+                    });
+                }
+                let links = links::seen_links(page, &seen);
+                return Ok(find_in_links(client, page, links, local).await);
+            }
+            Err(privatebin::PasteError::Failed(why)) => return Err(why),
+            Err(privatebin::PasteError::NotAPaste) => {} // an ordinary page
+        }
+    }
     let html = fetch_page(client, page).await?;
     // Parsed and dropped here: a parsed page can't be held across an await.
     let links = page_links(&html, page);
