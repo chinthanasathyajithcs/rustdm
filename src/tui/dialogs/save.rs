@@ -413,11 +413,18 @@ mod tests {
     use super::*;
     use crate::ipc::protocol::{AddedBy, DownloadStatus, WaitReason};
 
+    /// A full path on this system, as the box only takes full paths.
+    const DIR: &str = if cfg!(windows) {
+        r"C:\Users\me\Downloads"
+    } else {
+        "/home/me/Downloads"
+    };
+
     fn waiting() -> DownloadSummary {
         DownloadSummary {
             id: "dl_7".into(),
             url: "https://www.releases.example/u.iso".into(),
-            destination: PathBuf::from("/home/me/Downloads"),
+            destination: PathBuf::from(DIR),
             filename: "u.iso".into(),
             status: DownloadStatus::Waiting,
             total_bytes: Some(6 << 30),
@@ -458,7 +465,7 @@ mod tests {
                 stop_asking,
             }) => {
                 assert_eq!(params.id, "dl_7");
-                assert_eq!(params.folder, PathBuf::from("/home/me/Downloads"));
+                assert_eq!(params.folder, PathBuf::from(DIR));
                 assert_eq!(params.filename.as_deref(), Some("u.iso-new"));
                 assert!(!stop_asking);
             }
@@ -485,7 +492,7 @@ mod tests {
         let mut d = SaveDialog::new(&waiting());
         assert_eq!(
             d.handle_event(&ctrl('b')),
-            DialogResult::Submit(Action::BrowseFolder(PathBuf::from("/home/me/Downloads")))
+            DialogResult::Submit(Action::BrowseFolder(PathBuf::from(DIR)))
         );
         // Keys wait while the picker is open.
         assert_eq!(d.handle_event(&key(KeyCode::Enter)), DialogResult::Used);
