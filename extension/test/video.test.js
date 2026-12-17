@@ -127,8 +127,20 @@ test('moving to another page clears the list, a fragment change does not', async
 
 test('the stream listener is added once, again after the grant arrives', async () => {
   const { chrome } = install();
+  await settle();
   chrome.permissions.onAdded.fire({ origins: ['<all_urls>'] });
+  await settle();
   assert.equal(chrome.webRequest.onHeadersReceived.listeners.length, 1);
+});
+
+test('without the all-sites grant no stream listener is added, so Chrome has nothing to warn about', async () => {
+  const { chrome } = install({ granted: false });
+  await settle();
+  assert.equal(chrome.webRequest.onHeadersReceived.listeners.length, 0);
+  chrome.state.granted = true;
+  chrome.permissions.onAdded.fire({ origins: ['<all_urls>'] });
+  await settle();
+  assert.equal(chrome.webRequest.onHeadersReceived.listeners.length, 1, 'added once granted');
 });
 
 const nativeAdds = (chrome) => chrome.state.log.filter((e) => e[0] === 'native').map((e) => e[1]);
@@ -416,6 +428,7 @@ test('the bar switch alone is off: nothing registered at start', async () => {
 
 test('only media, script and other responses reach the worker', async () => {
   const { chrome } = install();
+  await settle(); // added after the grant is checked
   const [[filter, extra]] = chrome.webRequest.onHeadersReceived.options;
   assert.deepEqual(filter, { urls: ['<all_urls>'], types: ['media', 'xmlhttprequest', 'other'] });
   assert.deepEqual(extra, ['responseHeaders']);

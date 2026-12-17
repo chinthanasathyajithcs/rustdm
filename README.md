@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/platform-Windows-0f3a5f?style=flat-square&labelColor=081634" alt="Platform: Windows">
+  <img src="https://img.shields.io/badge/platform-Windows%20%C2%B7%20Linux-0f3a5f?style=flat-square&labelColor=081634" alt="Platform: Windows and Linux">
   <img src="https://img.shields.io/badge/written%20in-Rust-0f3a5f?style=flat-square&labelColor=081634" alt="Written in Rust">
   <img src="https://img.shields.io/badge/MCP-server%20built%20in-0f3a5f?style=flat-square&labelColor=081634" alt="MCP server built in">
   <img src="https://img.shields.io/badge/license-GPL--3.0-0f3a5f?style=flat-square&labelColor=081634" alt="License: GPL-3.0">
@@ -46,7 +46,7 @@ Written in Rust, rustdm splits large files across up to 16 connections and picks
 <td valign="top"><img src="docs/images/icons/queue.png" width="40"><br><b>A queue in the background</b><br>Downloads keep going when the window closes. Set how many run at once, cap the speed, sort files by type.</td>
 </tr>
 <tr>
-<td valign="top"><img src="docs/images/icons/tray.png" width="40"><br><b>Tray icon and notifications</b><br>See what is downloading, pause or resume everything, and get a Windows notification when a download finishes or fails.</td>
+<td valign="top"><img src="docs/images/icons/tray.png" width="40"><br><b>Tray icon and notifications</b><br>See what is downloading, pause or resume everything, and get a notification when a download finishes or fails.</td>
 <td valign="top"><img src="docs/images/icons/update.png" width="40"><br><b>Stays up to date</b><br>A daily check for a new version. <code>rdm update</code> installs it and <code>rdm update --undo</code> goes back.</td>
 </tr>
 </table>
@@ -64,13 +64,29 @@ Run `rdm mcp install` once (the setup can do it for you), restart your AI app, a
 - Turn on **Ask before AI downloads** in Settings to OK every AI download yourself.
 - The **Logs** screen shows what each app did, and when.
 
+Give your AI app a download page and rustdm lists the files on it before anything is downloaded: numbered parts grouped, a missing part named, ads and link shorteners left out, and a "Download" button page looked behind. Parts that only your browser can open (a file host's button or browser check) open there as tabs, a few at a time: you press each site's download button and rustdm catches every part into one folder. `rdm find <page>` shows the same list in a terminal.
+
 ## Install
+
+### Windows
 
 1. Download `rustdm-setup-<version>.exe` from the [Releases](https://github.com/chinthanasathyajithcs/rustdm/releases) page and run it. It asks whether to install for everyone on this PC (into Program Files, with one administrator prompt) or just for you (no administrator rights needed).
 2. Pick what it sets up: shortcuts, the connection to Chrome and Edge, the AI apps it finds, and starting rustdm in the background.
 3. To catch browser downloads, open `chrome://extensions` (or `edge://extensions`), turn on **Developer mode**, choose **Load unpacked**, and pick the `extension` folder inside the install folder.
 
 To remove rustdm, uninstall it from Windows' **Apps** settings. It asks whether to delete your queue and settings in `%LOCALAPPDATA%\rustdm` too; the files you downloaded always stay.
+
+### Linux
+
+1. Download the package for your system from the [Releases](https://github.com/chinthanasathyajithcs/rustdm/releases) page and install it:
+   ```text
+   sudo apt install ./rustdm_<version>_amd64.deb     # Ubuntu, Debian, Linux Mint
+   sudo dnf install ./rustdm-<version>.x86_64.rpm    # Fedora
+   ```
+2. The package connects rustdm to Chrome, Chromium and Edge. To catch browser downloads, open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked**, and pick `/usr/share/rustdm/extension`.
+3. Run `rdm mcp install` to set up your AI apps.
+
+rustdm starts in the background when you log in, with a tray icon on desktops that show one (KDE, Xfce, Cinnamon, and GNOME with the AppIndicator extension). Open the dashboard from your app menu; it runs in a terminal. To remove rustdm, run `sudo apt remove rustdm` or `sudo dnf remove rustdm`; your queue and settings stay in `~/.local/state/rustdm` until you delete them.
 
 ## Using it
 
@@ -102,15 +118,13 @@ rdm update --check
 
 | | What's coming |
 |---|---|
-| <img src="https://img.shields.io/badge/next-5eead4?style=flat-square" alt="Next"> | **First release, v0.1**: the setup file on the Releases page |
+| <img src="https://img.shields.io/badge/next-5eead4?style=flat-square" alt="Next"> | **First release, v0.1**: the Windows setup and the Linux packages on the Releases page |
 | <img src="https://img.shields.io/badge/next-5eead4?style=flat-square" alt="Next"> | **A desktop window** with the list, details and piece map; the terminal dashboard stays |
 | <img src="https://img.shields.io/badge/next-5eead4?style=flat-square" alt="Next"> | **Firefox** extension |
 | <img src="https://img.shields.io/badge/later-67e8f9?style=flat-square" alt="Later"> | **Torrents**: magnet links and `.torrent` files |
 | <img src="https://img.shields.io/badge/later-67e8f9?style=flat-square" alt="Later"> | **More video**: playlists and channels, subtitles and thumbnails, picking a dubbed sound track |
 | <img src="https://img.shields.io/badge/later-67e8f9?style=flat-square" alt="Later"> | **Smarter resume**: keep half-finished pieces across a pause |
 | <img src="https://img.shields.io/badge/not%20planned-3a4a5f?style=flat-square" alt="Not planned"> | DRM-protected video (Netflix, Spotify and the like), live streams, FTP |
-
-Today rustdm is Windows first: the engine, the background program and the dashboard also build on Linux, but the setup, the tray and the browser connection are Windows only.
 
 <details>
 <summary><b>More pictures</b></summary>
