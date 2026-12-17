@@ -830,9 +830,35 @@ mod tests {
             matches!(app.dialogs.last(), Some(Dialog::Add(_))),
             "another page's answer"
         );
-        app.apply_found("https://a.example/post", Ok(found_files()));
+        assert_eq!(
+            app.apply_found("https://a.example/post", Ok(found_files())),
+            None
+        );
         assert_eq!(app.dialogs.len(), 1);
         assert!(matches!(app.dialogs.last(), Some(Dialog::Files(_))));
+    }
+
+    #[test]
+    fn a_page_of_parts_only_the_browser_can_open_prepares_them_as_tabs() {
+        let mut parts = found_files();
+        parts.files.clear();
+        parts.host_pages = (1..=2)
+            .map(|n| crate::find::HostPage {
+                url: format!("https://h.example/f/{n}"),
+                name: format!("G.part{n:02}.rar"),
+                link_text: String::new(),
+            })
+            .collect();
+        let mut app = App::default();
+        let mut add = AddDialog::new(Some(&defaults()), Some("https://a.example/post"));
+        add.handle_event(&ctrl_f());
+        app.dialogs.push(Dialog::Add(Box::new(add)));
+        let next = app.apply_found("https://a.example/post", Ok(parts));
+        assert_eq!(
+            next,
+            Some(Action::OpenParts("https://a.example/post".to_string()))
+        );
+        assert!(app.dialogs.is_empty(), "the Add box closes");
     }
 
     #[test]

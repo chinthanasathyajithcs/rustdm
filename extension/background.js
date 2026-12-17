@@ -2,6 +2,7 @@
 
 import { buildDownloadMessage, buildMenuMessage, dedupeCookies, isWebUrl } from './lib/contract.js';
 import { describeError, request } from './lib/native.js';
+import { pageKey, recordFor, wantFor, withRecord, withoutTab } from './lib/parts.js';
 import { recordPost, shouldTakeOver } from './lib/takeover.js';
 import { PAGE_MENU_ID, installVideo } from './video.js';
 
@@ -87,6 +88,75 @@ function messageId() {
 
 const handedOff = (reply) => reply.ok || reply.error?.kind === 'duplicate';
 
+// Parts opened as tabs (N1f B): which tab shows which part page, in
+// session storage. Changes go one after another so two catches at once
+// don't overwrite each other.
+const PART_TABS = 'partTabs';
+let partsTurn = Promise.resolve();
+function inPartsTurn(work) {
+  const result = partsTurn.then(work, work);
+  partsTurn = result.catch(() => {});
+  return result;
+}
+
+async function partRecords() {
+  const stored = await chrome.storage.session.get({ [PART_TABS]: [] }).catch(() => ({}));
+  return Array.isArray(stored[PART_TABS]) ? stored[PART_TABS] : [];
+}
+
+async function savePartRecords(records) {
+  await chrome.storage.session.set({ [PART_TABS]: records }).catch(() => {});
+}
+
+// Open the next part pages of `list` as tabs, a few at a time. The first tab
+// comes to the front when none of the list's tabs is open.
+function openParts(list) {
+  return inPartsTurn(async () => {
+    const records = await partRecords();
+    const want = wantFor(records, list);
+    if (want === 0) return { ok: true, opened: 0 };
+    const reply = await request({ type: 'parts_next', id: messageId(), list, want }, { send });
+    if (!reply.ok) return reply;
+    const pages = Array.isArray(reply.result?.pages) ? reply.result.pages : [];
+    let next = records;
+    const noneOpen = !records.some((r) => r.list === list);
+    for (const [i, page] of pages.entries()) {
+      const tab = await chrome.tabs.create({ url: page, active: noneOpen && i === 0 });
+      next = withRecord(next, { tabId: tab.id, list, page: pageKey(page) });
+    }
+    await savePartRecords(next);
+    return { ok: true, opened: pages.length };
+  });
+}
+
+// The part tab a download came from, if any.
+async function partFor(item) {
+  const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
+  return recordFor(await partRecords(), item.referrer, active?.id);
+}
+
+// A part was caught: close its tab and open the next page of its list.
+async function partCaught(part) {
+  await inPartsTurn(async () => {
+    await savePartRecords(withoutTab(await partRecords(), part.tabId));
+  });
+  await chrome.tabs.remove(part.tabId).catch(() => {});
+  await openParts(part.list);
+}
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  void inPartsTurn(async () => savePartRecords(withoutTab(await partRecords(), tabId)));
+});
+
+chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if (message?.type !== 'open_parts' || sender?.id !== chrome.runtime.id) return false;
+  if (typeof message.list !== 'string') return false;
+  openParts(message.list).then(respond, (error) =>
+    respond({ ok: false, error: { kind: 'internal', message: String(error?.message ?? error) } }),
+  );
+  return true;
+});
+
 // Hold the download (the browser keeps writing it) until rustdm has it or fails.
 async function handleDownload(item, suggest) {
   let suggested = false;
@@ -104,12 +174,14 @@ async function handleDownload(item, suggest) {
     if (!decision.take) return;
 
     const cookies = await collectCookies([item.url, item.finalUrl]);
+    const part = await partFor(item);
     const message = buildDownloadMessage({
       id: messageId(),
       item,
       cookies,
       userAgent: navigator.userAgent,
     });
+    if (part) message.parts_page = part.page;
     const reply = await request(message, { send });
     if (!handedOff(reply)) {
       await showFailure(reply.error);
@@ -126,6 +198,7 @@ async function handleDownload(item, suggest) {
     release(); // after cancel, so the browser does not start writing the file
     await chrome.downloads.erase({ id: item.id }).catch(() => {});
     await flashOk();
+    if (part && reply.ok) await partCaught(part);
   } catch (error) {
     await showFailure({ kind: 'internal', message: String(error?.message ?? error) }).catch(() => {});
   } finally {

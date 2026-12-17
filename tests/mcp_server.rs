@@ -568,7 +568,7 @@ async fn wait_done(core: &DaemonCore, id: &str) {
 }
 
 #[tokio::test]
-async fn there_are_exactly_sixteen_actions_and_none_opens_files() {
+async fn there_are_exactly_seventeen_actions_and_none_opens_files() {
     let w = world().await;
     let mut names: Vec<String> = w
         .claude
@@ -590,6 +590,7 @@ async fn there_are_exactly_sixteen_actions_and_none_opens_files() {
             "find_files",
             "list",
             "move_first",
+            "open_in_browser",
             "pause",
             "refresh_link",
             "resume",

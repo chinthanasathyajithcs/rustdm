@@ -15,6 +15,9 @@ pub enum Action {
     Add(Vec<AddDownloadParams>),
     /// List the files the page at this link links to; runs in the background.
     FindFiles(String),
+    /// Get the pages for the browser that the page at this link gave ready
+    /// to open as tabs from the extension (N1f B).
+    OpenParts(String),
     /// Start a browser download that waits for its folder, there;
     /// `stop_asking` turns "Ask where to save" off for the next ones.
     Place {

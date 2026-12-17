@@ -497,6 +497,55 @@ pub struct AddDownloadParams {
     /// Unix seconds: wait in the queue until then (N1d).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_at: Option<u64>,
+    /// From the browser: the part page (opened as a tab for a parts list)
+    /// the download came from. rdmd checks it against its lists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parts_page: Option<String>,
+}
+
+/// A list of parts opened as tabs in the browser (`parts.*`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartsSummary {
+    pub id: String,
+    /// The set's name, such as `Game.part*.rar`.
+    pub name: String,
+    /// Where the caught parts are saved.
+    pub folder: PathBuf,
+    pub total: usize,
+    pub caught: usize,
+    /// Pages open as tabs now (or given out to be).
+    pub open: usize,
+    /// The downloads caught so far.
+    #[serde(default)]
+    pub downloads: Vec<String>,
+    /// Asked for by an AI app: its downloads show in its lists.
+    #[serde(default)]
+    pub for_ai: bool,
+}
+
+/// `parts.start`: open the pages for the browser that finding files on
+/// `page` gave (one `set` of them, or all) as tabs, a few at a time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartPartsParams {
+    pub page: String,
+    /// A set's name as find_files gave it (`Game.part*.rar`); all pages left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set: Option<String>,
+    /// The folder inside the download folder; left out, the set's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subfolder: Option<String>,
+    /// Asked for by an AI app (its name in `ai_app`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ai: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_app: Option<String>,
+}
+
+/// `parts.next`: up to `want` pages of list `id` to open as tabs now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NextPartsParams {
+    pub id: String,
+    pub want: usize,
 }
 
 /// `video.look_up`: look a page or a playlist up for the browser, adding nothing.

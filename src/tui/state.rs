@@ -5,6 +5,7 @@ use crate::find::FoundFiles;
 use crate::ipc::protocol::{
     DaemonLimits, DownloadDefaults, DownloadStatus, DownloadSummary, TelemetryTick, ToolInfo,
 };
+use crate::tui::action::Action;
 use crate::tui::daemon_link::{ActionError, Outcome};
 use crate::tui::dialogs::add::AddDialog;
 use crate::tui::dialogs::files::{note_text, FilesDialog};
@@ -587,21 +588,31 @@ impl App {
     /// Show what "Find files" found: the list in place of the Add dialog
     /// that asked, or why there is none. An Add dialog closed meanwhile, or
     /// now asking about another page, gets nothing.
-    pub fn apply_found(&mut self, url: &str, answer: Result<FoundFiles, String>) {
+    /// Show what finding files on `url` gave. A page whose only finds are
+    /// pages for the browser closes the Add box and gives the action that
+    /// gets them ready to open as tabs.
+    pub fn apply_found(&mut self, url: &str, answer: Result<FoundFiles, String>) -> Option<Action> {
         let Some(Dialog::Add(add)) = self.dialogs.last_mut() else {
-            return;
+            return None;
         };
         if add.finding() != Some(url) {
-            return;
+            return None;
         }
         let found = match answer {
             Ok(found) => found,
-            Err(why) => return add.set_find_error(why),
+            Err(why) => {
+                add.set_find_error(why);
+                return None;
+            }
         };
         match FilesDialog::new(&found, self.defaults.as_ref()) {
             Some(list) => {
                 self.dialogs.pop();
                 self.dialogs.push(Dialog::Files(Box::new(list)));
+            }
+            None if !found.host_pages.is_empty() => {
+                self.dialogs.pop();
+                return Some(Action::OpenParts(url.to_string()));
             }
             None => {
                 let mut why = NO_FILES_ON_PAGE.to_string();
@@ -615,6 +626,7 @@ impl App {
                 add.set_find_error(why);
             }
         }
+        None
     }
 
     /// Show the result of an action: select what it names and report it.

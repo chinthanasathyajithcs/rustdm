@@ -41,6 +41,7 @@ async fn answer_look_up(core: &DaemonCore, req: RpcRequest) -> RpcResponse {
 const LINK_CHECK_METHOD: &str = "link.check";
 const REFRESH_LINK_METHOD: &str = "download.refresh_link";
 const FIND_FILES_METHOD: &str = "page.find_files";
+const PARTS_START_METHOD: &str = "parts.start";
 
 /// One dashboard in `DaemonCore::dashboards`, for as long as it is alive.
 struct Watching(Arc<AtomicUsize>);
@@ -96,6 +97,20 @@ async fn answer_find_files(core: &DaemonCore, req: RpcRequest) -> RpcResponse {
             let answer_id = id.clone();
             let find = async move { respond(answer_id, core.find_page_files(params).await) };
             answer_guarded(id, find).await
+        }
+        Err(e) => RpcResponse::error(id, e),
+    }
+}
+
+/// `parts.start` may find the files on a page first: its own task.
+async fn answer_parts_start(core: &DaemonCore, req: RpcRequest) -> RpcResponse {
+    let id = req.id.clone();
+    match parse_params::<StartPartsParams>(req.params) {
+        Ok(params) => {
+            let core = core.clone();
+            let answer_id = id.clone();
+            let start = async move { respond(answer_id, core.start_parts(params).await) };
+            answer_guarded(id, start).await
         }
         Err(e) => RpcResponse::error(id, e),
     }
@@ -221,6 +236,18 @@ impl DaemonCore {
                     .map(|()| serde_json::json!({})),
             ),
             "ui.take_page" => respond(id, Ok(serde_json::json!({ "url": self.take_page_ask() }))),
+            "parts.next" => respond(
+                id,
+                parse_params::<NextPartsParams>(params)
+                    .and_then(|p| self.next_parts(p))
+                    .map(|pages| serde_json::json!({ "pages": pages })),
+            ),
+            "parts.list" => respond(id, Ok(serde_json::json!({ "lists": self.list_parts() }))),
+            "parts.cancel" => respond(
+                id,
+                parse_params::<DownloadIdParam>(params)
+                    .map(|p| serde_json::json!({ "cancelled": self.cancel_parts(&p.id) })),
+            ),
             "disk.space" => respond(id, parse_params(params).and_then(|p| self.disk_space(p))),
             "download.list" => respond(id, Ok(self.list_downloads())),
             "download.status" => respond(
@@ -337,6 +364,8 @@ impl DaemonServer {
                                                 answer_refresh_link(&client_core, req).await
                                             } else if req.method == FIND_FILES_METHOD {
                                                 answer_find_files(&client_core, req).await
+                                            } else if req.method == PARTS_START_METHOD {
+                                                answer_parts_start(&client_core, req).await
                                             } else {
                                                 handle_off_thread(&client_core, req).await
                                             };

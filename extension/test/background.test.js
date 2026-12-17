@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 const listeners = {};
+const allListeners = {};
 const log = [];
 const store = {};
 const session = {};
@@ -18,6 +19,7 @@ const state = {
 const event = (name) => ({
   addListener: (fn) => {
     listeners[name] = fn;
+    (allListeners[name] ??= []).push(fn);
   },
   hasListener: (fn) => listeners[name] === fn,
 });
@@ -42,8 +44,8 @@ globalThis.chrome = {
     onMessage: event('message'),
     openOptionsPage: () => log.push(['options']),
     sendNativeMessage: async (host, message) => {
-      log.push(['native', message.type, message.url, JSON.stringify(message.context)]);
-      return state.reply;
+      log.push(['native', message.type, message.url, JSON.stringify(message.context), message.parts_page]);
+      return state.replyFor?.(message) ?? state.reply;
     },
   },
   permissions: { contains: async () => state.granted, onAdded: event('added'), onRemoved: event('removed') },
@@ -55,7 +57,12 @@ globalThis.chrome = {
       remove: async (k) => delete store[k],
     },
     session: {
-      get: async (k) => (k in session ? { [k]: session[k] } : {}),
+      get: async (k) =>
+        typeof k === 'string'
+          ? k in session
+            ? { [k]: session[k] }
+            : {}
+          : { ...k, ...Object.fromEntries(Object.keys(k).filter((x) => x in session).map((x) => [x, session[x]])) },
       set: async (o) => Object.assign(session, o),
       remove: async (k) => delete session[k],
     },
@@ -70,7 +77,17 @@ globalThis.chrome = {
     getBadgeText: async () => state.badge,
   },
   webRequest: { onBeforeRequest: event('post'), onHeadersReceived: event('headers') },
-  tabs: { onUpdated: event('tabUpdated'), onRemoved: event('tabRemoved') },
+  tabs: {
+    onUpdated: event('tabUpdated'),
+    onRemoved: event('tabRemoved'),
+    query: async () => (state.activeTab ? [state.activeTab] : []),
+    create: async (o) => {
+      state.tabSeq = (state.tabSeq ?? 100) + 1;
+      log.push(['tabCreate', o.url, o.active]);
+      return { id: state.tabSeq, url: o.url };
+    },
+    remove: async (id) => log.push(['tabRemove', id]),
+  },
 };
 chrome.storage.onChanged = event('storageChanged');
 
@@ -245,4 +262,66 @@ test('the page menu entry sends the page to rustdm', async () => {
   );
   await new Promise((r) => setTimeout(r, 50));
   assert.deepEqual(log.find((e) => e[0] === 'native').slice(0, 3), ['native', 'add', 'https://e.com/watch?v=9']);
+});
+
+// Parts opened as tabs (N1f B).
+function sendOpenParts(list) {
+  return new Promise((resolve) => {
+    const handled = (allListeners.message ?? []).some((fn) =>
+      fn({ type: 'open_parts', list }, { id: chrome.runtime.id }, resolve),
+    );
+    if (!handled) resolve('not handled');
+  });
+}
+
+test('Open the parts asks rustdm for a few pages and opens them as tabs, the first in front', async () => {
+  chrome.runtime.id = 'self';
+  delete session.partTabs;
+  log.length = 0;
+  state.replyFor = (m) =>
+    m.type === 'parts_next' ? { id: m.id, ok: true, result: { pages: ['https://h.example/f/1', 'https://h.example/f/2'] } } : null;
+  const reply = await sendOpenParts('parts_1');
+  assert.deepEqual(reply, { ok: true, opened: 2 });
+  assert.ok(log.some((e) => e[0] === 'native' && e[1] === 'parts_next'));
+  assert.deepEqual(
+    log.filter((e) => e[0] === 'tabCreate'),
+    [
+      ['tabCreate', 'https://h.example/f/1', true],
+      ['tabCreate', 'https://h.example/f/2', false],
+    ],
+  );
+  assert.deepEqual(
+    session.partTabs.map((r) => [r.list, r.page]),
+    [
+      ['parts_1', 'https://h.example/f/1'],
+      ['parts_1', 'https://h.example/f/2'],
+    ],
+  );
+  state.replyFor = undefined;
+});
+
+test('a download from a part tab names its page, closes the tab and opens the next part', async () => {
+  chrome.runtime.id = 'self';
+  session.partTabs = [{ tabId: 7, list: 'parts_1', page: 'https://h.example/f/1' }];
+  state.replyFor = (m) =>
+    m.type === 'parts_next' ? { id: m.id, ok: true, result: { pages: ['https://h.example/f/3'] } } : null;
+  state.reply = { id: 1, ok: true, result: { download_id: 'dl_9' } };
+  const run = offer({ referrer: 'https://h.example/f/1', finalUrl: 'https://cdn.example/G.part01.rar' });
+  await run.done();
+  const add = log.find((e) => e[0] === 'native' && e[1] === 'add');
+  assert.equal(add[4], 'https://h.example/f/1', 'the part page goes with the add');
+  assert.ok(log.some((e) => e[0] === 'tabRemove' && e[1] === 7), 'its tab closes');
+  assert.ok(log.some((e) => e[0] === 'tabCreate' && e[1] === 'https://h.example/f/3'), 'the next part opens');
+  assert.deepEqual(session.partTabs.map((r) => r.page), ['https://h.example/f/3']);
+  state.replyFor = undefined;
+});
+
+test('an ordinary download names no part page and closes no tab', async () => {
+  session.partTabs = [{ tabId: 7, list: 'parts_1', page: 'https://h.example/f/1' }];
+  state.activeTab = undefined;
+  const run = offer();
+  await run.done();
+  const add = log.find((e) => e[0] === 'native' && e[1] === 'add');
+  assert.equal(add[4], undefined);
+  assert.ok(!log.some((e) => e[0] === 'tabRemove'));
 });

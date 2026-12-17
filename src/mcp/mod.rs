@@ -15,6 +15,7 @@ pub mod icon;
 pub mod install;
 pub mod link;
 mod page;
+mod parts;
 mod prompts;
 mod refresh;
 mod timing;
