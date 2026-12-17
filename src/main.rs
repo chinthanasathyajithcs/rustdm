@@ -124,6 +124,17 @@ enum Commands {
         #[arg(value_parser = parse_speed)]
         max_speed: u64,
     },
+    /// Start or pause a download by itself at a time such as 23:30, "in 2 hours"
+    /// or "2026-12-18 02:00"; with neither time, clear its times
+    Schedule {
+        id: String,
+        /// When it starts
+        #[arg(long, value_parser = read_time)]
+        start: Option<u64>,
+        /// When it pauses
+        #[arg(long, value_parser = read_time)]
+        pause: Option<u64>,
+    },
     /// Show or change how many downloads run at once and the total speed cap
     Limits {
         /// Downloads that run at the same time; the rest wait in the queue
@@ -455,6 +466,13 @@ async fn run(cli: Cli) -> CliResult {
             println!("{}: speed cap {}", summary.id, format_speed_cap(max_speed));
             Ok(())
         }
+        Commands::Schedule { id, start, pause } => {
+            DaemonClient::connect(&endpoint)
+                .await?
+                .schedule(&id, start, pause)
+                .await?;
+            list(&endpoint).await
+        }
         Commands::Limits {
             max_active,
             max_speed,
@@ -736,6 +754,11 @@ async fn defaults(endpoint: &IpcEndpoint, ask: SetDefaultsParams) -> CliResult {
     Ok(())
 }
 
+/// A time from the command line, as unix seconds.
+fn read_time(text: &str) -> Result<u64, String> {
+    rustdm::when::parse_when(text, rustdm::when::now_unix(), &rustdm::when::local_zone())
+}
+
 async fn limits(
     endpoint: &IpcEndpoint,
     max_active: Option<usize>,
@@ -749,6 +772,7 @@ async fn limits(
             .set_limits(SetLimitsParams {
                 max_active,
                 max_bytes_per_sec: max_speed,
+                ..Default::default()
             })
             .await?
     };
@@ -964,6 +988,7 @@ mod tests {
         let limits = DaemonLimits {
             max_active: 3,
             max_bytes_per_sec: 0,
+            speed_until: None,
         };
         assert_eq!(
             format_limits(&limits),

@@ -51,6 +51,7 @@ fn limits(max_active: Option<usize>, max_bytes_per_sec: Option<u64>) -> SetLimit
     SetLimitsParams {
         max_active,
         max_bytes_per_sec,
+        ..Default::default()
     }
 }
 

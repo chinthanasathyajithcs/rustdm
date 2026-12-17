@@ -9,7 +9,8 @@ use crate::error::{
     Error,
 };
 use crate::ipc::protocol::{
-    AddedBy, ChecksumState, DownloadStatus, DownloadSummary, ScanState, UnpackState, WaitReason,
+    AddedBy, ChecksumState, DownloadStatus, DownloadSummary, ScanState, Schedule, UnpackState,
+    WaitReason,
 };
 use crate::limiter::RateLimiter;
 use crate::request_context::RequestContext;
@@ -142,6 +143,8 @@ pub struct TaskRecord {
     pub unpack_percent: Option<Arc<AtomicU8>>,
     /// The virus scan of the finished file, once asked for.
     pub scan: Option<ScanState>,
+    /// When it starts or pauses by itself, and a speed cap that ends (N1d).
+    pub schedule: Schedule,
 }
 
 /// An unpack or scan that was running when rdmd stopped did not finish.
@@ -235,6 +238,7 @@ impl TaskRecord {
             unpack: None,
             unpack_percent: None,
             scan: None,
+            schedule: Schedule::default(),
         }
     }
 
@@ -266,6 +270,7 @@ impl TaskRecord {
         rec.size_hint = saved.size_hint;
         rec.signed_in = saved.signed_in || saved.has_cookies;
         (rec.unpack, rec.scan) = after_restart(saved.unpack, saved.scan);
+        rec.schedule = saved.schedule.unwrap_or_default();
         rec.video = saved.video;
         (rec.quality, rec.quality_text) = read_saved_quality(&rec.id, saved.quality);
         // Nothing runs right after a restart; anything that was running waits in the queue.
@@ -308,6 +313,7 @@ impl TaskRecord {
             signed_in: self.signed_in,
             unpack: self.unpack.clone(),
             scan: self.scan.clone(),
+            schedule: self.schedule.if_set(),
         }
     }
 
@@ -420,6 +426,7 @@ impl TaskRecord {
             request: self.request.clone(),
             unpack: self.unpack_now(),
             scan: self.scan.clone(),
+            schedule: self.schedule.if_set(),
         }
     }
 

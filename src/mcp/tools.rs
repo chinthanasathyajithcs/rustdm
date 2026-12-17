@@ -5,17 +5,18 @@ use super::answers::{check_text, failure_text, status_line, view};
 use super::fence::{ai_only, is_ai};
 use super::link::{DaemonLink, McpFailure};
 use crate::ipc::protocol::{DownloadSummary, LinkCheck};
+use rmcp::handler::server::router::prompt::PromptRouter;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::RequestMetaObject;
 use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::schemars::{self, JsonSchema};
-use rmcp::{tool, tool_handler, tool_router, Peer, RoleServer, ServerHandler};
+use rmcp::{prompt_handler, tool, tool_handler, tool_router, Peer, RoleServer, ServerHandler};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-const INSTRUCTIONS: &str = "rustdm downloads files for the user with its own fast engine (many connections, resume, retries). Use check_link when you are not sure what a link is, and find_files for a download page; never guess links. For a video, ask the user which quality unless they already said. Every answer gives each download's size, so tell the user when something is big. When rustdm can't reach a file, ask the user for a direct download link.";
+const INSTRUCTIONS: &str = "rustdm downloads files for the user with its own fast engine (many connections, resume, retries). Use check_link when you are not sure what a link is, and find_files for a download page; never guess links. To do it later or slower, use start_at, schedule and speed. For a video, ask the user which quality unless they already said. Every answer gives each download's size, so tell the user when something is big. When rustdm can't reach a file, ask the user for a direct download link.";
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct LinkParam {
@@ -50,6 +51,7 @@ pub struct RustdmServer {
     /// The connected app's name from the MCP handshake, once a call has read it.
     app: Arc<std::sync::OnceLock<Option<String>>>,
     tool_router: ToolRouter<Self>,
+    prompt_router: PromptRouter<Self>,
 }
 
 /// A text line for Claude plus the same facts as fields.
@@ -161,6 +163,7 @@ impl RustdmServer {
             last_opened: Arc::default(),
             app: Arc::default(),
             tool_router: Self::tool_router(),
+            prompt_router: Self::prompt_router(),
         }
     }
 
@@ -303,6 +306,42 @@ impl RustdmServer {
     }
 
     #[tool(
+        description = "Set when your downloads start or pause by themselves, in the user's local time, such as starting at night and pausing in the morning. The times given replace earlier ones: leave both out to clear them. A running download given a later start stops and waits; a paused one starts at the time."
+    )]
+    async fn schedule(
+        &self,
+        Parameters(p): Parameters<super::timing::ScheduleToolParams>,
+        peer: Peer<RoleServer>,
+    ) -> CallToolResult {
+        self.learn_app(&peer);
+        self.set_times(p).await
+    }
+
+    #[tool(
+        description = "Cap the speed of your downloads, or of every rustdm download together with `all` (only when the user asks to slow rustdm down), so the internet stays usable. With `for_minutes` the cap ends by itself and the cap from before comes back."
+    )]
+    async fn speed(
+        &self,
+        Parameters(p): Parameters<super::timing::SpeedParams>,
+        peer: Peer<RoleServer>,
+    ) -> CallToolResult {
+        self.learn_app(&peer);
+        self.set_speed(p).await
+    }
+
+    #[tool(
+        description = "Move your queued downloads to the front of the queue, in the order given, so they start next. Running downloads keep running."
+    )]
+    async fn move_first(
+        &self,
+        Parameters(p): Parameters<IdList>,
+        peer: Peer<RoleServer>,
+    ) -> CallToolResult {
+        self.learn_app(&peer);
+        self.move_to_front(&p.ids).await
+    }
+
+    #[tool(
         description = "Progress of your downloads: state, percent, size, speed, time left, where the file is, and any error. Give ids, or leave them out for all of them.",
         annotations(read_only_hint = true)
     )]
@@ -342,9 +381,13 @@ impl RustdmServer {
 }
 
 #[tool_handler(router = self.tool_router)]
+#[prompt_handler(router = self.prompt_router)]
 impl ServerHandler for RustdmServer {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+        let can = ServerCapabilities::builder()
+            .enable_tools()
+            .enable_prompts();
+        ServerConfig::new(can.build())
             .with_server_info({
                 let mut me = Implementation::new("rustdm", crate::VERSION);
                 me.title = Some("rustdm".to_string());

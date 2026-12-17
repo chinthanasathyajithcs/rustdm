@@ -180,6 +180,7 @@ async fn a_browser_add_is_left_alone() {
         .set_limits(SetLimitsParams {
             max_active: Some(1),
             max_bytes_per_sec: None,
+            ..Default::default()
         })
         .unwrap();
     let slow = s.server.url().join("/slow.bin").unwrap();

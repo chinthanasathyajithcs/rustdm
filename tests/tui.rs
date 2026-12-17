@@ -174,6 +174,7 @@ async fn the_dashboard_reorders_the_queue_and_resumes_downloads() {
         .set_limits(SetLimitsParams {
             max_active: Some(1),
             max_bytes_per_sec: None,
+            ..Default::default()
         })
         .await
         .unwrap();

@@ -166,7 +166,7 @@ impl DaemonCore {
             }
             "daemon.get_limits" => respond(id, Ok(self.limits())),
             "daemon.set_limits" => {
-                respond(id, parse_params(params).and_then(|p| self.set_limits(p)))
+                respond(id, parse_params(params).and_then(|p| self.set_limits_by(p)))
             }
             "daemon.get_defaults" => respond(id, Ok(self.get_defaults())),
             "activity.list" => respond(id, Ok(self.activity_list())),
@@ -207,13 +207,14 @@ impl DaemonCore {
                 id,
                 parse_params::<ControlParams>(params).and_then(|p| self.scan_by(p)),
             ),
-            "download.move" => {
-                respond(id, parse_params(params).and_then(|p| self.move_download(p)))
+            "download.move" => respond(id, parse_params(params).and_then(|p| self.move_by(p))),
+            "download.set_speed" => {
+                respond(id, parse_params(params).and_then(|p| self.set_speed_by(p)))
             }
-            "download.set_speed" => respond(
-                id,
-                parse_params(params).and_then(|p| self.set_download_speed(p)),
-            ),
+            "download.schedule" => {
+                respond(id, parse_params(params).and_then(|p| self.schedule_by(p)))
+            }
+            "disk.space" => respond(id, parse_params(params).and_then(|p| self.disk_space(p))),
             "download.list" => respond(id, Ok(self.list_downloads())),
             "download.status" => respond(
                 id,
@@ -277,6 +278,7 @@ impl DaemonServer {
                     _ = interval.tick() => {
                         ticker_core.tick_telemetry();
                         ticker_core.retry_due_downloads();
+                        ticker_core.run_timers();
                     }
                     _ = &mut shutdown => {
                         break;

@@ -123,6 +123,8 @@ struct NewDownload {
     size_hint: Option<u64>,
     /// The file's SHA-256, lower case (AI downloads only).
     sha256: Option<String>,
+    /// Unix seconds: it waits in the queue until then.
+    start_at: Option<u64>,
 }
 
 const SHA256_FORMAT: &str = "sha256 must be 64 hex digits.";
@@ -262,6 +264,7 @@ impl DaemonCore {
             .unwrap_or(DaemonLimits {
                 max_active: DEFAULT_MAX_ACTIVE,
                 max_bytes_per_sec: 0,
+                speed_until: None,
             });
 
         let defaults = snapshot
@@ -435,6 +438,7 @@ impl DaemonCore {
             check_file_name(name)?;
         }
         let sha256 = checked_sha256(&params)?;
+        let start_at = params.start_at.filter(|at| *at > crate::when::now_unix());
 
         let asked_folder = params.destination.clone();
         let mut directory = super::place::folder_for(&params, &defaults);
@@ -511,6 +515,7 @@ impl DaemonCore {
                                 .request
                                 .filter(|_| params.added_by == Some(AddedBy::Ai)),
                             size_hint: params.size_hint,
+                            start_at,
                         },
                         context.as_ref(),
                     )
@@ -647,6 +652,7 @@ impl DaemonCore {
         task.ai_app = new.ai_app;
         task.request = new.request;
         task.size_hint = new.size_hint;
+        task.schedule.start_at = new.start_at;
         task.sha256 = new.sha256;
         if let Some(reason) = new.wait {
             task.status = DownloadStatus::Waiting;
@@ -671,6 +677,8 @@ impl DaemonCore {
         let task_lock = self.get_task(id)?;
         let summary = {
             let mut task = task_lock.lock().unwrap();
+            // Paused by hand, it no longer starts by itself.
+            task.schedule.start_at = None;
             match task.status {
                 DownloadStatus::Completed => return Err(RpcError::cannot_pause_completed(id)),
                 DownloadStatus::Queued => task.status = DownloadStatus::Paused,
@@ -715,10 +723,9 @@ impl DaemonCore {
                 }
                 // A download waiting for a quality stays so until one is chosen,
                 // and one waiting for the user's OK until `download.allow`.
-                DownloadStatus::Active
-                | DownloadStatus::Queued
-                | DownloadStatus::Choosing
-                | DownloadStatus::Waiting => {}
+                // One that waits for its start time starts now.
+                DownloadStatus::Queued => task.schedule.start_at = None,
+                DownloadStatus::Active | DownloadStatus::Choosing | DownloadStatus::Waiting => {}
                 // A stopped cancel continues from its partial file, or starts
                 // over if `--delete` removed it.
                 DownloadStatus::Paused
@@ -843,7 +850,14 @@ impl DaemonCore {
         validate_speed(params.max_bytes_per_sec)?;
         let task_lock = self.get_task(&params.id)?;
         let summary = {
-            let task = task_lock.lock().unwrap();
+            let mut task = task_lock.lock().unwrap();
+            let before = task.max_bytes_per_sec();
+            task.schedule.speed_until = super::timers::timed_cap(
+                params.for_secs,
+                crate::when::now_unix(),
+                before,
+                task.schedule.speed_until,
+            )?;
             task.speed_limiter
                 .set_bytes_per_sec(params.max_bytes_per_sec);
             task.to_summary()
@@ -899,6 +913,12 @@ impl DaemonCore {
                 state.limits.max_active = n;
             }
             if let Some(bps) = params.max_bytes_per_sec {
+                state.limits.speed_until = super::timers::timed_cap(
+                    params.speed_for_secs,
+                    crate::when::now_unix(),
+                    state.limits.max_bytes_per_sec,
+                    state.limits.speed_until,
+                )?;
                 state.limits.max_bytes_per_sec = bps;
             }
             state.limits.clone()
@@ -943,13 +963,17 @@ impl DaemonCore {
             return;
         }
 
+        let now = crate::when::now_unix();
         let mut running = 0;
         let mut queued = Vec::new();
         for task_lock in state.in_order() {
             let task = task_lock.lock().unwrap();
             if task.running {
                 running += 1;
-            } else if task.status == DownloadStatus::Queued && !task.client_pending {
+            } else if task.status == DownloadStatus::Queued
+                && !task.client_pending
+                && !super::timers::waits_for_its_time(&task, now)
+            {
                 queued.push(Arc::clone(task_lock));
             }
         }

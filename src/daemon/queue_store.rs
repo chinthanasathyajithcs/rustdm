@@ -93,6 +93,9 @@ pub struct SavedDownload {
     /// The virus scan of the finished file. Missing from older queue files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scan: Option<crate::ipc::protocol::ScanState>,
+    /// When it starts or pauses by itself. Missing from older queue files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<crate::ipc::protocol::Schedule>,
 }
 
 /// Reads and writes the queue file. Saves are serialized and atomic.
@@ -192,6 +195,7 @@ mod tests {
             limits: DaemonLimits {
                 max_active: 2,
                 max_bytes_per_sec: 0,
+                speed_until: None,
             },
             defaults: SavedDefaults::default(),
             downloads: vec![SavedDownload {

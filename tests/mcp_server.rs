@@ -568,7 +568,7 @@ async fn wait_done(core: &DaemonCore, id: &str) {
 }
 
 #[tokio::test]
-async fn there_are_exactly_thirteen_actions_and_none_opens_files() {
+async fn there_are_exactly_sixteen_actions_and_none_opens_files() {
     let w = world().await;
     let mut names: Vec<String> = w
         .claude
@@ -589,10 +589,13 @@ async fn there_are_exactly_thirteen_actions_and_none_opens_files() {
             "download",
             "find_files",
             "list",
+            "move_first",
             "pause",
             "refresh_link",
             "resume",
             "scan",
+            "schedule",
+            "speed",
             "status",
             "unpack",
             "wait"
@@ -2027,4 +2030,153 @@ async fn scan_reports_back_and_the_log_names_both_actions() {
         .collect();
     assert!(actions.contains(&"unpacked".to_string()), "{actions:?}");
     assert!(actions.contains(&"scanned".to_string()), "{actions:?}");
+}
+
+// N1d: later, slower, first, room on the drive, and menu commands.
+
+#[tokio::test]
+async fn download_with_a_start_time_waits_and_says_when() {
+    let w = world().await;
+    let s = sites().await;
+    let reply = download(
+        &w,
+        json!({ "links": [at(&s, "/a.bin")], "start_at": "in 2 hours" }),
+    )
+    .await;
+    assert!(reply.text.contains("starts "), "{}", reply.text);
+    let d = w.core.get_status("dl_1").unwrap();
+    assert_eq!(d.status, rustdm::ipc::protocol::DownloadStatus::Queued);
+    let start = d.schedule.unwrap().start_at.unwrap();
+    let ahead = start - rustdm::when::now_unix();
+    assert!((7190..=7200).contains(&ahead), "{ahead}");
+
+    let bad = download(
+        &w,
+        json!({ "links": [at(&s, "/b.bin")], "start_at": "soon" }),
+    )
+    .await;
+    assert!(bad.is_error && bad.text.contains("23:30"), "{}", bad.text);
+}
+
+#[tokio::test]
+async fn schedule_sets_times_on_its_own_downloads_only() {
+    let w = world().await;
+    let s = slow_file().await;
+    download(&w, json!({ "links": [at(&s, "/slow.bin")] })).await;
+    let mine = add(
+        &w.core,
+        &format!("{}?mine", at(&s, "/slow.bin")),
+        None,
+        tempfile::tempdir().unwrap().keep(),
+    );
+    let reply = call(
+        &w.claude,
+        "schedule",
+        json!({ "ids": ["dl_1", mine], "start_at": "in 3 hours", "pause_at": "in 5 hours" }),
+    )
+    .await;
+    let lines: Vec<&str> = reply.text.lines().collect();
+    assert!(
+        lines[0].contains("starts ") && lines[0].contains("pauses "),
+        "{}",
+        reply.text
+    );
+    assert_eq!(lines[1], format!("{mine}: not found"));
+    assert!(w.core.get_status(&mine).unwrap().schedule.is_none());
+
+    // Leaving both out clears them.
+    call(&w.claude, "schedule", json!({ "ids": ["dl_1"] })).await;
+    assert!(w.core.get_status("dl_1").unwrap().schedule.is_none());
+}
+
+#[tokio::test]
+async fn speed_caps_one_download_or_all_for_a_while() {
+    let w = world().await;
+    let s = slow_file().await;
+    download(&w, json!({ "links": [at(&s, "/slow.bin")] })).await;
+    let one = call(
+        &w.claude,
+        "speed",
+        json!({ "ids": ["dl_1"], "limit": "500 KB/s", "for_minutes": 30 }),
+    )
+    .await;
+    assert!(
+        one.text.contains("capped at 500.0 KiB/s until"),
+        "{}",
+        one.text
+    );
+    assert_eq!(
+        w.core.get_status("dl_1").unwrap().max_bytes_per_sec,
+        500 * 1024
+    );
+
+    let all = call(
+        &w.claude,
+        "speed",
+        json!({ "all": true, "limit": "1 MB/s", "for_minutes": 60 }),
+    )
+    .await;
+    assert!(
+        all.text
+            .contains("All downloads together at 1.0 MiB/s for 1 hour")
+            && all.text.contains("goes back to no cap"),
+        "{}",
+        all.text
+    );
+    assert_eq!(w.core.limits().max_bytes_per_sec, 1 << 20);
+
+    let neither = call(&w.claude, "speed", json!({ "limit": "1 MB/s" })).await;
+    assert!(neither.is_error, "{}", neither.text);
+    let slow = call(&w.claude, "speed", json!({ "all": true, "limit": "warp" })).await;
+    assert!(slow.is_error, "{}", slow.text);
+}
+
+#[tokio::test]
+async fn move_first_puts_its_downloads_at_the_front_in_order() {
+    let w = world().await;
+    let s = slow_file().await;
+    let links: Vec<String> = ["a", "b", "c"]
+        .iter()
+        .map(|n| format!("{}?{n}", at(&s, "/slow.bin")))
+        .collect();
+    download(&w, json!({ "links": links })).await;
+    let reply = call(&w.claude, "move_first", json!({ "ids": ["dl_3", "dl_2"] })).await;
+    assert!(
+        reply.text.starts_with("Moved to the front"),
+        "{}",
+        reply.text
+    );
+    let order: Vec<String> = w.core.list_downloads().into_iter().map(|d| d.id).collect();
+    assert_eq!(order, ["dl_3", "dl_2", "dl_1"]);
+}
+
+#[tokio::test]
+async fn the_menu_offers_five_ready_requests() {
+    let w = world().await;
+    let prompts = w.claude.peer().list_all_prompts().await.unwrap();
+    let mut names: Vec<String> = prompts.iter().map(|p| p.name.to_string()).collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "download_from_page",
+            "download_later",
+            "my_downloads",
+            "slow_down",
+            "unpack_and_scan"
+        ]
+    );
+    let mut args = serde_json::Map::new();
+    args.insert("links".into(), json!("https://example.com/a.iso"));
+    let got = w
+        .claude
+        .peer()
+        .get_prompt(rmcp::model::GetPromptRequestParams::new("download_later").with_arguments(args))
+        .await
+        .unwrap();
+    let text = serde_json::to_string(&got.messages).unwrap();
+    assert!(
+        text.contains("starting at 02:00") && text.contains("https://example.com/a.iso"),
+        "{text}"
+    );
 }

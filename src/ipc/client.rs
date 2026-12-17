@@ -215,6 +215,8 @@ impl DaemonClient {
         let params = MoveDownloadParams {
             id: id.to_string(),
             position,
+            by: None,
+            ai_app: None,
         };
         self.call("download.move", Some(serde_json::to_value(params)?))
             .await
@@ -229,8 +231,26 @@ impl DaemonClient {
         let params = SetDownloadSpeedParams {
             id: id.to_string(),
             max_bytes_per_sec,
+            ..Default::default()
         };
         self.call("download.set_speed", Some(serde_json::to_value(params)?))
+            .await
+    }
+
+    /// Set when a download starts and pauses by itself (unix seconds); `None` clears.
+    pub async fn schedule(
+        &mut self,
+        id: &str,
+        start_at: Option<u64>,
+        pause_at: Option<u64>,
+    ) -> Result<DownloadSummary, ClientError> {
+        let params = ScheduleParams {
+            id: id.to_string(),
+            start_at,
+            pause_at,
+            ..Default::default()
+        };
+        self.call("download.schedule", Some(serde_json::to_value(params)?))
             .await
     }
 

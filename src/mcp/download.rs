@@ -63,6 +63,21 @@ pub struct DownloadParams {
     /// user asks for another copy or another video quality.
     #[serde(default)]
     pub again: bool,
+    /// Start later instead of now, in the user's local time: "23:30",
+    /// "11 pm", "tomorrow 02:00", "in 2 hours" or "2026-12-18 02:00".
+    #[serde(default)]
+    pub start_at: Option<String>,
+}
+
+/// What every link of one `download` call is added with.
+struct AddWith<'a> {
+    quality: Option<&'a str>,
+    sha256: Option<&'a str>,
+    again: bool,
+    folder: &'a std::path::Path,
+    request: &'a str,
+    /// Unix seconds.
+    start_at: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -215,6 +230,15 @@ impl RustdmServer {
             Some(Some(hash)) => Some(hash),
             Some(None) => return failed(&McpFailure::Refused(SHA256_FORMAT.to_string())),
         };
+        let start_at = match p
+            .start_at
+            .as_deref()
+            .map(super::timing::read_time)
+            .transpose()
+        {
+            Ok(at) => at,
+            Err(why) => return failed(&McpFailure::Refused(why)),
+        };
         let defaults: DownloadDefaults = match self.link.call("daemon.get_defaults", None).await {
             Ok(d) => d,
             Err(f) => return failed(&f),
@@ -251,17 +275,16 @@ impl RustdmServer {
 
         let request = request_id();
         let mut results = Vec::new();
+        let with = AddWith {
+            quality: p.quality.as_deref(),
+            sha256: sha256.as_deref(),
+            again: p.again,
+            folder: &folder,
+            request: &request,
+            start_at,
+        };
         for link in &links {
-            let result = self
-                .download_one(
-                    link,
-                    p.quality.as_deref(),
-                    sha256.as_deref(),
-                    p.again,
-                    &folder,
-                    &request,
-                )
-                .await;
+            let result = self.download_one(link, &with).await;
             match result {
                 Err(McpFailure::Updated) => return failed(&McpFailure::Updated),
                 Err(f @ McpFailure::NotStarted(_)) => return failed(&f),
@@ -278,15 +301,25 @@ impl RustdmServer {
                 Outcome::Started | Outcome::Queued | Outcome::Waiting
             )
         });
-        if added {
-            self.show_downloads().await;
-        }
-        let text = results
+        let space = match added {
+            true => {
+                self.show_downloads().await;
+                self.space_note(&folder).await
+            }
+            false => None,
+        };
+        let mut text = results
             .iter()
             .map(|r| format!("{} → {}", r.link, r.message))
             .collect::<Vec<_>>()
             .join("\n");
-        answer(text, json!({ "folder": folder, "results": results }))
+        if let Some(note) = &space {
+            text.push_str(&format!("\n{note}"));
+        }
+        answer(
+            text,
+            json!({ "folder": folder, "results": results, "space_warning": space }),
+        )
     }
 
     async fn download_shared_folder(
@@ -320,15 +353,15 @@ impl RustdmServer {
         }
     }
 
-    async fn download_one(
-        &self,
-        link: &str,
-        quality: Option<&str>,
-        sha256: Option<&str>,
-        again: bool,
-        folder: &std::path::Path,
-        request: &str,
-    ) -> Result<LinkResult, McpFailure> {
+    async fn download_one(&self, link: &str, with: &AddWith<'_>) -> Result<LinkResult, McpFailure> {
+        let AddWith {
+            quality,
+            sha256,
+            again,
+            folder,
+            request,
+            start_at,
+        } = *with;
         let url = match Url::parse(link) {
             Ok(url) if matches!(url.scheme(), "http" | "https") => url,
             _ => {
@@ -392,6 +425,7 @@ impl RustdmServer {
                     ai_app: self.app_name(),
                     request: Some(request.to_string()),
                     size_hint: size,
+                    start_at,
                 })),
             )
             .await;
@@ -417,7 +451,13 @@ impl RustdmServer {
                     format!("waiting for the user's OK ({why}): {what}. {WAITING_HINT}"),
                 )
             }
-            DownloadStatus::Queued => (Outcome::Queued, format!("queued: {what}")),
+            DownloadStatus::Queued => match added.schedule.and_then(|s| s.start_at) {
+                Some(at) => (
+                    Outcome::Queued,
+                    format!("starts {}: {what}", super::timing::time_words(at)),
+                ),
+                None => (Outcome::Queued, format!("queued: {what}")),
+            },
             DownloadStatus::Failed => (
                 Outcome::Failed,
                 format!(

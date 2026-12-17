@@ -494,6 +494,9 @@ pub struct AddDownloadParams {
     /// real one. Display only: the download never trusts it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size_hint: Option<u64>,
+    /// Unix seconds: wait in the queue until then (N1d).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_at: Option<u64>,
 }
 
 /// `video.look_up`: look a page or a playlist up for the browser, adding nothing.
@@ -581,6 +584,22 @@ pub enum ActivityAction {
     Unpacked,
     /// Started a virus scan of a finished download.
     Scanned,
+    /// Set when a download starts or pauses by itself; `None` clears it.
+    Scheduled {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        start_at: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pause_at: Option<u64>,
+    },
+    /// Capped the speed of one download, or of all when the entry has no
+    /// download; 0 removes the cap.
+    SpeedCap {
+        bytes_per_sec: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        for_secs: Option<u64>,
+    },
+    /// Moved a download to the front of the queue.
+    MovedFirst,
 }
 
 /// `activity.list`: the log, newest first.
@@ -727,13 +746,90 @@ pub enum QueuePosition {
 pub struct MoveDownloadParams {
     pub id: String,
     pub position: QueuePosition,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<AddedBy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_app: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetDownloadSpeedParams {
     pub id: String,
     /// Speed cap for this download in bytes per second; 0 removes it.
     pub max_bytes_per_sec: u64,
+    /// Only for this many seconds; then the cap it had before comes back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub for_secs: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<AddedBy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_app: Option<String>,
+}
+
+/// A speed cap that ends by itself (N1d).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CapUntil {
+    /// Unix seconds when the cap ends.
+    pub until: u64,
+    /// The cap that comes back then, in bytes per second; 0 means none.
+    pub then_bytes_per_sec: u64,
+}
+
+/// When a download starts or pauses by itself, and a speed cap of its own
+/// that ends (N1d). All times are unix seconds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Schedule {
+    /// A queued download waits until then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_at: Option<u64>,
+    /// The download pauses then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed_until: Option<CapUntil>,
+}
+
+impl Schedule {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// `Some` only when something is set, as summaries and saved files keep it.
+    pub fn if_set(self) -> Option<Self> {
+        (!self.is_empty()).then_some(self)
+    }
+}
+
+/// `download.schedule`: when a download starts and pauses by itself. Both
+/// times are set as given, so a time left out is cleared.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduleParams {
+    pub id: String,
+    /// Unix seconds; a time already come means start now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_at: Option<u64>,
+    /// Unix seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<AddedBy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_app: Option<String>,
+}
+
+/// `disk.space`: room on the drive of a folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiskSpaceParams {
+    pub folder: PathBuf,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiskSpace {
+    /// Free bytes on the drive now.
+    pub free_bytes: u64,
+    /// Bytes still to come onto that drive from downloads that are not done,
+    /// as far as their sizes are known.
+    pub incoming_bytes: u64,
 }
 
 /// A finished download of the asked link whose file is still where it was saved.
@@ -787,15 +883,26 @@ pub struct DaemonLimits {
     pub max_active: usize,
     /// Combined speed cap for all downloads in bytes per second; 0 means unlimited.
     pub max_bytes_per_sec: u64,
+    /// The combined cap ends then (N1d).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed_until: Option<CapUntil>,
 }
 
 /// Fields left out keep their current value.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetLimitsParams {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_active: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_bytes_per_sec: Option<u64>,
+    /// With `max_bytes_per_sec`: only for this many seconds, then the cap
+    /// before it comes back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed_for_secs: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<AddedBy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_app: Option<String>,
 }
 
 /// Defaults for new downloads as the daemon saves them. `None` means the
@@ -972,6 +1079,9 @@ pub struct DownloadSummary {
     /// The virus scan of the finished file, once asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scan: Option<ScanState>,
+    /// When it starts or pauses by itself, and a speed cap that ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<Schedule>,
 }
 
 /// How unpacking a finished download went (N1c).

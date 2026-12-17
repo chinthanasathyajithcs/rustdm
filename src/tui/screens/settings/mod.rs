@@ -423,6 +423,7 @@ fn parse_field(field: SettingsField, text: &str) -> Result<Action, String> {
         Action::SetLimits(SetLimitsParams {
             max_active,
             max_bytes_per_sec,
+            ..Default::default()
         })
     };
     let defaults = |params: SetDefaultsParams| Action::SetDefaults(params);
