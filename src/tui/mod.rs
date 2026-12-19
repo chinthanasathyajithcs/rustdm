@@ -3,6 +3,7 @@
 pub mod action;
 #[cfg(windows)]
 mod clipboard;
+mod console_text;
 mod cursor_resync;
 pub mod daemon_link;
 pub mod dialogs;
@@ -127,7 +128,21 @@ fn enter_terminal() -> io::Result<Terminal<CursorResync<CrosstermBackend<io::Std
         EnableMouseCapture,
         EnableBracketedPaste
     )?;
+    console_text::set_signs_take_columns(cfg!(windows) && signs_take_columns());
     Terminal::new(CursorResync::new(CrosstermBackend::new(io::stdout())))
+}
+
+/// Draw a letter with a vowel sign on the still empty screen and see how far
+/// the cursor went: two columns in the Windows console, one in terminals that
+/// keep the two together. The console's way when it can't be seen.
+fn signs_take_columns() -> bool {
+    use ratatui::crossterm::cursor::{position, MoveTo};
+    use ratatui::crossterm::style::Print;
+    use ratatui::crossterm::terminal::{Clear, ClearType};
+    let drawn = execute!(io::stdout(), MoveTo(0, 0), Print("\u{0DB4}\u{0DD2}"));
+    let column = drawn.and_then(|()| position()).map(|(x, _)| x);
+    let _ = execute!(io::stdout(), Clear(ClearType::All), MoveTo(0, 0));
+    column.map_or(true, |x| x > 1)
 }
 
 fn restore_terminal() {

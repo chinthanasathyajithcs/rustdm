@@ -9,6 +9,7 @@ use crate::ipc::protocol::{
     CODE_PERMISSION_DENIED,
 };
 use crate::tui::action::Action;
+use crate::tui::console_text::shown;
 use crate::tui::daemon_link::ActionError;
 use crate::tui::format::format_bytes;
 use crate::tui::theme;
@@ -277,7 +278,7 @@ impl SaveDialog {
             "Save this download",
         );
         let message = match (&self.error, self.pending, self.browsing) {
-            (Some(err), ..) => Span::styled(err.clone(), theme::ERROR),
+            (Some(err), ..) => Span::styled(shown(err).into_owned(), theme::ERROR),
             (None, _, true) => {
                 Span::styled("Pick a folder in the window that opened…", theme::MUTED)
             }
@@ -289,7 +290,7 @@ impl SaveDialog {
             frame,
             inner,
             1,
-            Line::from(Span::styled(self.name.clone(), theme::CURRENT)),
+            Line::from(Span::styled(shown(&self.name).into_owned(), theme::CURRENT)),
         );
         put(
             frame,

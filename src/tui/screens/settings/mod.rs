@@ -7,6 +7,7 @@ use crate::engine::MAX_CONNECTIONS;
 use crate::ipc::protocol::{SetDefaultsParams, SetLimitsParams, ToolName};
 use crate::mcp::install::AiApp;
 use crate::tui::action::Action;
+use crate::tui::console_text::shown;
 use crate::tui::daemon_link::ActionError;
 use crate::tui::format::format_speed_cap;
 use crate::tui::screens::hit;
@@ -651,6 +652,7 @@ fn render_field(frame: &mut Frame, app: &App, field: SettingsField, row: Rect) {
             } else {
                 Style::new()
             };
+            let value = shown(&value).into_owned();
             frame.render_widget(Paragraph::new(Span::styled(value, style)), value_area);
         }
     }
