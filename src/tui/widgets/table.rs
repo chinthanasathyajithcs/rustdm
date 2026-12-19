@@ -201,10 +201,13 @@ pub fn render_table(frame: &mut Frame, app: &mut App, area: Rect) -> Vec<(Rect, 
         return Vec::new();
     }
 
-    // Scroll so the selected row stays on screen.
+    // Scroll so the selected row stays on screen, and the rows reach the
+    // bottom when there are enough (a list can get shorter).
     let body_rows = inner.height.saturating_sub(1) as usize;
     let selected = app.selected_index().unwrap_or(0);
-    let mut offset = app.table_offset.min(visible.len().saturating_sub(1));
+    let mut offset = app
+        .table_offset
+        .min(visible.len().saturating_sub(body_rows));
     if selected < offset {
         offset = selected;
     } else if body_rows > 0 && selected >= offset + body_rows {

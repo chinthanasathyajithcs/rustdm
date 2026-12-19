@@ -376,8 +376,9 @@ impl App {
             .retain(|id, _| downloads.iter().any(|d| &d.id == id));
         self.speed_history
             .retain(|id, _| downloads.iter().any(|d| &d.id == id));
+        let next_best = self.around_selection();
         self.downloads = downloads;
-        self.ensure_selection();
+        self.keep_place(&next_best);
         self.close_stale_quality_lists();
         self.note_own_pages();
         self.open_own_quality_list();
@@ -566,6 +567,36 @@ impl App {
     pub fn select_tab(&mut self, tab: Tab) {
         self.tab = tab;
         self.table_offset = 0;
+        self.ensure_selection();
+    }
+
+    /// The downloads to select instead should the selected one go: those
+    /// after it, then those before it, nearest first.
+    fn around_selection(&self) -> Vec<String> {
+        let Some(at) = self.selected_index() else {
+            return Vec::new();
+        };
+        let visible = self.visible();
+        let (before, after) = (&visible[..at], &visible[at + 1..]);
+        after
+            .iter()
+            .chain(before.iter().rev())
+            .map(|d| d.id.clone())
+            .collect()
+    }
+
+    /// Stay where the user was when the selected download was removed or left
+    /// the tab: select the first of `next_best` that is still there.
+    fn keep_place(&mut self, next_best: &[String]) {
+        if self.selected_index().is_none() {
+            let visible = self.visible();
+            let next = next_best
+                .iter()
+                .find(|id| visible.iter().any(|d| d.id == **id));
+            if let Some(next) = next {
+                self.selected = Some(next.clone());
+            }
+        }
         self.ensure_selection();
     }
 
@@ -932,6 +963,95 @@ mod tests {
             summary("dl_11", DownloadStatus::Queued),
         ]);
         assert_eq!(app.selected.as_deref(), Some("dl_2"));
+    }
+
+    /// The list as the daemon sends it: `ids`, all with `status`.
+    fn list(ids: &[&str], status: DownloadStatus) -> Vec<DownloadSummary> {
+        ids.iter().map(|id| summary(id, status)).collect()
+    }
+
+    #[test]
+    fn after_a_removal_the_next_download_is_selected() {
+        let done = DownloadStatus::Completed;
+        let mut app = App::default();
+        app.refresh_downloads(list(&["dl_1", "dl_2", "dl_3", "dl_4"], done));
+        app.selected = Some("dl_2".to_string());
+        app.refresh_downloads(list(&["dl_1", "dl_3", "dl_4"], done));
+        assert_eq!(app.selected.as_deref(), Some("dl_3"));
+        // The last one: the one above it.
+        app.selected = Some("dl_4".to_string());
+        app.refresh_downloads(list(&["dl_1", "dl_3"], done));
+        assert_eq!(app.selected.as_deref(), Some("dl_3"));
+        // Several gone at once, also the next one.
+        app.refresh_downloads(list(&["dl_1", "dl_3", "dl_5", "dl_6"], done));
+        app.refresh_downloads(list(&["dl_1", "dl_6"], done));
+        assert_eq!(app.selected.as_deref(), Some("dl_6"));
+        app.refresh_downloads(Vec::new());
+        assert_eq!(app.selected, None);
+    }
+
+    #[test]
+    fn a_download_that_leaves_the_tab_gives_its_place_to_the_next() {
+        let mut app = App::default();
+        let mut all = list(&["dl_1", "dl_2", "dl_3"], DownloadStatus::Active);
+        app.refresh_downloads(all.clone());
+        app.select_tab(Tab::Active);
+        app.selected = Some("dl_2".to_string());
+        all[1].status = DownloadStatus::Paused;
+        app.refresh_downloads(all);
+        assert_eq!(app.selected.as_deref(), Some("dl_3"));
+    }
+
+    #[test]
+    fn a_long_list_stays_where_it_was_scrolled_after_a_removal() {
+        let ids: Vec<String> = (1..=85).map(|n| format!("dl_{n}")).collect();
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let mut app = App::default();
+        app.refresh_downloads(list(&ids, DownloadStatus::Completed));
+        app.selected = Some("dl_60".to_string());
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 32)).unwrap();
+        let mut offset_drawn = |app: &mut App| {
+            terminal
+                .draw(|f| {
+                    crate::tui::screens::render(f, app);
+                })
+                .unwrap();
+            app.table_offset
+        };
+        let before = offset_drawn(&mut app);
+        assert!(before > 0);
+        let left: Vec<&str> = ids.into_iter().filter(|id| *id != "dl_60").collect();
+        app.refresh_downloads(list(&left, DownloadStatus::Completed));
+        assert_eq!(app.selected.as_deref(), Some("dl_61"));
+        assert_eq!(offset_drawn(&mut app), before);
+    }
+
+    #[test]
+    fn removing_from_the_end_leaves_no_empty_rows() {
+        let done = DownloadStatus::Completed;
+        let ids: Vec<String> = (1..=40).map(|n| format!("dl_{n}")).collect();
+        let mut ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let mut app = App::default();
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 32)).unwrap();
+        let mut rows_drawn = |app: &mut App| {
+            terminal
+                .draw(|f| {
+                    crate::tui::screens::render(f, app);
+                })
+                .unwrap();
+            screen_text(&terminal).matches(".bin ").count()
+        };
+        app.refresh_downloads(list(&ids, done));
+        app.selected = Some("dl_40".to_string());
+        let full = rows_drawn(&mut app);
+        for _ in 0..5 {
+            ids.pop();
+            app.refresh_downloads(list(&ids, done));
+            assert_eq!(app.selected.as_deref(), ids.last().copied());
+            assert_eq!(rows_drawn(&mut app), full);
+        }
     }
 
     #[test]
