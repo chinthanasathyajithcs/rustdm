@@ -67,6 +67,8 @@ pub enum Action {
     Move(String, QueuePosition),
     /// Set Claude up to use this rdm, or remove it (done here, not by rdmd).
     Claude(AiApp, ClaudeOp),
+    /// Show the files that connect any AI app by hand.
+    OpenConnectFiles,
     Quit,
 }
 

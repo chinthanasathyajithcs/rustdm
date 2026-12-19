@@ -163,6 +163,13 @@ pub(crate) async fn perform(
                 not_added: Vec::new(),
             });
     }
+    if matches!(action, Action::OpenConnectFiles) {
+        return open_connect_files().map(message).map_err(|e| ActionError {
+            message: format!("Couldn't open the connection files: {e}"),
+            code: None,
+            not_added: Vec::new(),
+        });
+    }
     // Setting Claude up edits Claude's own files; rdmd is not involved.
     if let Action::Claude(which, op) = action {
         // `claude mcp add` starts Node and can take seconds: not on this thread.
@@ -284,6 +291,7 @@ pub(crate) async fn perform(
         Action::Quit
         | Action::OpenFolder(_)
         | Action::Claude(..)
+        | Action::OpenConnectFiles
         | Action::FindFiles(_)
         | Action::BrowseFolder(_) => return Ok(Outcome::default()),
     };
@@ -298,6 +306,16 @@ pub fn parts_ready_text(list: &crate::ipc::protocol::PartsSummary) -> String {
         list.name,
         list.folder.display()
     )
+}
+
+/// Open the folder with the files for any AI app, making them if need be.
+fn open_connect_files() -> Result<String, String> {
+    use crate::mcp::connect::{ready_folder, HOW_TO_FILE};
+    use crate::mcp::install::{this_rdm, Places};
+    let exe = this_rdm().map_err(|e| e.to_string())?;
+    let how_to = ready_folder(&Places::from_env(), &exe)?.join(HOW_TO_FILE);
+    open_folder(&how_to).map_err(|e| e.to_string())?;
+    Ok(format!("The steps are in {}", how_to.display()))
 }
 
 /// Set an AI app up for this rdm, or remove rustdm from it.

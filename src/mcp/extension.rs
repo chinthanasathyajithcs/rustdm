@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use std::io::Write;
 use std::path::Path;
 
-/// The file `rdm mcp install` makes next to `rdm`.
+/// The extension file, made with the others in `super::connect`.
 pub const BUNDLE_FILE: &str = "rustdm.mcpb";
 /// Claude Desktop names an installed extension from its author and name, so
 /// this stays the same from one version to the next.
