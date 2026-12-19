@@ -155,8 +155,9 @@ async fn a_server_that_refuses_extra_connections_is_downloaded_with_the_ones_it_
         .expect("the download hung")
         .expect("the download failed although two connections were allowed");
     assert_eq!(std::fs::read(completed_path(outcome)).unwrap(), body);
+    // Room for a busy CI runner, which once took 4.3 s.
     assert!(
-        started.elapsed() < Duration::from_secs(4),
+        started.elapsed() < Duration::from_secs(10),
         "took {:?}",
         started.elapsed()
     );
