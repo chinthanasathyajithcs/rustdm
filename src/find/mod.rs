@@ -10,6 +10,7 @@ pub mod judge;
 pub mod links;
 pub mod names;
 mod order;
+pub mod page;
 pub mod parts;
 pub mod privatebin;
 pub mod suggest;
@@ -20,6 +21,7 @@ pub use deeper::MAX_MIDDLE_PAGES;
 use judge::{judge_link, SkipReason, Verdict};
 use links::{page_links, PageLink, PageLinks};
 use names::Computer;
+use page::fetch_page;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -27,8 +29,6 @@ use std::time::Duration;
 use tokio::sync::Semaphore;
 use url::Url;
 
-/// A download page is far smaller than this; more is not a page worth reading.
-pub const MAX_PAGE_BYTES: usize = 4 * 1024 * 1024;
 /// Most links checked on the network for one page, a big set of parts aside
 /// (`order::MAX_PART_CHECKS`); the rest are counted.
 pub const MAX_CHECKS: usize = 100;
@@ -127,6 +127,10 @@ pub struct FoundFiles {
     /// For a GitHub project: the release the files are from (N1e).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release: Option<github::Release>,
+    /// Scripts build this page and no file for this computer was found: the
+    /// user's browser may show more (`links::seen_links`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub more_in_browser: bool,
 }
 
 /// What a link probably is, by its address and words; a link named after a
@@ -205,7 +209,12 @@ pub async fn find_in_links(
     local: impl Fn(&Url) -> bool,
     me: Computer,
 ) -> FoundFiles {
-    let PageLinks { title, links, .. } = links;
+    let PageLinks {
+        title,
+        links,
+        by_scripts,
+        ..
+    } = links;
     let mut skipped = Skipped::default();
     let candidates = worth_checking(links, &local, &mut skipped, me);
     let checked_urls: HashSet<Url> = candidates.iter().map(|(l, _)| l.url.clone()).collect();
@@ -255,6 +264,10 @@ pub async fn find_in_links(
     let grouped = parts::group(files, |file| file.name.as_str());
     let mut singles = grouped.singles;
     suggest::suggest(&mut singles, me);
+    let more_in_browser = by_scripts
+        && grouped.sets.is_empty()
+        && host_pages.is_empty()
+        && suggest::lacks_this_computer(&singles, me);
     FoundFiles {
         page: page.to_string(),
         title,
@@ -263,6 +276,7 @@ pub async fn find_in_links(
         host_pages,
         skipped,
         release: None,
+        more_in_browser,
     }
 }
 
@@ -360,55 +374,6 @@ fn host_page(link: PageLink) -> HostPage {
         url: link.url.to_string(),
         link_text: link.text,
     }
-}
-
-/// The page's HTML, read up to `MAX_PAGE_BYTES`.
-async fn fetch_page(client: &reqwest::Client, page: &Url) -> Result<String, String> {
-    let mut response = client
-        .get(page.clone())
-        .send()
-        .await
-        .map_err(|e| format!("couldn't reach the page: {e}"))?;
-    let status = response.status();
-    if !status.is_success() {
-        return Err(format!("the page answered {}", status.as_u16()));
-    }
-    if is_a_file(&response, page) {
-        return Err("this link is a file, not a page: download it as it is".to_string());
-    }
-    let mut body = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|e| format!("the page stopped part-way: {e}"))?
-    {
-        body.extend_from_slice(&chunk);
-        if body.len() > MAX_PAGE_BYTES {
-            return Err("the page is too big to read".to_string());
-        }
-    }
-    Ok(String::from_utf8_lossy(&body).into_owned())
-}
-
-/// True when the answer is a file rather than a page: a type other than
-/// HTML, an attachment, or (with no type at all) a link named like a file.
-fn is_a_file(response: &reqwest::Response, page: &Url) -> bool {
-    let header = |name| {
-        response
-            .headers()
-            .get(name)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or_default()
-            .to_ascii_lowercase()
-    };
-    let content_type = header(reqwest::header::CONTENT_TYPE);
-    if header(reqwest::header::CONTENT_DISPOSITION).starts_with("attachment") {
-        return true;
-    }
-    if content_type.is_empty() {
-        return judge::file_ending(page).is_some();
-    }
-    !content_type.contains("html")
 }
 
 /// Check every candidate, a few at a time, keeping page order. `None` when

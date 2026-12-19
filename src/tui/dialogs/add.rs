@@ -4,6 +4,7 @@
 use super::{dialog_area, draw_box, put, render_buttons, DialogResult, DialogTarget};
 use crate::dirs::{full_folder, home_dir};
 use crate::engine::MAX_CONNECTIONS;
+use crate::find::page::BROWSER_STEPS;
 use crate::ipc::protocol::{
     AddDownloadParams, DownloadDefaults, CODE_DESTINATION_EXISTS, CODE_INVALID_PATH,
     CODE_PERMISSION_DENIED,
@@ -163,11 +164,17 @@ impl AddDialog {
         self.finding.as_deref()
     }
 
-    /// The page could not be read, or held no file: say why under the title.
+    /// The page could not be read, or held no file: say why under the title,
+    /// and under the link how the user's browser can show it, if it can.
     pub fn set_find_error(&mut self, message: String) {
         self.pending = false;
         self.read_already = self.finding.take();
-        self.title_error = Some(message);
+        let (problem, steps) = match message.strip_suffix(BROWSER_STEPS) {
+            Some(problem) => (problem.trim_end().to_string(), Some(BROWSER_STEPS)),
+            None => (message, None),
+        };
+        self.title_error = Some(problem);
+        self.errors[AddField::Url as usize] = steps.map(str::to_string);
     }
 
     pub fn handle_event(&mut self, event: &Event) -> DialogResult {
@@ -770,6 +777,7 @@ mod tests {
             host_pages: Vec::new(),
             skipped: Default::default(),
             release: None,
+            more_in_browser: false,
         }
     }
 
@@ -927,5 +935,39 @@ mod tests {
         let mut app = App::default();
         app.apply_found("https://a.example/post", Ok(found_files()));
         assert!(app.dialogs.is_empty());
+    }
+
+    #[test]
+    fn a_page_for_the_browser_shows_the_problem_and_the_steps_on_lines_that_fit() {
+        use crate::find::page::BROWSER_STEPS;
+        let mut scripted = found_files();
+        scripted.files.clear();
+        scripted.more_in_browser = true;
+        let blocked = format!(
+            "Couldn't read the page: the site checks for a real browser first. {BROWSER_STEPS}"
+        );
+        for (answer, problem) in [
+            (Ok(scripted), "No downloadable files found on this page."),
+            (
+                Err(blocked),
+                "Couldn't read the page: the site checks for a real browser first.",
+            ),
+        ] {
+            let mut app = App::default();
+            let mut add = AddDialog::new(Some(&defaults()), Some("https://a.example/post"));
+            add.handle_event(&ctrl_f());
+            app.dialogs.push(Dialog::Add(Box::new(add)));
+            app.apply_found("https://a.example/post", answer);
+            let Some(Dialog::Add(add)) = app.dialogs.last() else {
+                panic!("the Add dialog stays");
+            };
+            assert_eq!(add.title_error(), Some(problem));
+            assert!(problem.len() <= DIALOG_WIDTH as usize - 2);
+            assert_eq!(
+                add.errors[AddField::Url as usize].as_deref(),
+                Some(BROWSER_STEPS)
+            );
+            assert!(BROWSER_STEPS.len() <= (DIALOG_WIDTH - 2 - LABEL_WIDTH) as usize);
+        }
     }
 }

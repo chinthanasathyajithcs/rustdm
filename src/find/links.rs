@@ -16,6 +16,18 @@ pub const MAX_SEEN_LINKS: usize = 1000;
 /// Longest title kept from a page the browser read.
 const MAX_TITLE_CHARS: usize = 300;
 
+/// What the usual page-building tools (Next, Nuxt, React, Vue, Angular)
+/// leave in the HTML.
+const SCRIPT_MARKS: &[&str] = &[
+    "self.__next_f",
+    "__NEXT_DATA__",
+    "__NUXT__",
+    "data-reactroot",
+    "data-v-app",
+    "ng-version=",
+    "<div id=\"root\"></div>",
+    "<div id=\"app\"></div>",
+];
 /// The `role`s of menus and footers built from plain boxes.
 const MENU_ROLES: &[&str] = &["navigation", "menubar", "menu", "contentinfo"];
 
@@ -70,6 +82,8 @@ pub struct PageLinks {
     pub title: Option<String>,
     pub links: Vec<PageLink>,
     pub refresh: Option<Url>,
+    /// The page's scripts draw it, so its HTML may lack links a browser shows.
+    pub by_scripts: bool,
 }
 
 /// Read `html`, served at `page`.
@@ -109,6 +123,7 @@ pub fn page_links(html: &str, page: &Url) -> PageLinks {
         title,
         links,
         refresh,
+        by_scripts: SCRIPT_MARKS.iter().any(|mark| html.contains(mark)),
     }
 }
 
@@ -157,6 +172,7 @@ pub fn seen_links(page: &Url, seen: &SeenPage) -> PageLinks {
         title,
         links,
         refresh: None,
+        by_scripts: false,
     }
 }
 

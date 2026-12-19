@@ -59,6 +59,18 @@ pub fn suggest(files: &mut [FoundFile], me: Computer) {
     }
 }
 
+/// Whether the page is for programs (or empty) and none is for `me`: only
+/// other computers' files, or archives such as source code.
+pub(super) fn lacks_this_computer(files: &[FoundFile], me: Computer) -> bool {
+    let names: Vec<Name> = files.iter().map(Name::of).collect();
+    let about_programs = |n: &Name| os_of(&n.lower).is_some() || is_archive(&n.lower);
+    let has_mine = files
+        .iter()
+        .zip(&names)
+        .any(|(file, name)| file.suggested && os_of(&name.lower) == Some(me.os));
+    !has_mine && (names.is_empty() || names.iter().any(about_programs))
+}
+
 /// What a name says, read once. A torrent is read as the file it is for.
 struct Name {
     lower: String,

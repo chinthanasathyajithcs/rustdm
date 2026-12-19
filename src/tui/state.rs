@@ -1,6 +1,7 @@
 //! The TUI's state: what the daemon reported, what the user selected, and
 //! what the last frame drew.
 
+use crate::find::page::BROWSER_STEPS;
 use crate::find::FoundFiles;
 use crate::ipc::protocol::{
     DaemonLimits, DownloadDefaults, DownloadStatus, DownloadSummary, TelemetryTick, ToolInfo,
@@ -615,6 +616,10 @@ impl App {
                 return Some(Action::OpenParts(url.to_string()));
             }
             None => {
+                if found.more_in_browser {
+                    add.set_find_error(format!("{NO_FILES_ON_PAGE} {BROWSER_STEPS}"));
+                    return None;
+                }
                 let mut why = NO_FILES_ON_PAGE.to_string();
                 let note = note_text(&found);
                 if !note.is_empty() {

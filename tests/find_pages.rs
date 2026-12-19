@@ -136,3 +136,9 @@ async fn pages_that_were_right_stay_right() {
     assert!(names(&obs).contains(&"OBS-Studio-33.0.3-Windows-x64-Installer.exe".to_string()));
     assert!(!names(&obs).iter().any(|n| n.ends_with(".torrent")));
 }
+
+#[tokio::test]
+async fn node_says_the_browser_may_show_its_installers() {
+    let found = read(&[("/nodejs.org/en/download", page!("node"))]).await;
+    assert!(found.more_in_browser);
+}
