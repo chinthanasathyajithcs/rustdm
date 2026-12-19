@@ -3,6 +3,7 @@
 //! the right edge.
 
 use crate::ipc::protocol::{ActivityAction, ActivityEntry, WaitReason};
+use crate::tui::console_text::shown;
 use crate::tui::format::format_bytes;
 use crate::tui::state::App;
 use crate::tui::theme;
@@ -210,7 +211,7 @@ fn row(e: &ActivityEntry, show_size: bool, time: Option<String>) -> Row<'static>
     if let Some(reason) = reason {
         action.push(Span::styled(format!(" · {reason}"), theme::DIM));
     }
-    let mut cells = vec![Cell::from(e.name.clone())];
+    let mut cells = vec![Cell::from(shown(&e.name).into_owned())];
     if show_size {
         let size = e.size_bytes.map(format_bytes).unwrap_or_default();
         cells.push(Cell::from(Line::from(size).alignment(Alignment::Right)));

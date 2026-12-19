@@ -10,6 +10,7 @@ use crate::ipc::protocol::{
 };
 use crate::probe::names_a_page;
 use crate::tui::action::Action;
+use crate::tui::console_text::shown;
 use crate::tui::daemon_link::ActionError;
 use crate::tui::format::format_speed_cap;
 use crate::tui::theme;
@@ -383,7 +384,7 @@ impl AddDialog {
         );
         let mut hits = Vec::new();
         let message = match (&self.title_error, self.pending) {
-            (Some(err), _) => Span::styled(err.clone(), theme::ERROR),
+            (Some(err), _) => Span::styled(shown(err).into_owned(), theme::ERROR),
             (None, true) if self.finding.is_some() => Span::styled(
                 "Reading the page and checking its links… Esc stops",
                 theme::MUTED,
@@ -398,7 +399,7 @@ impl AddDialog {
                 hits.push((rect, DialogTarget::Field(i)));
             }
             let under = match &self.errors[i] {
-                Some(err) => Span::styled(err.clone(), theme::ERROR),
+                Some(err) => Span::styled(shown(err).into_owned(), theme::ERROR),
                 None => Span::styled(field.hint(), theme::DIM),
             };
             let indent = Span::raw(" ".repeat(LABEL_WIDTH as usize));

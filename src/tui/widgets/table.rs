@@ -1,6 +1,7 @@
 //! The downloads table, and the progress bar and size text it shares.
 
 use crate::ipc::protocol::{AddedBy, DownloadSummary};
+use crate::tui::console_text::shown;
 use crate::tui::format::{format_bytes, format_eta, format_speed, fraction_done, status_span};
 use crate::tui::state::App;
 use crate::tui::theme;
@@ -134,7 +135,7 @@ pub fn table_layout(width: u16) -> TableLayout {
 
 /// The file name, after an AI badge when Claude added the download.
 fn name_line(d: &DownloadSummary) -> Line<'static> {
-    let name = Span::raw(d.filename.clone());
+    let name = Span::raw(shown(&d.filename).into_owned());
     if d.added_by == Some(AddedBy::Ai) {
         Line::from(vec![
             Span::styled(" AI ", theme::AI_BADGE),

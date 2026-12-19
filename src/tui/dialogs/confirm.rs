@@ -3,6 +3,7 @@
 use super::{dialog_area, draw_box, put, render_buttons, DialogResult, DialogTarget};
 use crate::ipc::protocol::{DownloadSummary, WaitReason};
 use crate::tui::action::Action;
+use crate::tui::console_text::shown;
 use crate::tui::daemon_link::ActionError;
 use crate::tui::format::format_bytes;
 use crate::tui::theme;
@@ -193,10 +194,9 @@ impl ConfirmDialog {
     }
 
     pub fn render(&self, frame: &mut Frame, area: Rect) -> Vec<(Rect, DialogTarget)> {
+        let asked = shown(&self.question);
         let text_width = CONFIRM_WIDTH.min(area.width).saturating_sub(2).max(1);
-        let question_rows = (self.question.chars().count() as u16)
-            .div_ceil(text_width)
-            .max(1);
+        let question_rows = (asked.chars().count() as u16).div_ceil(text_width).max(1);
         let height = question_rows + 4;
         let inner = draw_box(frame, dialog_area(area, CONFIRM_WIDTH, height), self.title);
         let question = Rect::new(
@@ -206,11 +206,11 @@ impl ConfirmDialog {
             question_rows.min(inner.height),
         );
         frame.render_widget(
-            Paragraph::new(self.question.as_str()).wrap(Wrap { trim: true }),
+            Paragraph::new(asked.as_ref()).wrap(Wrap { trim: true }),
             question,
         );
         let status = match (&self.error, self.pending) {
-            (Some(err), _) => Span::styled(err.clone(), theme::ERROR),
+            (Some(err), _) => Span::styled(shown(err).into_owned(), theme::ERROR),
             (None, true) => Span::styled("Working…", theme::MUTED),
             (None, false) => Span::raw(""),
         };

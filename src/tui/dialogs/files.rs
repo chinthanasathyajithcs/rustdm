@@ -11,6 +11,7 @@ use crate::ipc::protocol::{
 };
 use crate::mcp::batch::batch_folder;
 use crate::tui::action::Action;
+use crate::tui::console_text::shown;
 use crate::tui::daemon_link::ActionError;
 use crate::tui::format::format_bytes;
 use crate::tui::theme;
@@ -250,10 +251,13 @@ impl FilesDialog {
             frame,
             inner,
             0,
-            Line::from(Span::styled(self.title.clone(), theme::PANEL_TITLE)),
+            Line::from(Span::styled(
+                shown(&self.title).into_owned(),
+                theme::PANEL_TITLE,
+            )),
         );
-        let shown = self.render_rows(frame, inner, &mut hits);
-        let folder_row = 1 + shown;
+        let list_rows = self.render_rows(frame, inner, &mut hits);
+        let folder_row = 1 + list_rows;
         if let Some(rect) = self.render_folder(frame, inner, folder_row) {
             hits.push((rect, DialogTarget::Field(0)));
         }
@@ -265,7 +269,7 @@ impl FilesDialog {
         );
         let ticked = self.rows.iter().filter(|r| r.ticked).count();
         let message = match (&self.error, self.pending) {
-            (Some(err), _) => Span::styled(err.clone(), theme::ERROR),
+            (Some(err), _) => Span::styled(shown(err).into_owned(), theme::ERROR),
             (None, true) => Span::styled("Adding…", theme::MUTED),
             (None, false) => Span::styled(
                 format!(
@@ -307,7 +311,7 @@ impl FilesDialog {
                 theme::MUTED
             };
             let tick = if row.ticked { "[x]" } else { "[ ]" };
-            let text = format!("{tick} {}", row.text);
+            let text = format!("{tick} {}", shown(&row.text));
             let rect = Rect::new(inner.x, inner.y + 1 + count, inner.width, 1);
             frame.render_widget(Paragraph::new(text).style(style), rect);
             hits.push((rect, DialogTarget::Row(i)));

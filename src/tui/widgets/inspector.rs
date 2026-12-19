@@ -3,6 +3,7 @@
 use crate::ipc::protocol::{
     AddedBy, ChecksumState, DownloadStatus, DownloadSummary, ScanState, TelemetryTick, UnpackState,
 };
+use crate::tui::console_text::shown;
 use crate::tui::format::{format_eta, format_speed, format_speed_cap, status_span, step_text};
 use crate::tui::state::App;
 use crate::tui::theme;
@@ -34,7 +35,7 @@ pub fn render_inspector(frame: &mut Frame, app: &App, area: Rect) {
 
     let block = Block::new()
         .borders(Borders::ALL)
-        .title(format!(" {} ", d.filename))
+        .title(format!(" {} ", shown(&d.filename)))
         .title_style(theme::PANEL_TITLE)
         .border_style(theme::PANEL);
     // On the bottom border, where no long name can push it out.
@@ -84,7 +85,7 @@ fn render_info(
         ]),
         (None, Some(err), _) => Line::from(vec![
             Span::styled("Error ", label),
-            Span::styled(err.clone(), theme::ERROR),
+            Span::styled(shown(err).into_owned(), theme::ERROR),
         ]),
         (None, None, Some(step)) => Line::from(vec![
             Span::styled("Now ", label),
@@ -92,12 +93,15 @@ fn render_info(
         ]),
         (None, None, None) => Line::from(vec![
             Span::styled("Saved to ", label),
-            Span::raw(d.destination.display().to_string()),
+            Span::raw(shown(&d.destination.display().to_string()).into_owned()),
         ]),
     };
     let lines = vec![
         first,
-        Line::from(vec![Span::styled("URL ", label), Span::raw(d.url.clone())]),
+        Line::from(vec![
+            Span::styled("URL ", label),
+            Span::raw(shown(&d.url).into_owned()),
+        ]),
         last,
     ];
     frame.render_widget(Paragraph::new(lines), area);
@@ -135,7 +139,7 @@ fn unpack_span(state: &UnpackState) -> Span<'static> {
         UnpackState::Running { percent: None } => Span::styled("unpacking…", theme::WORKING),
         UnpackState::Done { folder, files } => {
             let name = folder.file_name().unwrap_or_default().to_string_lossy();
-            Span::raw(cut(format!("{files} files in {name}")))
+            Span::raw(cut(shown(&format!("{files} files in {name}")).into_owned()))
         }
         UnpackState::NeedsPassword => {
             Span::styled("needs a password: open it in 7-Zip", theme::ERROR)

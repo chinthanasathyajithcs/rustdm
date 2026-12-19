@@ -8,6 +8,7 @@ use crate::ipc::protocol::{
     CODE_INVALID_PATH, CODE_PERMISSION_DENIED,
 };
 use crate::tui::action::Action;
+use crate::tui::console_text::shown;
 use crate::tui::daemon_link::ActionError;
 use crate::tui::format::format_bytes;
 use crate::tui::theme;
@@ -257,15 +258,19 @@ impl QualityDialog {
             "Choose a quality",
         );
         let mut hits = Vec::new();
-        let title = title_text(&self.title, self.duration_secs, inner.width as usize);
+        let title = title_text(
+            &shown(&self.title),
+            self.duration_secs,
+            inner.width as usize,
+        );
         put(
             frame,
             inner,
             0,
             Line::from(Span::styled(title, theme::PANEL_TITLE)),
         );
-        let shown = self.render_rows(frame, inner, &mut hits);
-        let folder_row = 1 + shown;
+        let list_rows = self.render_rows(frame, inner, &mut hits);
+        let folder_row = 1 + list_rows;
         let fields = [
             ("Folder", &self.folder, QualityFocus::Folder),
             ("Name", &self.name, QualityFocus::Name),
@@ -277,7 +282,7 @@ impl QualityDialog {
             }
         }
         let message = match (&self.error, self.pending) {
-            (Some(err), _) => Span::styled(err.clone(), theme::ERROR),
+            (Some(err), _) => Span::styled(shown(err).into_owned(), theme::ERROR),
             (None, true) => Span::styled("Starting…", theme::MUTED),
             (None, false) => {
                 Span::styled("Up and Down choose · Tab moves to the fields", theme::DIM)
@@ -309,9 +314,9 @@ impl QualityDialog {
         let start = (self.cursor + 1).saturating_sub(room);
         let label_width = self.choices.iter().map(|c| c.label.chars().count()).max();
         let label_width = label_width.unwrap_or(0);
-        let shown = self.choices.iter().enumerate().skip(start).take(room);
+        let in_view = self.choices.iter().enumerate().skip(start).take(room);
         let mut count = 0;
-        for (i, choice) in shown {
+        for (i, choice) in in_view {
             let row = 1 + count;
             let on_cursor = i == self.cursor;
             let marker = if on_cursor { "> " } else { "  " };

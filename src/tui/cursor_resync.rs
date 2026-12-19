@@ -6,10 +6,11 @@
 //! the cursor when a cell is not right after the last one it drew, so the rest
 //! of the row lands too far right, and later updates, which do move the
 //! cursor, write over that shifted text and leave mixed-up digits behind.
-//! This wrapper moves the cursor again after every non-ASCII cell, so a
-//! wrongly measured character can only spill into the next cell, which is
-//! then drawn over at its own column.
+//! This wrapper moves the cursor again after every non-ASCII cell, so each
+//! cell starts in its own column. It also draws the vowel signs that
+//! `console_text` gave cells of their own.
 
+use super::console_text::real_sign;
 use ratatui::backend::{Backend, ClearType, WindowSize};
 use ratatui::buffer::Cell;
 use ratatui::layout::{Position, Size};
@@ -34,12 +35,21 @@ impl<B: Backend> Backend for CursorResync<B> {
     {
         let mut run: Vec<(u16, u16, &'a Cell)> = Vec::new();
         for item in content {
-            let ends_run = !item.2.symbol().is_ascii();
-            run.push(item);
-            if ends_run {
-                // A new draw call starts with a cursor move to its first cell.
-                self.inner.draw(std::mem::take(&mut run).into_iter())?;
+            let (x, y, cell) = item;
+            if cell.symbol().is_ascii() {
+                run.push(item);
+                continue;
             }
+            // A new draw call starts with a cursor move to its first cell.
+            if let Some(sign) = real_sign(cell) {
+                if !run.is_empty() {
+                    self.inner.draw(std::mem::take(&mut run).into_iter())?;
+                }
+                self.inner.draw(std::iter::once((x, y, &sign)))?;
+                continue;
+            }
+            run.push(item);
+            self.inner.draw(std::mem::take(&mut run).into_iter())?;
         }
         if run.is_empty() {
             return Ok(());

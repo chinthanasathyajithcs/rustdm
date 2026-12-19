@@ -1,6 +1,7 @@
 //! A one-line text field: cursor movement, editing and paste, measured in
 //! characters so any text is safe to edit.
 
+use crate::tui::console_text::shown_chars;
 use crate::tui::theme;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Position, Rect};
@@ -69,7 +70,7 @@ impl TextField {
         if area.width == 0 || area.height == 0 {
             return;
         }
-        let chars: Vec<char> = self.text.chars().collect();
+        let chars = shown_chars(&self.text);
         // Keep one cell free for the cursor after the last character.
         let room = area.width as usize - 1;
         let mut start = self.cursor;
@@ -271,5 +272,18 @@ mod tests {
         for width in [1, 2, 3, 10] {
             rendered(&field, width);
         }
+    }
+
+    #[test]
+    fn vowel_signs_are_shown_and_the_cursor_sits_after_them() {
+        use crate::tui::console_text::test_console::signs_take_columns_in_this_test;
+        signs_take_columns_in_this_test();
+        let field = TextField::new("පිට");
+        let mut terminal = Terminal::new(TestBackend::new(10, 1)).unwrap();
+        terminal
+            .draw(|f| field.render(f, Rect::new(0, 0, 10, 1), true))
+            .unwrap();
+        terminal.backend_mut().assert_cursor_position((3, 0));
+        assert_eq!(field.text(), "පිට", "the text itself stays as it is");
     }
 }

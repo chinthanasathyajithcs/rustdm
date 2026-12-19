@@ -3,6 +3,7 @@
 use super::{dialog_area, draw_box, put, render_buttons, DialogResult, DialogTarget};
 use crate::ipc::protocol::DownloadSummary;
 use crate::tui::action::Action;
+use crate::tui::console_text::shown;
 use crate::tui::daemon_link::ActionError;
 use crate::tui::format::format_speed_cap;
 use crate::tui::theme;
@@ -122,7 +123,7 @@ impl SpeedDialog {
             hits.push((value, DialogTarget::Field(0)));
         }
         let under = match &self.error {
-            Some(err) => Span::styled(err.clone(), theme::ERROR),
+            Some(err) => Span::styled(shown(err).into_owned(), theme::ERROR),
             None => Span::styled(HINT, theme::DIM),
         };
         let indent = Span::raw(" ".repeat(LABEL_WIDTH as usize));

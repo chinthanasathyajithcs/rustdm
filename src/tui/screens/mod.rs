@@ -9,6 +9,7 @@ pub mod logs;
 pub mod settings;
 
 use crate::tui::action::Action;
+use crate::tui::console_text;
 use crate::tui::dialogs::confirm::ConfirmDialog;
 use crate::tui::dialogs::{Dialog, DialogResult};
 use crate::tui::format::format_speed;
@@ -181,6 +182,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
             app.hits.dialog = dialog.render(frame, area);
         }
     }
+    console_text::keep_to_columns(frame.buffer_mut());
 }
 
 fn render_header(frame: &mut Frame, app: &App, area: Rect) -> Vec<(Rect, Screen)> {
@@ -244,7 +246,10 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
             } else {
                 theme::SUCCESS
             };
-            Line::from(Span::styled(notice.text.clone(), style))
+            Line::from(Span::styled(
+                console_text::shown(&notice.text).into_owned(),
+                style,
+            ))
         }
         None => Line::from(footer_spans(&keys_that_fit(
             help::keys(app.screen),

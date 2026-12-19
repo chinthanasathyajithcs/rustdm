@@ -2,6 +2,7 @@
 //! and below it the notices the footer has shown.
 
 use crate::tui::action::Action;
+use crate::tui::console_text::shown;
 use crate::tui::screens::activity::{activity_height, render_activity};
 use crate::tui::state::{App, Notice};
 use crate::tui::theme;
@@ -179,7 +180,7 @@ pub fn render(frame: &mut Frame, app: &mut App, area: Rect) {
 
 fn render_log(frame: &mut Frame, app: &mut App, area: Rect, focused: bool) {
     let mut title = match &app.log_path {
-        Some(path) => format!(" Log: {} ", path.display()),
+        Some(path) => format!(" Log: {} ", shown(&path.display().to_string())),
         None => " Log ".to_string(),
     };
     if app.logs.scroll > 0 {
@@ -199,14 +200,17 @@ fn render_log(frame: &mut Frame, app: &mut App, area: Rect, focused: bool) {
     app.logs.scroll = app.logs.scroll.min(max_scroll(&app.logs));
 
     if let Some(err) = &app.logs.error {
-        frame.render_widget(Paragraph::new(err.as_str()).style(theme::MUTED), inner);
+        frame.render_widget(
+            Paragraph::new(shown(err).into_owned()).style(theme::MUTED),
+            inner,
+        );
         return;
     }
     let end = app.logs.lines.len() - app.logs.scroll;
     let start = end.saturating_sub(inner.height as usize);
     let lines: Vec<Line> = app.logs.lines[start..end]
         .iter()
-        .map(|l| Line::raw(l.as_str()))
+        .map(|l| Line::raw(shown(l)))
         .collect();
     frame.render_widget(Paragraph::new(lines), inner);
 }
@@ -234,7 +238,7 @@ fn notice_line(notice: &Notice) -> Line<'_> {
     } else {
         theme::MUTED
     };
-    Line::styled(notice.text.as_str(), style)
+    Line::styled(shown(&notice.text), style)
 }
 
 #[cfg(test)]

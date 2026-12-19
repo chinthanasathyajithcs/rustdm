@@ -9,6 +9,7 @@ pub mod save;
 pub mod speed;
 
 use crate::tui::action::Action;
+use crate::tui::console_text::shown;
 use crate::tui::daemon_link::ActionError;
 use crate::tui::theme;
 use add::AddDialog;
@@ -136,7 +137,7 @@ pub fn dialog_area(screen: Rect, wanted_width: u16, wanted_height: u16) -> Rect 
 pub(crate) fn draw_box(frame: &mut Frame, area: Rect, title: &str) -> Rect {
     let block = Block::new()
         .borders(Borders::ALL)
-        .title(format!(" {title} "))
+        .title(format!(" {} ", shown(title)))
         .border_style(theme::ACCENT);
     let inner = block.inner(area);
     frame.render_widget(Clear, area);
