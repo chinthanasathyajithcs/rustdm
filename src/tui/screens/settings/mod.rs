@@ -75,6 +75,9 @@ enum Group {
     Ai,
 }
 
+/// Always shown under "Other AI apps", which says little by itself.
+const OTHER_APPS_NOTE: &str = "For any app that supports MCP, or if a setup above fails";
+
 const GROUPS: [(&str, Group); 4] = [
     ("Limits", Group::Limits),
     ("New downloads", Group::NewDownloads),
@@ -579,6 +582,11 @@ fn render_field_block(
         let indent = Span::raw(" ".repeat((INDENT + LABEL_WIDTH) as usize));
         let hint = Span::styled("u Update · b Go back to the version before", theme::DIM);
         put_line(frame, rows, Line::from(vec![indent, hint]));
+    }
+    if field == SettingsField::OtherAiApps {
+        let indent = Span::raw(" ".repeat((INDENT + LABEL_WIDTH) as usize));
+        let note = Span::styled(OTHER_APPS_NOTE, theme::DIM);
+        put_line(frame, rows, Line::from(vec![indent, note]));
     }
     if selected && field == SettingsField::OtherAiApps {
         let indent = Span::raw(" ".repeat((INDENT + LABEL_WIDTH) as usize));
