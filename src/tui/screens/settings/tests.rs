@@ -589,8 +589,18 @@ fn the_rustdm_row_shows_a_newer_version_and_u_and_b_update_or_go_back() {
 #[test]
 fn the_other_ai_apps_row_opens_the_connection_files() {
     let mut app = claude_app([PlaceState::SetUp, PlaceState::SetUp]);
+    let note = "For any app that supports MCP, or if a setup above fails";
+    let mut terminal = Terminal::new(TestBackend::new(100, 50)).unwrap();
+    terminal.draw(|f| screens::render(f, &mut app)).unwrap();
+    let text = screen_text(&terminal);
+    assert!(
+        text.contains(note),
+        "shown before the row is selected: {text}"
+    );
+    assert!(!text.contains("o Open the files"), "{text}");
     app.settings.selected = SettingsField::OtherAiApps;
     let text = draw(&mut app);
+    assert!(text.contains(note), "{text}");
     assert!(text.contains("Other AI apps"), "{text}");
     assert!(text.contains("o Open the files and steps"), "{text}");
     for code in [KeyCode::Char('o'), KeyCode::Enter] {
