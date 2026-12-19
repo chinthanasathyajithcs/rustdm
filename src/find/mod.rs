@@ -8,6 +8,8 @@ pub mod deeper;
 pub mod github;
 pub mod judge;
 pub mod links;
+pub mod names;
+mod order;
 pub mod parts;
 pub mod privatebin;
 pub mod suggest;
@@ -17,6 +19,7 @@ use crate::template::{pick_name, sanitize_component};
 pub use deeper::MAX_MIDDLE_PAGES;
 use judge::{judge_link, SkipReason, Verdict};
 use links::{page_links, PageLink, PageLinks};
+use names::Computer;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -26,7 +29,8 @@ use url::Url;
 
 /// A download page is far smaller than this; more is not a page worth reading.
 pub const MAX_PAGE_BYTES: usize = 4 * 1024 * 1024;
-/// Most links checked on the network for one page; the rest are counted.
+/// Most links checked on the network for one page, a big set of parts aside
+/// (`order::MAX_PART_CHECKS`); the rest are counted.
 pub const MAX_CHECKS: usize = 100;
 /// Links checked at the same time.
 const CHECKS_AT_ONCE: usize = 8;
@@ -159,6 +163,17 @@ pub async fn find_files_except(
     page: &Url,
     local: impl Fn(&Url) -> bool,
 ) -> Result<FoundFiles, String> {
+    find_files_for(client, page, local, Computer::this()).await
+}
+
+/// `find_files_except`, for the computer `me`: its files are checked and
+/// suggested first.
+pub async fn find_files_for(
+    client: &reqwest::Client,
+    page: &Url,
+    local: impl Fn(&Url) -> bool,
+    me: Computer,
+) -> Result<FoundFiles, String> {
     if privatebin::is_paste_link(page) {
         match privatebin::read_paste(client, page).await {
             Ok(paste) => {
@@ -169,7 +184,7 @@ pub async fn find_files_except(
                     });
                 }
                 let links = links::seen_links(page, &seen);
-                return Ok(find_in_links(client, page, links, local).await);
+                return Ok(find_in_links(client, page, links, local, me).await);
             }
             Err(privatebin::PasteError::Failed(why)) => return Err(why),
             Err(privatebin::PasteError::NotAPaste) => {} // an ordinary page
@@ -178,7 +193,7 @@ pub async fn find_files_except(
     let html = fetch_page(client, page).await?;
     // Parsed and dropped here: a parsed page can't be held across an await.
     let links = page_links(&html, page);
-    Ok(find_in_links(client, page, links, local).await)
+    Ok(find_in_links(client, page, links, local, me).await)
 }
 
 /// Find the files among `links`, the links of the page at `page` (read by
@@ -188,10 +203,11 @@ pub async fn find_in_links(
     page: &Url,
     links: PageLinks,
     local: impl Fn(&Url) -> bool,
+    me: Computer,
 ) -> FoundFiles {
     let PageLinks { title, links, .. } = links;
     let mut skipped = Skipped::default();
-    let candidates = worth_checking(links, &local, &mut skipped);
+    let candidates = worth_checking(links, &local, &mut skipped, me);
     let checked_urls: HashSet<Url> = candidates.iter().map(|(l, _)| l.url.clone()).collect();
 
     let checked = check_all(client, candidates).await;
@@ -210,9 +226,10 @@ pub async fn find_in_links(
             Answer::Got(found) => add_or_mirror(&mut files, found_file(&link, &found)),
         }
     }
+    let (in_menu, in_text): (Vec<_>, Vec<_>) = pages.into_iter().partition(|(l, _)| l.in_menu);
     let mut host_pages = look_deeper(
         client,
-        pages,
+        in_text,
         &checked_urls,
         &mut files,
         &mut skipped,
@@ -220,9 +237,24 @@ pub async fn find_in_links(
     )
     .await;
     host_pages.extend(for_browser);
+    // The site's menu leads to other downloads than this page's, so its
+    // pages are opened only when this one gave nothing.
+    if files.is_empty() && host_pages.is_empty() {
+        host_pages = look_deeper(
+            client,
+            in_menu,
+            &checked_urls,
+            &mut files,
+            &mut skipped,
+            &local,
+        )
+        .await;
+    } else {
+        skipped.pages += in_menu.len();
+    }
     let grouped = parts::group(files, |file| file.name.as_str());
     let mut singles = grouped.singles;
-    suggest::suggest(&mut singles, suggest::Computer::this());
+    suggest::suggest(&mut singles, me);
     FoundFiles {
         page: page.to_string(),
         title,
@@ -235,11 +267,13 @@ pub async fn find_in_links(
 }
 
 /// The links worth a check on the network, each with whether it is named
-/// like a file (at most `MAX_CHECKS`); the rest counted in `skipped`.
+/// like a file: the likeliest `MAX_CHECKS` (see `order`), in page order. The
+/// rest are counted in `skipped`.
 fn worth_checking(
     links: Vec<PageLink>,
     local: &impl Fn(&Url) -> bool,
     skipped: &mut Skipped,
+    me: Computer,
 ) -> Vec<(PageLink, bool)> {
     let mut candidates = Vec::new();
     for link in links {
@@ -257,9 +291,16 @@ fn worth_checking(
             }
         }
     }
-    skipped.not_checked = candidates.len().saturating_sub(MAX_CHECKS);
-    candidates.truncate(MAX_CHECKS);
+    let names: Vec<Option<String>> = candidates.iter().map(|(l, _)| l.file_name()).collect();
+    let kept = order::likeliest(&names, me, MAX_CHECKS);
+    skipped.not_checked = candidates.len() - kept.len();
+    let mut kept = kept.into_iter().peekable();
     candidates
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| kept.next_if_eq(i).is_some())
+        .map(|(_, candidate)| candidate)
+        .collect()
 }
 
 /// Open the links that turned out to be pages, one step deeper, and add the

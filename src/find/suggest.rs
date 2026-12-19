@@ -3,240 +3,21 @@
 //! the page has any, the newest version of each, the plain one of an
 //! installer in many languages, one format of each release (an installer
 //! before an archive), and never source code, patches or checksum files.
+//! The page's own files come before those of the pages it links to, direct
+//! files before torrents, and stable versions before test ones.
 //! Every file gets a short reason either way, so the user sees why.
 
+use super::judge::is_usual_download;
+use super::names::{
+    arch_name, arch_of, is_archive, is_test_version, never, os_name, os_of, release_key, shape,
+    without_arch, Computer, Version,
+};
 use super::FoundFile;
 
-/// The computer the files are for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Computer {
-    pub os: Os,
-    pub arch: Arch,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Os {
-    Windows,
-    Linux,
-    Mac,
-    Android,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Arch {
-    X64,
-    Arm64,
-    X86,
-    Arm,
-    /// Itanium, PowerPC, RISC-V and other rare chips.
-    Other,
-}
-
-impl Computer {
-    /// The computer rustdm runs on.
-    pub fn this() -> Self {
-        let os = match std::env::consts::OS {
-            "windows" => Os::Windows,
-            "macos" => Os::Mac,
-            "android" => Os::Android,
-            _ => Os::Linux,
-        };
-        let arch = match std::env::consts::ARCH {
-            "aarch64" => Arch::Arm64,
-            "x86" => Arch::X86,
-            "arm" => Arch::Arm,
-            _ => Arch::X64,
-        };
-        Self { os, arch }
-    }
-
-    fn label(self) -> String {
-        format!("{} {}", os_name(self.os), arch_name(self.arch))
-    }
-}
-
-fn os_name(os: Os) -> &'static str {
-    match os {
-        Os::Windows => "Windows",
-        Os::Linux => "Linux",
-        Os::Mac => "Mac",
-        Os::Android => "Android",
-    }
-}
-
-fn arch_name(arch: Arch) -> &'static str {
-    match arch {
-        Arch::X64 => "64-bit",
-        Arch::Arm64 => "ARM 64-bit",
-        Arch::X86 => "32-bit",
-        Arch::Arm => "ARM",
-        Arch::Other => "another kind of computer",
-    }
-}
-
-/// The words of a name: split at anything that is not a letter or digit.
-fn words(lower: &str) -> Vec<&str> {
-    lower
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .collect()
-}
-
-fn os_of(lower: &str) -> Option<Os> {
-    let w = words(lower);
-    let has = |list: &[&str]| w.iter().any(|x| list.contains(x));
-    let ends = |list: &[&str]| list.iter().any(|e| lower.ends_with(e));
-    // `rarmacos` and `rarlinux` are one word, so those two count anywhere.
-    if has(&["mac", "osx", "darwin", "apple"]) || lower.contains("macos") || ends(&[".dmg", ".pkg"])
-    {
-        Some(Os::Mac)
-    } else if has(&["android"]) || ends(&[".apk"]) {
-        Some(Os::Android)
-    } else if has(&["ubuntu", "debian", "fedora", "appimage"])
-        || lower.contains("linux")
-        || ends(&[".deb", ".rpm", ".appimage", ".snap", ".flatpak"])
-    {
-        Some(Os::Linux)
-    } else if has(&["win", "windows", "win32", "win64", "winarm64"])
-        || ends(&[".exe", ".msi", ".msix"])
-    {
-        Some(Os::Windows)
-    } else {
-        None
-    }
-}
-
-fn arch_of(lower: &str) -> Option<Arch> {
-    let w = words(lower);
-    let has = |list: &[&str]| w.iter().any(|x| list.contains(x));
-    if has(&["arm64", "aarch64", "winarm64"]) {
-        Some(Arch::Arm64)
-    } else if has(&["x64", "x86_64", "amd64", "win64", "64bit"]) || lower.contains("x86_64") {
-        Some(Arch::X64)
-    } else if has(&[
-        "x86", "386", "i386", "i586", "i686", "ia32", "win32", "32bit",
-    ]) {
-        Some(Arch::X86)
-    } else if has(&[
-        "arm", "armhf", "armel", "armv5", "armv6", "armv6l", "armv7", "armv7l",
-    ]) {
-        Some(Arch::Arm)
-    } else if has(&[
-        "ia64",
-        "itanium",
-        "ppc",
-        "ppc64",
-        "ppc64le",
-        "powerpc",
-        "powerpc64",
-        "powerpc64le",
-        "s390x",
-        "riscv64",
-        "mips",
-        "mips64",
-        "mipsel",
-        "loongarch64",
-        "loong64",
-        "riscv64gc",
-        "sparc",
-        "sparc64",
-    ]) {
-        Some(Arch::Other)
-    } else {
-        None
-    }
-}
-
-/// Why a file is never suggested, whatever else it is.
-fn never(lower: &str) -> Option<&'static str> {
-    let w = words(lower);
-    let has = |list: &[&str]| w.iter().any(|x| list.contains(x));
-    let ends = |list: &[&str]| list.iter().any(|e| lower.ends_with(e));
-    if ends(&[
-        ".sha256", ".sha512", ".sha1", ".md5", ".sig", ".asc", ".sum", ".minisig",
-    ]) || has(&["sha256sums", "checksums", "sha256sum"])
-    {
-        Some("checksum or signature")
-    } else if ends(&[".diff", ".patch", ".diff.gz", ".patch.gz", ".diff.xz"]) {
-        Some("a patch")
-    } else if has(&["src", "source", "sources"]) {
-        Some("source code")
-    } else if has(&["debug", "dbg", "symbols", "pdb"]) {
-        Some("debug files")
-    } else {
-        None
-    }
-}
-
-/// The name with each version-like run of digits (`2.12.3`, `2606`) as `#`,
-/// and the numbers found, for "same thing, another version".
-fn shape(lower: &str) -> (String, Vec<u64>) {
-    let mut out = String::new();
-    let mut numbers = Vec::new();
-    let mut chars = lower.chars().peekable();
-    while let Some(c) = chars.next() {
-        if !c.is_ascii_digit() {
-            out.push(c);
-            continue;
-        }
-        let mut run = String::from(c);
-        loop {
-            match chars.peek() {
-                Some(d) if d.is_ascii_digit() => run.push(chars.next().unwrap()),
-                // `2.12` stays one run; `.tar` ends it.
-                Some('.') => {
-                    let mut ahead = chars.clone();
-                    ahead.next();
-                    if ahead.peek().is_some_and(char::is_ascii_digit) {
-                        run.push(chars.next().unwrap());
-                    } else {
-                        break;
-                    }
-                }
-                _ => break,
-            }
-        }
-        numbers.extend(run.split('.').filter_map(|n| n.parse::<u64>().ok()));
-        out.push('#');
-    }
-    (out, numbers)
-}
-
-/// The name without its arch word, so `7z2606-x64.exe` and `7z2606.exe`
-/// read as one release.
-fn without_arch(lower: &str) -> String {
-    const ARCH_WORDS: [&str; 12] = [
-        "-x86_64", "_x86_64", "-amd64", "_amd64", "-x64", "_x64", "-arm64", "_arm64", "-aarch64",
-        "-x86", "-win64", "-win32",
-    ];
-    let mut out = lower.to_string();
-    for word in ARCH_WORDS {
-        out = out.replace(word, "");
-    }
-    out
-}
-
-fn is_archive(lower: &str) -> bool {
-    [
-        ".zip", ".7z", ".rar", ".tar", ".gz", ".xz", ".bz2", ".zst", ".tgz",
-    ]
-    .iter()
-    .any(|e| lower.ends_with(e))
-}
-
-/// The name without the format it comes in: `.tar.gz`, `.tar.xz`, `.zip`,
-/// `.7z`, `.exe`, `.msi`.
-fn release_key(lower: &str) -> String {
-    const FORMATS: [&str; 10] = [
-        ".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst", ".tgz", ".zip", ".7z", ".exe", ".msi", ".rar",
-    ];
-    for f in FORMATS {
-        if let Some(stem) = lower.strip_suffix(f) {
-            return stem.to_string();
-        }
-    }
-    lower.to_string()
-}
+/// Beside a file this big, a small one of an unusual kind is an extra.
+const BIG_FILE_BYTES: u64 = 10 * 1024 * 1024;
+const SMALL_EXTRA_BYTES: u64 = 1024 * 1024;
+const TORRENT: &str = ".torrent";
 
 /// For `winrar-x64-730de`, the shape of the plain `winrar-x64-730`: letters
 /// right after the last number name a language or an edition.
@@ -252,21 +33,112 @@ fn format_rank(lower: &str) -> u8 {
         0
     } else if lower.ends_with(".msi") {
         1
-    } else {
+    } else if lower.ends_with(".msix") {
         2
+    } else {
+        3
     }
 }
 
 /// Mark each file as suggested or not, with its reason.
 pub fn suggest(files: &mut [FoundFile], me: Computer) {
-    let lower: Vec<String> = files.iter().map(|f| f.name.to_ascii_lowercase()).collect();
-    let mut why: Vec<Option<String>> = vec![None; files.len()];
-    let mut ok = vec![true; files.len()];
-    let page_has_mine = lower.iter().any(|n| os_of(n) == Some(me.os));
+    let mut marks = Marks::new(files, me);
+    marks.drop_never_and_other_computers();
+    marks.drop_other_pages_files();
+    marks.drop_small_extras();
+    marks.drop_torrents();
+    marks.drop_test_versions();
+    marks.keep_newest();
+    marks.keep_plain_language();
+    marks.keep_this_arch();
+    marks.keep_one_format();
+    let reasons: Vec<(bool, String)> = (0..files.len()).map(|i| marks.verdict(i)).collect();
+    for (file, (suggested, why)) in files.iter_mut().zip(reasons) {
+        file.suggested = suggested;
+        file.why = Some(why);
+    }
+}
 
-    // 1. Never: checksums, patches, source; files for another computer.
-    for (i, name) in lower.iter().enumerate() {
-        let reason = never(name).map(str::to_string).or_else(|| {
+/// What a name says, read once. A torrent is read as the file it is for.
+struct Name {
+    lower: String,
+    is_torrent: bool,
+    shape: String,
+    versions: Version,
+    from_other_page: bool,
+    size_bytes: Option<u64>,
+    shown: String,
+}
+
+impl Name {
+    fn of(file: &FoundFile) -> Self {
+        let full = file.name.to_ascii_lowercase();
+        let (lower, is_torrent) = match full.strip_suffix(TORRENT) {
+            Some(base) => (base.to_string(), true),
+            None => (full, false),
+        };
+        // The format is left out, so `.tar.xz` and `.tar.gz` count as one kind.
+        let (shape, versions) = shape(&release_key(&lower));
+        Self {
+            lower,
+            is_torrent,
+            shape,
+            versions,
+            from_other_page: file.via.is_some(),
+            size_bytes: file.size_bytes,
+            shown: file.name.clone(),
+        }
+    }
+
+    /// What comes before the first number: `node-v` of `node-v26.15.1.tar.gz`.
+    fn product(&self) -> &str {
+        let end = self.lower.find(|c: char| c.is_ascii_digit());
+        &self.lower[..end.unwrap_or(self.lower.len())]
+    }
+}
+
+/// The files of a page while they are weighed: each step rules some out,
+/// and only looks at those still in.
+struct Marks {
+    names: Vec<Name>,
+    /// Why a file is out; `None` while it is in.
+    out: Vec<Option<String>>,
+    me: Computer,
+}
+
+impl Marks {
+    fn new(files: &[FoundFile], me: Computer) -> Self {
+        Self {
+            names: files.iter().map(Name::of).collect(),
+            out: vec![None; files.len()],
+            me,
+        }
+    }
+
+    /// The files still in.
+    fn left(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.names.len()).filter(|&i| self.out[i].is_none())
+    }
+
+    /// Rule out each file still in for which `reason` gives one, one by one:
+    /// a file ruled out no longer counts for the next.
+    fn rule_out(&mut self, reason: impl Fn(&Self, usize) -> Option<String>) {
+        for i in 0..self.names.len() {
+            if self.out[i].is_none() {
+                self.out[i] = reason(self, i);
+            }
+        }
+    }
+
+    /// Checksums, patches, source; files for another computer.
+    fn drop_never_and_other_computers(&mut self) {
+        let me = self.me;
+        let page_has_mine = self.names.iter().any(|n| os_of(&n.lower) == Some(me.os));
+        self.rule_out(|marks, i| {
+            let name = &marks.names[i].lower;
+            if let Some(reason) = never(name) {
+                return Some(reason.to_string());
+            }
             match (os_of(name), arch_of(name)) {
                 (Some(os), _) if os != me.os => Some(format!("for {}", os_name(os))),
                 (_, Some(arch)) if arch != me.arch => Some(format!("for {}", arch_name(arch))),
@@ -279,103 +151,162 @@ pub fn suggest(files: &mut [FoundFile], me: Computer) {
                 _ => None,
             }
         });
-        if let Some(reason) = reason {
-            ok[i] = false;
-            why[i] = Some(reason);
-        }
     }
-    // 2. The newest version of each kind of file.
-    // The format is left out, so `.tar.xz` and `.tar.gz` count as one kind.
-    let shapes: Vec<(String, Vec<u64>)> = lower.iter().map(|n| shape(&release_key(n))).collect();
-    for i in 0..files.len() {
-        if !ok[i] {
-            continue;
-        }
-        let newer = (0..files.len())
-            .find(|&j| j != i && ok[j] && shapes[j].0 == shapes[i].0 && shapes[j].1 > shapes[i].1);
-        if let Some(j) = newer {
-            ok[i] = false;
-            why[i] = Some(format!("older than {}", files[j].name));
-        }
-    }
-    // 3. Of a program in many languages, the plain one. Only programs:
-    // `lecture1a.pdf` next to `lecture1.pdf` is a file of its own.
-    for i in 0..files.len() {
-        if !ok[i] || os_of(&lower[i]) != Some(me.os) {
-            continue;
-        }
-        let Some(plain) = plain_shape(&release_key(&lower[i])) else {
-            continue;
-        };
-        if let Some(j) = (0..files.len()).find(|&j| ok[j] && shapes[j].0 == plain) {
-            ok[i] = false;
-            why[i] = Some(format!("another language or edition of {}", files[j].name));
-        }
-    }
-    // 4. One build: the one that names this computer's arch wins.
-    for i in 0..files.len() {
-        if !ok[i] || arch_of(&lower[i]).is_some() {
-            continue;
-        }
-        let same = without_arch(&lower[i]);
-        let mine = (0..files.len()).find(|&j| {
-            ok[j] && arch_of(&lower[j]) == Some(me.arch) && without_arch(&lower[j]) == same
-        });
-        if let Some(j) = mine {
-            ok[i] = false;
-            why[i] = Some(format!(
-                "{} is the {} one",
-                files[j].name,
-                arch_name(me.arch)
-            ));
-        }
-    }
-    // 5. One format of each release: the installer, else the smallest.
-    let rank = |i: usize| (format_rank(&lower[i]), files[i].size_bytes, i);
-    for i in 0..files.len() {
-        if !ok[i] {
-            continue;
-        }
-        let key = release_key(&lower[i]);
-        let best = (0..files.len())
-            .filter(|&j| ok[j] && release_key(&lower[j]) == key)
-            .min_by_key(|&j| rank(j));
-        if let Some(j) = best.filter(|&j| j != i) {
-            ok[i] = false;
-            why[i] = Some(format!("same as {} in another format", files[j].name));
-        }
-    }
-    for (i, file) in files.iter_mut().enumerate() {
-        file.suggested = ok[i];
-        file.why = if ok[i] {
-            Some(good_reason(&lower[i], &shapes, i, me))
-        } else {
-            why[i].take()
-        };
-    }
-}
 
-/// "newest, Windows 64-bit" and the like.
-fn good_reason(lower: &str, shapes: &[(String, Vec<u64>)], i: usize, me: Computer) -> String {
-    let mut parts = Vec::new();
-    let versions = shapes.iter().filter(|s| s.0 == shapes[i].0).count();
-    if versions > 1 {
-        parts.push("newest".to_string());
+    /// When the page has its own file for this computer, files from the
+    /// pages it links to (the newest version, another program) are not what
+    /// the user came for.
+    fn drop_other_pages_files(&mut self) {
+        let has_own = self.left().any(|i| {
+            !self.names[i].from_other_page && os_of(&self.names[i].lower) == Some(self.me.os)
+        });
+        self.rule_out(|marks, i| {
+            (has_own && marks.names[i].from_other_page)
+                .then(|| "from another page; this page has its own".to_string())
+        });
     }
-    match (os_of(lower), arch_of(lower)) {
-        (Some(_), Some(_)) => parts.push(me.label()),
-        (Some(os), None) => parts.push(os_name(os).to_string()),
-        _ => {}
+
+    /// Thumbnails, records and notes beside a big file.
+    fn drop_small_extras(&mut self) {
+        let has_big = self.left().any(|i| {
+            self.names[i]
+                .size_bytes
+                .is_some_and(|s| s >= BIG_FILE_BYTES)
+        });
+        self.rule_out(|marks, i| {
+            let name = &marks.names[i];
+            let small = name.size_bytes.is_some_and(|s| s < SMALL_EXTRA_BYTES);
+            let usual = name.is_torrent || is_usual_download(&name.lower);
+            (has_big && small && !usual).then(|| "a small extra".to_string())
+        });
     }
-    if parts.is_empty() {
-        "suggested".to_string()
-    } else {
-        parts.join(", ")
+
+    fn drop_torrents(&mut self) {
+        let has_direct = self.left().any(|i| !self.names[i].is_torrent);
+        self.rule_out(|marks, i| {
+            (has_direct && marks.names[i].is_torrent)
+                .then(|| "a torrent; the page has direct files".to_string())
+        });
+    }
+
+    /// An alpha, beta or release candidate beside a stable version.
+    fn drop_test_versions(&mut self) {
+        self.rule_out(|marks, i| {
+            let name = &marks.names[i];
+            if !is_test_version(&name.lower) || name.product().is_empty() {
+                return None;
+            }
+            let stable = marks.left().find(|&j| {
+                let other = &marks.names[j];
+                !is_test_version(&other.lower)
+                    && !other.versions.is_empty()
+                    && other.product() == name.product()
+            })?;
+            Some(format!(
+                "a test version; {} is stable",
+                marks.names[stable].shown
+            ))
+        });
+    }
+
+    /// The newest version of each kind of file. A file from another page
+    /// doesn't make one on this page old.
+    fn keep_newest(&mut self) {
+        self.rule_out(|marks, i| {
+            let name = &marks.names[i];
+            let newer = marks.left().find(|&j| {
+                let other = &marks.names[j];
+                other.shape == name.shape
+                    && other.versions > name.versions
+                    && (name.from_other_page || !other.from_other_page)
+            })?;
+            Some(format!("older than {}", marks.names[newer].shown))
+        });
+    }
+
+    /// Of a program in many languages, the plain one. Only programs:
+    /// `lecture1a.pdf` next to `lecture1.pdf` is a file of its own.
+    fn keep_plain_language(&mut self) {
+        self.rule_out(|marks, i| {
+            let name = &marks.names[i].lower;
+            if os_of(name) != Some(marks.me.os) {
+                return None;
+            }
+            let plain = plain_shape(&release_key(name))?;
+            let j = marks.left().find(|&j| marks.names[j].shape == plain)?;
+            Some(format!(
+                "another language or edition of {}",
+                marks.names[j].shown
+            ))
+        });
+    }
+
+    /// One build: the one that names this computer's arch wins.
+    fn keep_this_arch(&mut self) {
+        self.rule_out(|marks, i| {
+            let name = &marks.names[i].lower;
+            if arch_of(name).is_some() {
+                return None;
+            }
+            let same = without_arch(name);
+            let mine = marks.left().find(|&j| {
+                let other = &marks.names[j].lower;
+                arch_of(other) == Some(marks.me.arch) && without_arch(other) == same
+            })?;
+            Some(format!(
+                "{} is the {} one",
+                marks.names[mine].shown,
+                arch_name(marks.me.arch)
+            ))
+        });
+    }
+
+    /// One format of each release: the installer, else the smallest.
+    fn keep_one_format(&mut self) {
+        self.rule_out(|marks, i| {
+            let key = release_key(&marks.names[i].lower);
+            let best = marks
+                .left()
+                .filter(|&j| release_key(&marks.names[j].lower) == key)
+                .min_by_key(|&j| {
+                    let name = &marks.names[j];
+                    (format_rank(&name.lower), name.size_bytes, j)
+                })?;
+            (best != i).then(|| format!("same as {} in another format", marks.names[best].shown))
+        });
+    }
+
+    /// Whether file `i` is suggested, and why or why not.
+    fn verdict(&self, i: usize) -> (bool, String) {
+        match &self.out[i] {
+            Some(why) => (false, why.clone()),
+            None => (true, self.good_reason(i)),
+        }
+    }
+
+    /// "newest, Windows 64-bit" and the like.
+    fn good_reason(&self, i: usize) -> String {
+        let name = &self.names[i];
+        let alike = || self.names.iter().filter(|n| n.shape == name.shape);
+        let newest = alike().any(|n| n.versions < name.versions)
+            && !alike().any(|n| n.versions > name.versions);
+        let computer = match (os_of(&name.lower), arch_of(&name.lower)) {
+            (Some(_), Some(_)) => Some(self.me.label()),
+            (Some(os), None) => Some(os_name(os).to_string()),
+            _ => None,
+        };
+        match (newest, computer) {
+            (true, Some(computer)) => format!("newest, {computer}"),
+            (true, None) => "newest".to_string(),
+            (false, Some(computer)) => computer,
+            (false, None) => "suggested".to_string(),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::names::{Arch, Os};
     use super::*;
 
     const WIN64: Computer = Computer {
@@ -569,32 +500,136 @@ mod tests {
         assert_eq!(reason(&list, "manual.pdf"), "suggested");
     }
 
+    fn via(mut file: FoundFile) -> FoundFile {
+        file.via = Some("https://a.example/downloads/".to_string());
+        file
+    }
+
+    /// Python's page for 3.13.0, whose menu opens a page with 3.15.3.
     #[test]
-    fn versions_are_read_as_one_number_each() {
-        assert_eq!(
-            shape("hello-2.12.3.tar.gz"),
-            ("hello-#.tar.gz".into(), vec![2, 12, 3])
+    fn a_file_from_another_page_never_beats_the_pages_own() {
+        let mut list = files(&[
+            ("python-3.13.0-amd64.exe", 28_000_000),
+            ("python-3.13.0.exe", 26_000_000),
+        ]);
+        list.extend(
+            files(&[
+                ("python-3.15.3-amd64.exe", 35_000_000),
+                ("python-manager-26.5.msix", 77_000_000),
+            ])
+            .into_iter()
+            .map(via),
         );
+        suggest(&mut list, WIN64);
+        assert_eq!(picked(&list), ["python-3.13.0-amd64.exe"]);
         assert_eq!(
-            shape("7z2606-x64.exe"),
-            ("#z#-x#.exe".into(), vec![7, 2606, 64])
+            reason(&list, "python-3.15.3-amd64.exe"),
+            "from another page; this page has its own"
         );
     }
 
     #[test]
-    fn go_and_rust_style_arch_names_are_read() {
-        assert_eq!(arch_of("gh_2.108.0_linux_386.deb"), Some(Arch::X86));
-        assert_eq!(arch_of("gh_2.108.0_linux_armv6.tar.gz"), Some(Arch::Arm));
-        assert_eq!(arch_of("tool-armel.deb"), Some(Arch::Arm));
-        assert_eq!(arch_of("gh_2.108.0_linux_amd64.deb"), Some(Arch::X64));
+    fn a_file_from_another_page_is_suggested_when_this_one_has_none_for_the_computer() {
+        let mut list = files(&[("manual.pdf", 10)]);
+        list.extend(files(&[("setup-2.0.exe", 20)]).into_iter().map(via));
+        suggest(&mut list, WIN64);
+        assert_eq!(picked(&list), ["manual.pdf", "setup-2.0.exe"]);
+    }
+
+    /// GIMP's page: each file also as a torrent.
+    #[test]
+    fn a_torrent_is_not_suggested_beside_a_direct_file() {
+        let mut list = files(&[
+            ("gimp-3.2.8-x86_64.dmg", 196),
+            ("gimp-3.2.8-x86_64.dmg.torrent", 1),
+            ("gimp-3.2.8-setup.exe", 185),
+            ("gimp-3.2.8-setup.exe.torrent", 1),
+        ]);
+        suggest(&mut list, WIN64);
+        assert_eq!(picked(&list), ["gimp-3.2.8-setup.exe"]);
+        assert_eq!(reason(&list, "gimp-3.2.8-x86_64.dmg.torrent"), "for Mac");
         assert_eq!(
-            arch_of("rg-riscv64gc-unknown-linux-gnu.tar.gz"),
-            Some(Arch::Other)
+            reason(&list, "gimp-3.2.8-setup.exe.torrent"),
+            "a torrent; the page has direct files"
         );
-        assert_eq!(arch_of("tool_linux_loong64.tar.gz"), Some(Arch::Other));
+    }
+
+    #[test]
+    fn a_torrent_is_suggested_when_the_page_has_nothing_else() {
+        let mut list = files(&[("movie.torrent", 1)]);
+        suggest(&mut list, WIN64);
+        assert_eq!(picked(&list), ["movie.torrent"]);
+    }
+
+    /// Ubuntu's release folder, on Windows: a disc image is for any computer.
+    #[test]
+    fn the_newest_disc_images_are_suggested_on_any_system() {
+        let mut list = files(&[
+            ("ubuntu-24.04.4-desktop-amd64.iso", 6_000),
+            ("ubuntu-24.04.5-desktop-amd64.iso", 6_000),
+            ("ubuntu-24.04.5.1-desktop-amd64.iso", 6_000),
+            ("ubuntu-24.04.5.1-desktop-amd64.iso.torrent", 1),
+            ("ubuntu-24.04.5-live-server-amd64.iso", 4_000),
+            ("ubuntu-24.04.5-live-server-arm64.iso", 4_000),
+        ]);
+        suggest(&mut list, WIN64);
         assert_eq!(
-            arch_of("ripgrep-14.1.1-powerpc64-unknown-linux-gnu.tar.gz"),
-            Some(Arch::Other)
+            picked(&list),
+            [
+                "ubuntu-24.04.5.1-desktop-amd64.iso",
+                "ubuntu-24.04.5-live-server-amd64.iso"
+            ]
         );
+    }
+
+    /// The Internet Archive lists its thumbnails and records beside a film.
+    #[test]
+    fn small_extras_beside_a_big_file_are_not_suggested() {
+        let mut list = files(&[
+            ("film.mp4", 61_000_000),
+            ("film.srt", 40_000),
+            ("booklet.pdf", 300_000),
+            ("__ia_thumb.jpg", 8_000),
+            ("film_meta.xml", 1_500),
+        ]);
+        suggest(&mut list, WIN64);
+        assert_eq!(picked(&list), ["film.mp4", "film.srt", "booklet.pdf"]);
+        assert_eq!(reason(&list, "__ia_thumb.jpg"), "a small extra");
+    }
+
+    #[test]
+    fn small_pictures_on_a_page_of_small_files_stay_suggested() {
+        let mut list = files(&[("cat.jpg", 8_000), ("dog.png", 9_000)]);
+        suggest(&mut list, WIN64);
+        assert_eq!(picked(&list).len(), 2);
+    }
+
+    #[test]
+    fn a_test_version_is_not_suggested_beside_a_stable_one() {
+        let mut list = files(&[
+            ("node-v26.15.1.tar.gz", 130),
+            ("node-v27.0.0-alpha.0.4.0.tar.gz", 147),
+            ("other-1.0-beta2.tar.gz", 9),
+        ]);
+        suggest(&mut list, WIN64);
+        assert_eq!(
+            picked(&list),
+            ["node-v26.15.1.tar.gz", "other-1.0-beta2.tar.gz"],
+            "a test version alone stays"
+        );
+        assert_eq!(
+            reason(&list, "node-v27.0.0-alpha.0.4.0.tar.gz"),
+            "a test version; node-v26.15.1.tar.gz is stable"
+        );
+    }
+
+    #[test]
+    fn a_store_package_is_another_format_of_the_installer() {
+        let mut list = files(&[
+            ("blender-4.2.23-windows-x64.msix", 400),
+            ("blender-4.2.23-windows-x64.msi", 340),
+        ]);
+        suggest(&mut list, WIN64);
+        assert_eq!(picked(&list), ["blender-4.2.23-windows-x64.msi"]);
     }
 }

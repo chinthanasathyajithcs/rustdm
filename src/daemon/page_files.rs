@@ -2,6 +2,7 @@
 //! adding any. Never sends a sign-in.
 
 use super::{ai_rules, DaemonCore};
+use crate::find::names::Computer;
 use crate::find::{find_files_except, find_in_links, FoundFiles};
 use crate::ipc::protocol::{FindFilesParams, RpcError, CODE_INVALID_PARAMS, CODE_NETWORK_ERROR};
 use url::Url;
@@ -45,7 +46,12 @@ impl DaemonCore {
                     .unwrap()
                     .recall(&page, std::time::Instant::now());
                 match seen {
-                    Some(links) => Ok(find_in_links(&self.client, &page, links, local).await),
+                    Some(links) => {
+                        Ok(
+                            find_in_links(&self.client, &page, links, local, Computer::this())
+                                .await,
+                        )
+                    }
                     None => find_files_except(&self.client, &page, local).await,
                 }
             }

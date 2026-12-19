@@ -115,7 +115,7 @@ async fn a_missing_page_says_what_the_server_answered() {
 }
 
 #[tokio::test]
-async fn a_page_with_too_many_files_checks_the_first_ones_and_counts_the_rest() {
+async fn a_page_with_too_many_files_checks_the_newest_ones_and_counts_the_rest() {
     let extra = 5;
     let links: String = (0..MAX_CHECKS + extra)
         .map(|n| format!(r#"<a href="/f/file{n}.zip">{n}</a>"#))
@@ -130,7 +130,8 @@ async fn a_page_with_too_many_files_checks_the_first_ones_and_counts_the_rest() 
         .unwrap();
     assert_eq!(found.files.len(), MAX_CHECKS);
     assert_eq!(found.skipped.not_checked, extra);
-    assert_eq!(found.files[0].name, "file0.zip", "page order is kept");
+    let names: Vec<&str> = found.files.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names[..2], ["file5.zip", "file6.zip"], "page order is kept");
 }
 
 #[tokio::test]

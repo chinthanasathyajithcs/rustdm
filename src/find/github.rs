@@ -3,7 +3,7 @@
 //! GitHub or the project publishes. A release page draws its files later in
 //! the browser, so reading the page itself finds none.
 
-use super::{parts, suggest, FileSet, FoundFile, FoundFiles, Skipped};
+use super::{names, parts, suggest, FileSet, FoundFile, FoundFiles, Skipped};
 use crate::template::sanitize_component;
 use crate::tools::checksum::{normalize_hash, parse_sums};
 use serde::{Deserialize, Serialize};
@@ -312,7 +312,7 @@ pub async fn release_files(
         .collect();
     let grouped = parts::group(files, |file| file.name.as_str());
     let mut singles = grouped.singles;
-    suggest::suggest(&mut singles, suggest::Computer::this());
+    suggest::suggest(&mut singles, names::Computer::this());
     let project = format!("{}/{}", t.owner, t.repo);
     let name = found
         .name

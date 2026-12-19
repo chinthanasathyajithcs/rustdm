@@ -40,6 +40,19 @@ pub fn piece_of(name: &str) -> Option<Piece> {
         .or_else(|| old_volume(name))
 }
 
+/// For each name (lower case), whether it is a numbered piece or the plain
+/// `.rar` or `.zip` of old-style volumes also in the list.
+pub(super) fn are_pieces(names: &[Option<String>]) -> Vec<bool> {
+    let known: Vec<String> = names.iter().flatten().cloned().collect();
+    names
+        .iter()
+        .map(|name| {
+            name.as_deref()
+                .is_some_and(|n| piece_of(n).is_some() || volume_main(n, &known).is_some())
+        })
+        .collect()
+}
+
 /// Group `items` by their names' sets, keeping page order. The first item
 /// with a number wins; a set needs two pieces, or one piece whose number
 /// says others exist.
