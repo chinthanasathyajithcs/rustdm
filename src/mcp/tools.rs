@@ -16,7 +16,16 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-const INSTRUCTIONS: &str = "rustdm downloads files for the user with its own fast engine (many connections, resume, retries). Use check_link when you are not sure what a link is, and find_files for a download page or a GitHub project (parts it lists for the browser go there with open_in_browser); never guess links. To do it later or slower, use start_at, schedule and speed. For a video, ask the user which quality unless they already said. Every answer gives each download's size, so tell the user when something is big. When rustdm can't reach a file, ask the user for a direct download link.";
+/// What the AI app is told when it connects. Some apps show only this and the
+/// tools' names until the AI looks one up, so when to use rustdm comes first.
+const INSTRUCTIONS: &str = "\
+Use rustdm whenever the user wants to get something onto this computer: a file, a program or its setup, a video, music, documents, every file on a page. They may not say \"download\" or \"rustdm\": \"get me VLC\", \"I need the OBS setup\", \"save these\", \"the trailer, please\", \"where can I get X\". It is the user's own download manager, so go to it first: not curl, wget, a script, a package manager the user didn't ask for, or a link you remember.
+
+How: a link to a file or video -> download. A download page or a GitHub project -> find_files, which gives the real, current links; show them and download what the user picks. Only a name -> find_files on its official download page (look that page up with web search if you have it, else use the project's well-known site). Not sure what a link is -> check_link. \"Is it done?\" -> status. Later or slower -> start_at, schedule, speed. Parts find_files lists for the browser -> open_in_browser.
+
+Never make up a link, a version, a size or that a download finished: take them from rustdm's answers. For a video, ask which quality unless the user said. Say so when something is big. If rustdm can't reach a file or waits for the user, tell them what it said and ask for a direct link; don't quietly download it another way.
+
+Not for a project's packages (npm, pip, cargo), git clones, or only reading a page.";
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct LinkParam {
@@ -173,7 +182,7 @@ impl RustdmServer {
     }
 
     #[tool(
-        description = "Say what a link is without downloading it: a file (name, size, whether it can resume), a video (title, length and its qualities with sizes), a shared Google Drive folder (its files and subfolders), a web page, or out of reach.",
+        description = "Say what a link is without downloading it. Use this when you are not sure what a link leads to: a file (name, size, whether it can resume), a video (title, length and its qualities with sizes), a shared Google Drive folder (its files and subfolders), a web page, or out of reach.",
         annotations(read_only_hint = true)
     )]
     async fn check_link(&self, Parameters(p): Parameters<LinkParam>) -> CallToolResult {
@@ -188,7 +197,7 @@ impl RustdmServer {
     }
 
     #[tool(
-        description = "Read a download page (a game, software or release page) and list the files it links to, without downloading: names, sizes, numbered parts grouped into sets with any missing part named, the same file on other servers, and file-host pages the user must open in the browser. Links that open a page with the real download link on it (a \"Download\" button page, a mirror page) are opened one step deeper, and each file found there says which page it was on. A PrivateBin paste link (the key after its #, as shared) is opened as the browser would and its links are listed. Ads, link shorteners and ordinary pages are left out and counted. For the newest version of a program on GitHub, give its project link (https://github.com/owner/name): you get the newest release's files with the SHA-256 the project publishes. Show the user the list and download only what they pick.",
+        description = "Find the real download links. Use this when the user names a program or gives a page instead of a file's link, and before telling them where to get something. Reads a download page (a game, software or release page) and lists the files it links to, without downloading: names, sizes, numbered parts grouped into sets with any missing part named, the same file on other servers, and file-host pages the user must open in the browser. Links that open a page with the real download link on it (a \"Download\" button page, a mirror page) are opened one step deeper, and each file found there says which page it was on. A PrivateBin paste link (the key after its #, as shared) is opened as the browser would and its links are listed. Ads, link shorteners and ordinary pages are left out and counted. For the newest version of a program on GitHub, give its project link (https://github.com/owner/name): you get the newest release's files with the SHA-256 the project publishes. Show the user the list and download only what they pick.",
         annotations(read_only_hint = true)
     )]
     async fn find_files(
@@ -211,7 +220,7 @@ impl RustdmServer {
     }
 
     #[tool(
-        description = "Download one or more links (up to 100) with rustdm's fast engine. One link goes to the user's download folder; several go into one new folder named by `subfolder` (use the page or shared folder's title). A video link without `quality` is not downloaded: you get its qualities with sizes to ask the user from. A `folder` outside the download folder, or a link on the user's own network, waits for the user's OK. Each line says what happened and the size. A shared Google Drive folder goes alone, as the only link: up to 20 files start, more than that adds nothing and you ask the user. Never set `all` unless the user said to download everything; use `files` for only some."
+        description = "Download files, programs or videos to the user's computer. Use this, not curl or wget, whenever the user wants something downloaded or saved. Takes one or more links (up to 100): real ones from the user, find_files or a page, never from memory. One link goes to the user's download folder; several go into one new folder named by `subfolder` (use the page or shared folder's title). A video link without `quality` is not downloaded: you get its qualities with sizes to ask the user from. A `folder` outside the download folder, or a link on the user's own network, waits for the user's OK. Each line says what happened and the size. A shared Google Drive folder goes alone, as the only link: up to 20 files start, more than that adds nothing and you ask the user. Never set `all` unless the user said to download everything; use `files` for only some."
     )]
     async fn download(
         &self,
@@ -354,7 +363,7 @@ impl RustdmServer {
     }
 
     #[tool(
-        description = "Progress of your downloads: state, percent, size, speed, time left, where the file is, and any error. Give ids, or leave them out for all of them.",
+        description = "Progress of your downloads; use this when the user asks how a download is going or whether it finished: state, percent, size, speed, time left, where the file is, and any error. Give ids, or leave them out for all of them.",
         annotations(read_only_hint = true)
     )]
     async fn status(&self, Parameters(p): Parameters<IdsParam>) -> CallToolResult {
@@ -423,7 +432,35 @@ impl ServerHandler for RustdmServer {
 
 #[cfg(test)]
 mod tests {
-    use super::RustdmServer;
+    use super::{RustdmServer, INSTRUCTIONS};
+
+    /// Claude Code cuts a server's instructions when they are long.
+    const MOST_CHARS: usize = 2000;
+
+    #[test]
+    fn the_instructions_say_when_to_use_rustdm_first_and_fit() {
+        assert!(INSTRUCTIONS.starts_with("Use rustdm whenever"));
+        assert!(INSTRUCTIONS.chars().count() <= MOST_CHARS);
+        assert!(!INSTRUCTIONS.contains("  "), "a line break went missing");
+    }
+
+    #[test]
+    fn the_instructions_name_only_tools_there_are() {
+        let tools = RustdmServer::tool_list();
+        for (_, after) in INSTRUCTIONS
+            .match_indices("-> ")
+            .map(|(at, arrow)| INSTRUCTIONS.split_at(at + arrow.len()))
+        {
+            let end = after
+                .find(|c: char| !(c.is_ascii_lowercase() || c == '_'))
+                .unwrap_or(after.len());
+            let name = &after[..end];
+            // `start_at` is a setting of `download`.
+            if name != "start_at" {
+                assert!(tools.iter().any(|t| t.name == name), "no tool {name}");
+            }
+        }
+    }
 
     #[test]
     fn allow_download_says_the_user_may_approve_every_ai_download() {
