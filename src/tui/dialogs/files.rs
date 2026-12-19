@@ -389,6 +389,9 @@ fn file_row(file: &FoundFile) -> FileRow {
 /// 3 ads, 12 other pages."
 pub fn note_text(found: &FoundFiles) -> String {
     let mut parts = Vec::new();
+    if found.more_in_browser {
+        parts.push("Your browser may show more: Find files on this page there.".to_string());
+    }
     match found.host_pages.len() {
         0 => {}
         1 => parts.push("1 link opens a file host's page: start it in the browser.".to_string()),
@@ -496,6 +499,7 @@ mod tests {
                 ..Skipped::default()
             },
             release: None,
+            more_in_browser: false,
         }
     }
 
@@ -637,5 +641,16 @@ mod tests {
         empty.sets.clear();
         empty.files.clear();
         assert!(FilesDialog::new(&empty, None).is_none());
+    }
+
+    #[test]
+    fn the_note_starts_with_the_browser_when_it_may_show_more() {
+        let mut page = found();
+        page.more_in_browser = true;
+        let note = note_text(&page);
+        assert!(
+            note.starts_with("Your browser may show more: Find files on this page there."),
+            "{note}"
+        );
     }
 }

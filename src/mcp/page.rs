@@ -1,12 +1,13 @@
 //! `find_files`: the files a download page links to (N1), as Claude reads
 //! them. Nothing is added; Claude shows the list and the user picks.
 
-use super::answers::{at_most, count_text, size_text};
+use super::answers::{at_most, count_text, failure_text, size_text};
 use super::link::McpFailure;
-use super::tools::{answer, failed, RustdmServer};
+use super::tools::{answer, RustdmServer};
 use crate::find::github::Release;
+use crate::find::page::BROWSER_STEPS;
 use crate::find::{parts, FileSet, FoundFile, FoundFiles, HostPage, Skipped};
-use rmcp::model::CallToolResult;
+use rmcp::model::{CallToolResult, ContentBlock};
 use rmcp::schemars::{self, JsonSchema};
 use serde::Deserialize;
 use serde_json::json;
@@ -17,6 +18,9 @@ const BROWSER_NEXT: &str = "rustdm can't fetch these itself. Show the user the l
 const CHECKED_HINT: &str = "Files with a published SHA-256 are checked when they finish if you pass it: call download with that one link and its `sha256`.";
 const NO_FILES_IN_RELEASE: &str = "This release has no files of its own (GitHub's source code archives aside). Tell the user, and offer the project page.";
 const NOTHING_FOUND: &str = "No downloadable files found on this page. If the page only shows its links in a browser (an encrypted paste, a page built by scripts, a page behind a sign-in), ask the user to open it in Chrome or Edge, press the rustdm button and choose Find files on this page, then call find_files on the same link again: for 10 minutes rustdm uses the links their browser saw. If the files are behind a button, ask the user to press it in the browser, or to paste the direct links.";
+
+const MORE_IN_BROWSER: &str = "None of these is a program for the user's computer, and scripts build this page, so their browser may show more than rustdm can read. Tell the user; to see the rest, they open the page in Chrome or Edge, press the rustdm button and choose Find files on this page, then you call find_files on the same link again.";
+const AFTER_BROWSER: &str = "Ask the user to do that in Chrome or Edge with the rustdm extension, then call find_files on the same link again: for 10 minutes rustdm uses the links their browser saw. Don't try to read the page another way.";
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct PageParam {
@@ -34,8 +38,19 @@ impl RustdmServer {
             .await;
         match found {
             Ok(found) => answer(page_text(&found), json!(found)),
-            Err(f) => failed(&f),
+            Err(f) => CallToolResult::error(vec![ContentBlock::text(page_failure_text(&f))]),
         }
+    }
+}
+
+/// Why the page couldn't be read and, when the user's browser can read it,
+/// what to do next.
+fn page_failure_text(failure: &McpFailure) -> String {
+    let why = failure_text(failure);
+    if why.ends_with(BROWSER_STEPS) {
+        format!("{why} {AFTER_BROWSER}")
+    } else {
+        why
     }
 }
 
@@ -69,6 +84,9 @@ pub fn page_text(found: &FoundFiles) -> String {
         lines.extend(host_page_lines(&found.host_pages));
     }
     lines.extend(skipped_text(&found.skipped));
+    if found.more_in_browser && count > 0 {
+        lines.push(MORE_IN_BROWSER.to_string());
+    }
     let next = match (count, &found.release) {
         (0, Some(_)) => NO_FILES_IN_RELEASE,
         (0, None) if !found.host_pages.is_empty() => BROWSER_NEXT,
@@ -252,6 +270,7 @@ mod tests {
             host_pages: Vec::new(),
             skipped: Skipped::default(),
             release: None,
+            more_in_browser: false,
         }
     }
 
@@ -399,5 +418,29 @@ mod tests {
 
         found.files.clear();
         assert!(page_text(&found).ends_with(NO_FILES_IN_RELEASE));
+    }
+
+    #[test]
+    fn a_page_that_may_show_more_in_the_browser_says_so() {
+        let mut found = page(Vec::new(), vec![file("src.tar.gz", Some(5))]);
+        assert!(!page_text(&found).contains(MORE_IN_BROWSER));
+        found.more_in_browser = true;
+        let text = page_text(&found);
+        assert!(text.contains(MORE_IN_BROWSER), "{text}");
+        assert!(text.ends_with(NEXT_STEP), "{text}");
+        found.files.clear();
+        let text = page_text(&found);
+        assert!(!text.contains(MORE_IN_BROWSER), "said once: {text}");
+        assert!(text.ends_with(NOTHING_FOUND), "{text}");
+    }
+
+    #[test]
+    fn a_page_only_the_browser_can_read_says_to_call_again_after() {
+        let blocked = McpFailure::Refused(format!("the page answered 403. {BROWSER_STEPS}"));
+        let text = page_failure_text(&blocked);
+        assert!(text.starts_with("the page answered 403."), "{text}");
+        assert!(text.ends_with(AFTER_BROWSER), "{text}");
+        let gone = McpFailure::Refused("the page answered 404".to_string());
+        assert_eq!(page_failure_text(&gone), "the page answered 404");
     }
 }

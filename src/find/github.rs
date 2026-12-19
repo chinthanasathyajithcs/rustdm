@@ -318,6 +318,7 @@ pub async fn release_files(
         .name
         .filter(|n| !n.trim().is_empty() && *n != found.tag_name);
     Ok(FoundFiles {
+        more_in_browser: false,
         page: page.to_string(),
         title: Some(format!("{project} {}", found.tag_name)),
         sets: grouped

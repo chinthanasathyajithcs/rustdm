@@ -7,7 +7,8 @@
 
 use super::judge::{judge, SkipReason, Verdict};
 use super::links::{page_links, PageLink, PageLinks};
-use super::{check_all, fetch_page, found_file, FoundFile, CHECKS_AT_ONCE, CHECK_TIMEOUT};
+use super::page::fetch_page;
+use super::{check_all, found_file, FoundFile, CHECKS_AT_ONCE, CHECK_TIMEOUT};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tokio::sync::Semaphore;

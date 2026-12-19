@@ -212,6 +212,7 @@ mod tests {
             host_pages: Vec::new(),
             skipped: Default::default(),
             release: None,
+            more_in_browser: false,
         };
         files::FilesDialog::new(&found, None).unwrap()
     }

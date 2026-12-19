@@ -170,6 +170,7 @@ mod tests {
                 .collect(),
             skipped: Skipped::default(),
             release: None,
+            more_in_browser: false,
         }
     }
 
