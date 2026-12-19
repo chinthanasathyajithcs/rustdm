@@ -3,6 +3,8 @@
 //! says how the user shows it to rustdm.
 
 use super::{judge, CHECK_TIMEOUT};
+use crate::error::Error;
+use crate::home_network::home_redirect;
 use crate::probe::is_browser_check;
 use crate::retry::{backoff_delay, retry_after_secs};
 use reqwest::header::{CONTENT_DISPOSITION, CONTENT_TYPE, RETRY_AFTER};
@@ -81,7 +83,12 @@ async fn ask(client: &reqwest::Client, page: &Url) -> Result<Response, String> {
                 tokio::time::sleep(wait).await;
                 attempt += 1;
             }
-            _ => return answer.map_err(|e| format!("couldn't reach the page: {e}")),
+            _ => {
+                return answer.map_err(|e| match home_redirect(&e) {
+                    Some(host) => Error::HomeRedirect { host }.to_string(),
+                    None => format!("couldn't reach the page: {e}"),
+                })
+            }
         }
     }
 }

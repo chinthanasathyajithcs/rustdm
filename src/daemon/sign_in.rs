@@ -7,7 +7,7 @@ use crate::daemon::task::TaskRecord;
 use crate::engine::Timeouts;
 use crate::error::{saved_sign_in_unreadable_message, sign_in_lapsed_message};
 use crate::ipc::protocol::{AddedBy, DownloadStatus, RpcError};
-use crate::request_context::{client_for, now_unix, ContextCookie, RequestContext};
+use crate::request_context::{ai_client_for, client_for, now_unix, ContextCookie, RequestContext};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
@@ -42,10 +42,14 @@ impl DaemonCore {
     /// without holding the task's lock while it is built. A download waits for
     /// it before it starts, so the Referer and User-Agent are never lost.
     pub(super) fn refresh_client(&self, task: &Arc<Mutex<TaskRecord>>) {
-        let Some(context) = task.lock().unwrap().pending_client_context() else {
+        let (context, for_ai) = {
+            let task = task.lock().unwrap();
+            (task.pending_client_context(), task.is_from_ai())
+        };
+        let Some(context) = context else {
             return;
         };
-        let client = client_of(&context).unwrap_or_else(|e| {
+        let client = client_of(&context, for_ai).unwrap_or_else(|e| {
             tracing::warn!("could not rebuild a download's client: {e}");
             None
         });
@@ -105,9 +109,9 @@ pub struct CheckedContext {
 }
 
 /// Validate what a client sent and build the client for it. The error names
-/// the field that is wrong, never its value.
-pub fn check(sent: &RequestContext) -> Result<CheckedContext, RpcError> {
-    with_client(validate(sent)?)
+/// the field that is wrong, never its value. `for_ai`: an AI app added it.
+pub fn check(sent: &RequestContext, for_ai: bool) -> Result<CheckedContext, RpcError> {
+    with_client(validate(sent)?, for_ai)
 }
 
 /// The cheap half of `check`: validation alone, so a request that is going to
@@ -117,17 +121,21 @@ pub fn validate(sent: &RequestContext) -> Result<RequestContext, RpcError> {
 }
 
 /// The slow half of `check`: build the client for a validated context.
-pub fn with_client(context: RequestContext) -> Result<CheckedContext, RpcError> {
-    let client = client_of(&context)
+pub fn with_client(context: RequestContext, for_ai: bool) -> Result<CheckedContext, RpcError> {
+    let client = client_of(&context, for_ai)
         .map_err(|e| RpcError::internal_error(format!("could not use the request context: {e}")))?;
     Ok(CheckedContext { context, client })
 }
 
-fn client_of(context: &RequestContext) -> Result<Option<reqwest::Client>, crate::error::Error> {
+fn client_of(
+    context: &RequestContext,
+    for_ai: bool,
+) -> Result<Option<reqwest::Client>, crate::error::Error> {
     if context.is_empty() {
         return Ok(None);
     }
-    client_for(context, Timeouts::default()).map(Some)
+    let build = if for_ai { ai_client_for } else { client_for };
+    build(context, Timeouts::default()).map(Some)
 }
 
 /// Bring back a restored download's client, with its cookies from `secrets`.
@@ -176,7 +184,7 @@ pub fn restore(secrets: Option<&SecretStore>, task: &mut TaskRecord) -> bool {
         title: task.page_title.clone(),
     };
     // Cookies that ran out while the daemon was off are dropped here.
-    let Ok(CheckedContext { context, client }) = check(&sent) else {
+    let Ok(CheckedContext { context, client }) = check(&sent, task.is_from_ai()) else {
         return give_up(task, saved_sign_in_unreadable_message());
     };
     if !sent.cookies.is_empty() && context.cookies.is_empty() {
@@ -209,7 +217,7 @@ fn settle_client(task: &mut TaskRecord) {
     let Some(context) = task.pending_client_context() else {
         return;
     };
-    task.finish_pending_client(client_of(&context).ok().flatten());
+    task.finish_pending_client(client_of(&context, task.is_from_ai()).ok().flatten());
 }
 
 /// Delete secret files that no restored download needs.

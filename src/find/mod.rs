@@ -13,9 +13,10 @@ mod order;
 pub mod page;
 pub mod parts;
 pub mod privatebin;
+mod sites;
 pub mod suggest;
 
-use crate::probe::{probe, Probe};
+use crate::probe::Probe;
 use crate::template::{pick_name, sanitize_component};
 pub use deeper::MAX_MIDDLE_PAGES;
 use judge::{judge_link, SkipReason, Verdict};
@@ -23,10 +24,11 @@ use links::{page_links, PageLink, PageLinks};
 use names::Computer;
 use page::fetch_page;
 use serde::{Deserialize, Serialize};
+use sites::Sites;
+pub use sites::CHECKS_PER_SITE;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::Semaphore;
 use url::Url;
 
 /// Most links checked on the network for one page, a big set of parts aside
@@ -106,6 +108,9 @@ pub struct Skipped {
     /// may not reach without the user's OK.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub local: usize,
+    /// Not checked: their site said it is too busy.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub busy: usize,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -150,6 +155,11 @@ enum Answer {
     Got(Box<Probe>),
     /// A check only a real browser passes: the user opens it there.
     BrowserCheck,
+    /// It redirects to this computer or the home network, where the asking
+    /// AI app may not go.
+    AtHome,
+    /// Its site is too busy to check it now.
+    Busy,
     /// No answer, or one that says the link is dead.
     Unreachable,
 }
@@ -228,6 +238,8 @@ pub async fn find_in_links(
     for (link, named_like_file, answer) in checked {
         match answer {
             Answer::Unreachable => skipped.unreachable += 1,
+            Answer::AtHome => skipped.local += 1,
+            Answer::Busy => skipped.busy += 1,
             Answer::BrowserCheck => for_browser.push(host_page(link)),
             Answer::Got(found) if found.is_web_page_type() || found.is_unwanted_web_page() => {
                 pages.push((link, named_like_file));
@@ -367,34 +379,31 @@ async fn look_deeper(
 }
 
 /// A link the user opens in the browser, named after its file (or, with no
-/// file name, its words).
+/// file name, its words, or else its site).
 fn host_page(link: PageLink) -> HostPage {
+    let link_text = link.shown_text();
+    let name = link
+        .file_name()
+        .or_else(|| (!link_text.is_empty()).then(|| link_text.clone()))
+        .or_else(|| link.url.host_str().map(str::to_string));
     HostPage {
-        name: link.file_name().unwrap_or_else(|| link.text.clone()),
+        name: name.unwrap_or_default(),
         url: link.url.to_string(),
-        link_text: link.text,
+        link_text,
     }
 }
 
-/// Check every candidate, a few at a time, keeping page order. `None` when
-/// a check failed or ran out of time.
+/// Check every candidate, a few at a time (see `sites`), keeping page order.
 async fn check_all(
     client: &reqwest::Client,
     candidates: Vec<(PageLink, bool)>,
 ) -> Vec<(PageLink, bool, Answer)> {
-    let gate = Arc::new(Semaphore::new(CHECKS_AT_ONCE));
+    let sites = Arc::new(Sites::new(client));
     let mut tasks = tokio::task::JoinSet::new();
     for (index, (link, named_like_file)) in candidates.into_iter().enumerate() {
-        let client = client.clone();
-        let gate = Arc::clone(&gate);
+        let sites = Arc::clone(&sites);
         tasks.spawn(async move {
-            let _turn = gate.acquire_owned().await.ok();
-            let answer = match tokio::time::timeout(CHECK_TIMEOUT, probe(&client, &link.url)).await
-            {
-                Ok(Ok(found)) => Answer::Got(Box::new(found)),
-                Ok(Err(crate::error::Error::BrowserCheck)) => Answer::BrowserCheck,
-                _ => Answer::Unreachable,
-            };
+            let answer = sites.check(&link.url).await;
             (index, link, named_like_file, answer)
         });
     }
@@ -422,7 +431,7 @@ fn found_file(link: &PageLink, found: &Probe) -> FoundFile {
         },
         size_bytes: found.total,
         host: link.url.host_str().unwrap_or_default().to_string(),
-        link_text: link.text.clone(),
+        link_text: link.shown_text(),
         mirrors: Vec::new(),
         suggested: false,
         why: None,

@@ -12,6 +12,17 @@ pub enum Error {
     /// (Cloudflare's "Just a moment…"). rustdm doesn't try to get past it.
     #[error("the site checks for a real browser first; open the link in your browser and download it there")]
     BrowserCheck,
+    /// A public link an AI app gave redirects to this computer or the home
+    /// network. It is not opened; the user can add the link themselves.
+    #[error("the link leads to {host}, on this computer or the home network, where AI apps may not go by themselves; add the link yourself if you trust it")]
+    HomeRedirect { host: String },
+    /// The server is too busy (429 or 503), and wants to be asked again only
+    /// after `wait`.
+    #[error("the server is busy (HTTP {status})")]
+    Busy {
+        status: u16,
+        wait: Option<std::time::Duration>,
+    },
     /// Google or Dropbox answered with a page instead of the file. Shown to the
     /// user as it is.
     #[error("{0}")]
@@ -103,7 +114,7 @@ impl Error {
     /// worth trying again later. Disk, permission, and changed-file problems are not.
     pub fn is_transient(&self) -> bool {
         match self {
-            Error::Http(_) | Error::Protocol(_) => true,
+            Error::Http(_) | Error::Protocol(_) | Error::Busy { .. } => true,
             Error::Tool { transient, .. } | Error::Video { transient, .. } => *transient,
             _ => false,
         }

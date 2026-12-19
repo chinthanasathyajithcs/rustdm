@@ -63,9 +63,10 @@ pub fn usable_link(link: &str) -> Result<Url, String> {
 
 impl DaemonCore {
     /// The new link must be a file of the download's size (rule 7). Never
-    /// with the download's cookies: the shared client has none.
+    /// with the download's cookies: the AI apps' client has none. It is not
+    /// led home by a redirect either; only a link the user sees there asks.
     async fn look_at(&self, new: &Url, size: Option<u64>) -> Result<Probe, RpcError> {
-        let found = probe(&self.client, new)
+        let found = probe(&self.ai_client, new)
             .await
             .map_err(|e| RpcError::refresh_refused(format!("that link is not a file: {e}.")))?;
         if found.is_unwanted_web_page() {

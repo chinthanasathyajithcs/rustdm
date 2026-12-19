@@ -2,10 +2,9 @@
 //! browser sign-in, never into a system folder, and the user's OK before a
 //! download goes outside the download folder or to the home network.
 
+pub use crate::home_network::local_host;
 use crate::request_context::RequestContext;
-use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::{Component, Path, PathBuf};
-use url::{Host, Url};
 
 pub const NO_SIGN_IN: &str = "AI downloads never carry a browser sign-in";
 pub const BLOCKED_FOLDER: &str = "AI downloads can't go into this folder";
@@ -171,40 +170,11 @@ pub fn blocked_folders() -> Vec<PathBuf> {
     .collect()
 }
 
-/// The link's host when it is this computer or the home network: `localhost`,
-/// a `.local` name, or a loopback, private, link-local or unspecified address.
-/// A name that only resolves to such an address is not caught.
-pub fn local_host(url: &Url) -> Option<String> {
-    let local = match url.host()? {
-        Host::Domain(name) => {
-            let name = name.to_ascii_lowercase();
-            name == "localhost" || name.ends_with(".localhost") || name.ends_with(".local")
-        }
-        Host::Ipv4(ip) => local_v4(ip),
-        Host::Ipv6(ip) => local_v6(ip),
-    };
-    local.then(|| url.host_str().unwrap_or_default().to_string())
-}
-
-fn local_v4(ip: Ipv4Addr) -> bool {
-    ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified()
-}
-
-fn local_v6(ip: Ipv6Addr) -> bool {
-    if let Some(v4) = ip.to_ipv4_mapped() {
-        return local_v4(v4);
-    }
-    let first = ip.segments()[0];
-    ip.is_loopback()
-        || ip.is_unspecified()
-        || first & 0xfe00 == 0xfc00 // unique local, fc00::/7
-        || first & 0xffc0 == 0xfe80 // link local, fe80::/10
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::request_context::ContextCookie;
+    use url::Url;
 
     #[test]
     fn an_app_name_is_kept_as_it_is() {

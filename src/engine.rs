@@ -170,6 +170,14 @@ pub fn build_client() -> reqwest::Client {
     build_client_with(Timeouts::default())
 }
 
+/// `build_client` for what AI apps ask for: a redirect doesn't lead it to
+/// this computer or the home network. Never falls back to one that would.
+pub fn build_ai_client() -> reqwest::Client {
+    crate::home_network::stay_public(client_builder(Timeouts::default()))
+        .build()
+        .expect("the same settings as the shared client's")
+}
+
 pub fn build_client_with(timeouts: Timeouts) -> reqwest::Client {
     client_builder(timeouts)
         .build()

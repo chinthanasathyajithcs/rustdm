@@ -50,6 +50,7 @@ async fn links_the_browser_saw_are_used_for_that_page() {
             url: server.url().join("/f/a.zip").unwrap().to_string(),
             text: "a.zip".to_string(),
             menu: false,
+            hidden: false,
         }],
     };
     let with_key = format!("{page}#secret-key");

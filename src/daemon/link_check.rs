@@ -20,11 +20,22 @@ impl DaemonCore {
                 });
             }
         }
+        let client = if params.ai {
+            &self.ai_client
+        } else {
+            &self.client
+        };
         if let Some(answer) = self.check_cloud_link(&url).await {
             return Ok(answer);
         }
-        let found = match probe(&self.client, &url).await {
+        let found = match probe(client, &url).await {
             Ok(found) => found,
+            Err(Error::HomeRedirect { host }) => {
+                return Ok(LinkCheck {
+                    name: Some(host),
+                    ..empty(LinkKind::Local)
+                })
+            }
             Err(Error::LinkExpired { status }) => {
                 return Ok(LinkCheck {
                     http_status: Some(status),
