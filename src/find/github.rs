@@ -3,17 +3,16 @@
 //! GitHub or the project publishes. A release page draws its files later in
 //! the browser, so reading the page itself finds none.
 
+use super::sums::{hashes_in, is_sums_file, SUMS_CAP_BYTES};
 use super::{names, parts, suggest, FileSet, FoundFile, FoundFiles, Skipped};
 use crate::template::sanitize_component;
-use crate::tools::checksum::{normalize_hash, parse_sums};
+use crate::tools::checksum::normalize_hash;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use url::Url;
 
 /// A release list with its files is a few tens of KiB.
 const RELEASE_CAP_BYTES: usize = 2 * 1024 * 1024;
-/// A checksum file is tiny; anything bigger is not one.
-const SUMS_CAP_BYTES: usize = 64 * 1024;
 /// Most checksum files read for one release (some projects publish one per file).
 const MAX_SUMS_FILES: usize = 40;
 /// A tag in a path: everything but the characters a path may hold as they are.
@@ -216,34 +215,6 @@ fn with_slash(url: &Url) -> String {
     }
 }
 
-/// A checksum file the project publishes beside its files.
-fn is_sums_file(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    lower.ends_with(".sha256")
-        || lower.ends_with(".sha256sum")
-        || lower.ends_with(".sha256.txt")
-        || lower.contains("sha256sums")
-        || lower.contains("sha2-256sums")
-        || (lower.contains("checksums") && !lower.ends_with(".sig") && !lower.ends_with(".asc"))
-}
-
-/// The hashes a checksum file gives, by file name. A `<file>.sha256` that
-/// holds only the hash is for `<file>`.
-fn hashes_in(sums_name: &str, text: &str) -> Vec<(String, String)> {
-    let lines = parse_sums(text);
-    if !lines.is_empty() {
-        return lines.into_iter().map(|l| (l.name, l.sha256)).collect();
-    }
-    let for_file = [".sha256", ".sha256sum", ".sha256.txt"]
-        .iter()
-        .find_map(|ext| sums_name.strip_suffix(ext));
-    let hash = text.split_whitespace().next().and_then(normalize_hash);
-    match (for_file, hash) {
-        (Some(file), Some(hash)) => vec![(file.to_string(), hash)],
-        _ => Vec::new(),
-    }
-}
-
 /// Every published SHA-256 of the release: GitHub's own, then the project's files'.
 async fn published_hashes(
     client: &reqwest::Client,
@@ -390,21 +361,5 @@ mod tests {
             None
         );
         assert_eq!(at("https://gitlab.com/a/b"), None);
-    }
-
-    #[test]
-    fn checksum_files_give_hashes_by_name() {
-        let hash = "a".repeat(64);
-        let both = format!("{hash}  tool-linux.tar.gz\n{}  tool.exe\n", "b".repeat(64));
-        assert_eq!(hashes_in("SHA256SUMS", &both).len(), 2);
-        assert_eq!(
-            hashes_in("tool.exe.sha256", &format!("{}\n", hash.to_uppercase())),
-            vec![("tool.exe".to_string(), hash.clone())]
-        );
-        assert!(hashes_in("notes.txt", "hello").is_empty());
-        assert!(is_sums_file("ripgrep-14.1.1-x86_64.tar.gz.sha256"));
-        assert!(is_sums_file("checksums.txt"));
-        assert!(!is_sums_file("checksums.txt.sig"));
-        assert!(!is_sums_file("tool.exe"));
     }
 }
