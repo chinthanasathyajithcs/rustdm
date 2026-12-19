@@ -1,8 +1,9 @@
 //! Which of a page's files to suggest, and why (N1b+). A whole set of parts
 //! is always suggested. Of the single files: those for this computer when
-//! the page has any, the newest version of each, one format of each
-//! release, and never source code, patches or checksum files. Every file
-//! gets a short reason either way, so the user sees why.
+//! the page has any, the newest version of each, the plain one of an
+//! installer in many languages, one format of each release (an installer
+//! before an archive), and never source code, patches or checksum files.
+//! Every file gets a short reason either way, so the user sees why.
 
 use super::FoundFile;
 
@@ -85,15 +86,20 @@ fn os_of(lower: &str) -> Option<Os> {
     let w = words(lower);
     let has = |list: &[&str]| w.iter().any(|x| list.contains(x));
     let ends = |list: &[&str]| list.iter().any(|e| lower.ends_with(e));
-    if has(&["mac", "macos", "osx", "darwin", "apple"]) || ends(&[".dmg", ".pkg"]) {
+    // `rarmacos` and `rarlinux` are one word, so those two count anywhere.
+    if has(&["mac", "osx", "darwin", "apple"]) || lower.contains("macos") || ends(&[".dmg", ".pkg"])
+    {
         Some(Os::Mac)
     } else if has(&["android"]) || ends(&[".apk"]) {
         Some(Os::Android)
-    } else if has(&["linux", "ubuntu", "debian", "fedora", "appimage"])
+    } else if has(&["ubuntu", "debian", "fedora", "appimage"])
+        || lower.contains("linux")
         || ends(&[".deb", ".rpm", ".appimage", ".snap", ".flatpak"])
     {
         Some(Os::Linux)
-    } else if has(&["win", "windows", "win32", "win64"]) || ends(&[".exe", ".msi", ".msix"]) {
+    } else if has(&["win", "windows", "win32", "win64", "winarm64"])
+        || ends(&[".exe", ".msi", ".msix"])
+    {
         Some(Os::Windows)
     } else {
         None
@@ -103,7 +109,7 @@ fn os_of(lower: &str) -> Option<Os> {
 fn arch_of(lower: &str) -> Option<Arch> {
     let w = words(lower);
     let has = |list: &[&str]| w.iter().any(|x| list.contains(x));
-    if has(&["arm64", "aarch64"]) {
+    if has(&["arm64", "aarch64", "winarm64"]) {
         Some(Arch::Arm64)
     } else if has(&["x64", "x86_64", "amd64", "win64", "64bit"]) || lower.contains("x86_64") {
         Some(Arch::X64)
@@ -232,6 +238,25 @@ fn release_key(lower: &str) -> String {
     lower.to_string()
 }
 
+/// For `winrar-x64-730de`, the shape of the plain `winrar-x64-730`: letters
+/// right after the last number name a language or an edition.
+fn plain_shape(stem: &str) -> Option<String> {
+    let plain = stem.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    (plain.len() < stem.len() && plain.ends_with(|c: char| c.is_ascii_digit()))
+        .then(|| shape(plain).0)
+}
+
+/// Which format of one release to suggest: an installer first.
+fn format_rank(lower: &str) -> u8 {
+    if lower.ends_with(".exe") {
+        0
+    } else if lower.ends_with(".msi") {
+        1
+    } else {
+        2
+    }
+}
+
 /// Mark each file as suggested or not, with its reason.
 pub fn suggest(files: &mut [FoundFile], me: Computer) {
     let lower: Vec<String> = files.iter().map(|f| f.name.to_ascii_lowercase()).collect();
@@ -273,7 +298,21 @@ pub fn suggest(files: &mut [FoundFile], me: Computer) {
             why[i] = Some(format!("older than {}", files[j].name));
         }
     }
-    // 3. One build: the one that names this computer's arch wins.
+    // 3. Of a program in many languages, the plain one. Only programs:
+    // `lecture1a.pdf` next to `lecture1.pdf` is a file of its own.
+    for i in 0..files.len() {
+        if !ok[i] || os_of(&lower[i]) != Some(me.os) {
+            continue;
+        }
+        let Some(plain) = plain_shape(&release_key(&lower[i])) else {
+            continue;
+        };
+        if let Some(j) = (0..files.len()).find(|&j| ok[j] && shapes[j].0 == plain) {
+            ok[i] = false;
+            why[i] = Some(format!("another language or edition of {}", files[j].name));
+        }
+    }
+    // 4. One build: the one that names this computer's arch wins.
     for i in 0..files.len() {
         if !ok[i] || arch_of(&lower[i]).is_some() {
             continue;
@@ -291,19 +330,17 @@ pub fn suggest(files: &mut [FoundFile], me: Computer) {
             ));
         }
     }
-    // 4. One format of each release: the smallest.
+    // 5. One format of each release: the installer, else the smallest.
+    let rank = |i: usize| (format_rank(&lower[i]), files[i].size_bytes, i);
     for i in 0..files.len() {
         if !ok[i] {
             continue;
         }
         let key = release_key(&lower[i]);
-        let smaller = (0..files.len()).find(|&j| {
-            j != i
-                && ok[j]
-                && release_key(&lower[j]) == key
-                && (files[j].size_bytes, j) < (files[i].size_bytes, i)
-        });
-        if let Some(j) = smaller {
+        let best = (0..files.len())
+            .filter(|&j| ok[j] && release_key(&lower[j]) == key)
+            .min_by_key(|&j| rank(j));
+        if let Some(j) = best.filter(|&j| j != i) {
             ok[i] = false;
             why[i] = Some(format!("same as {} in another format", files[j].name));
         }
@@ -454,6 +491,67 @@ mod tests {
             reason(&list, "hello-2.12.3.tar.gz.sig"),
             "checksum or signature"
         );
+    }
+
+    /// VLC's page: `winarm64` is one word, and the archives are smaller than
+    /// the installer.
+    #[test]
+    fn the_installer_is_suggested_over_a_smaller_archive_and_the_arm_build() {
+        let mut list = files(&[
+            ("vlc-3.0.24-win64.7z", 376),
+            ("vlc-3.0.24-win64.msi", 605),
+            ("vlc-3.0.24-win64.exe", 441),
+            ("vlc-3.0.24-winarm64.exe", 388),
+            ("vlc-3.0.24-winarm64.zip", 732),
+            ("vlc-3.0.24-win32.exe", 431),
+        ]);
+        suggest(&mut list, WIN64);
+        assert_eq!(picked(&list), ["vlc-3.0.24-win64.exe"]);
+        assert_eq!(reason(&list, "vlc-3.0.24-winarm64.exe"), "for ARM 64-bit");
+        assert_eq!(reason(&list, "vlc-3.0.24-winarm64.zip"), "for ARM 64-bit");
+        assert_eq!(
+            reason(&list, "vlc-3.0.24-win64.7z"),
+            "same as vlc-3.0.24-win64.exe in another format"
+        );
+    }
+
+    /// WinRAR's page: one plain installer and dozens in other languages,
+    /// some still at the version before.
+    #[test]
+    fn of_an_installer_in_many_languages_only_the_plain_one_is_suggested() {
+        let mut list = files(&[
+            ("winrar-x64-723ar.exe", 360),
+            ("winrar-x64-730.exe", 360),
+            ("winrar-x64-730d.exe", 360),
+            ("winrar-x64-730esla.exe", 360),
+            ("winrar-x64-723srbcyr.exe", 360),
+            ("rarmacos-x64-723.tar.gz", 70),
+            ("rarlinux-x64-730.tar.gz", 70),
+        ]);
+        suggest(&mut list, WIN64);
+        assert_eq!(picked(&list), ["winrar-x64-730.exe"]);
+        for name in ["winrar-x64-730d.exe", "winrar-x64-723ar.exe"] {
+            assert_eq!(
+                reason(&list, name),
+                "another language or edition of winrar-x64-730.exe"
+            );
+        }
+        assert_eq!(reason(&list, "rarmacos-x64-723.tar.gz"), "for Mac");
+        assert_eq!(reason(&list, "rarlinux-x64-730.tar.gz"), "for Linux");
+    }
+
+    #[test]
+    fn lettered_documents_are_not_taken_for_languages() {
+        let mut list = files(&[("lecture1.pdf", 10), ("lecture1a.pdf", 12)]);
+        suggest(&mut list, WIN64);
+        assert_eq!(picked(&list), ["lecture1.pdf", "lecture1a.pdf"]);
+    }
+
+    #[test]
+    fn an_installer_with_no_plain_name_beside_it_stays_suggested() {
+        let mut list = files(&[("tool-x64-730de.exe", 10), ("tool-x64-730fr.exe", 12)]);
+        suggest(&mut list, WIN64);
+        assert_eq!(picked(&list).len(), 2);
     }
 
     #[test]
