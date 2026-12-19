@@ -585,3 +585,16 @@ fn the_rustdm_row_shows_a_newer_version_and_u_and_b_update_or_go_back() {
     );
     assert_eq!(send(&mut app, key(KeyCode::Enter)), None);
 }
+
+#[test]
+fn the_other_ai_apps_row_opens_the_connection_files() {
+    let mut app = claude_app([PlaceState::SetUp, PlaceState::SetUp]);
+    app.settings.selected = SettingsField::OtherAiApps;
+    let text = draw(&mut app);
+    assert!(text.contains("Other AI apps"), "{text}");
+    assert!(text.contains("o Open the files and steps"), "{text}");
+    for code in [KeyCode::Char('o'), KeyCode::Enter] {
+        assert_eq!(send(&mut app, key(code)), Some(Action::OpenConnectFiles));
+    }
+    assert!(!app.settings.is_editing());
+}

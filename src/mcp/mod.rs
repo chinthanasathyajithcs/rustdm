@@ -6,6 +6,7 @@ mod after;
 pub mod answers;
 pub mod apps;
 pub mod batch;
+pub mod connect;
 mod control;
 mod download;
 pub mod extension;

@@ -43,7 +43,7 @@ OutputBaseFilename=rustdm-setup-{#AppVersion}
 SetupIconFile=..\assets\icon\rustdm.ico
 UninstallDisplayIcon={app}\rdm.exe
 UninstallDisplayName={#AppName}
-; The folder holds rdm.exe, extension\, LICENSE.txt and uninstall\ only.
+; The folder holds rdm.exe, extension\, ai-apps\, LICENSE.txt and uninstall\ only.
 UninstallFilesDir={app}\uninstall
 LicenseFile=..\LICENSE
 Compression=lzma2/ultra64
@@ -88,6 +88,10 @@ Name: "{autoprograms}\rustdm"; Filename: "{sys}\conhost.exe"; Parameters: """{ap
 Name: "{autodesktop}\rustdm"; Filename: "{sys}\conhost.exe"; Parameters: """{app}\rdm.exe"""; WorkingDir: "{app}"; IconFilename: "{app}\rdm.exe"; Tasks: desktop
 
 [Run]
+; The files that connect any AI app by hand (Claude Desktop's extension, the
+; JSON other apps read, and the steps), whatever was ticked. Made by this
+; Setup itself: a normal user can't write in Program Files.
+Filename: "{app}\rdm.exe"; Parameters: "mcp files --to ""{app}\ai-apps"""; Flags: runhidden
 ; As the user who started the setup, not the admin account it may run as:
 ; the browser, the AI apps and the daemon belong to that user.
 Filename: "{app}\rdm.exe"; Parameters: "browser install"; Flags: runhidden runasoriginaluser; Tasks: browser
@@ -98,6 +102,12 @@ Filename: "{sys}\conhost.exe"; Parameters: """{app}\rdm.exe"" mcp install"; Work
 ; left for the user to open (see RunsAsUser).
 Filename: "{app}\rdm.exe"; Parameters: "daemon start"; Flags: runhidden nowait runasoriginaluser; Tasks: startnow; Check: RunsAsUser
 Filename: "{sys}\conhost.exe"; Parameters: """{app}\rdm.exe"""; WorkingDir: "{app}"; Description: "Open rustdm now"; Flags: postinstall nowait skipifsilent runasoriginaluser; Check: RunsAsUser
+
+; For an app rustdm doesn't know, or one that could not be set up.
+Filename: "{win}\explorer.exe"; Parameters: """{app}\ai-apps"""; Description: "Show the files that connect other AI apps"; Flags: postinstall nowait skipifsilent unchecked runasoriginaluser; Check: RunsAsUser
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}\ai-apps"
 
 [UninstallRun]
 ; rustdm itself is stopped first, in CurUninstallStepChanged below.

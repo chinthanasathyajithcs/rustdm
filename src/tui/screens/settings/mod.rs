@@ -61,6 +61,8 @@ pub enum SettingsField {
     Codex,
     Cursor,
     Antigravity,
+    /// The files that connect any other AI app by hand; `o` shows them.
+    OtherAiApps,
 }
 
 /// The groups of fields, in the order they are drawn.
@@ -80,7 +82,7 @@ const GROUPS: [(&str, Group); 4] = [
 ];
 
 impl SettingsField {
-    pub const ALL: [SettingsField; 18] = [
+    pub const ALL: [SettingsField; 19] = [
         SettingsField::MaxActive,
         SettingsField::TotalSpeed,
         SettingsField::Folder,
@@ -99,6 +101,7 @@ impl SettingsField {
         SettingsField::Codex,
         SettingsField::Cursor,
         SettingsField::Antigravity,
+        SettingsField::OtherAiApps,
     ];
 
     pub fn label(self) -> &'static str {
@@ -121,6 +124,7 @@ impl SettingsField {
             SettingsField::Codex => "Codex",
             SettingsField::Cursor => "Cursor",
             SettingsField::Antigravity => "Antigravity",
+            SettingsField::OtherAiApps => "Other AI apps",
         }
     }
 
@@ -142,7 +146,8 @@ impl SettingsField {
             | SettingsField::ClaudeCode
             | SettingsField::Codex
             | SettingsField::Cursor
-            | SettingsField::Antigravity => String::new(),
+            | SettingsField::Antigravity
+            | SettingsField::OtherAiApps => String::new(),
         }
     }
 
@@ -168,7 +173,8 @@ impl SettingsField {
             | SettingsField::ClaudeCode
             | SettingsField::Codex
             | SettingsField::Cursor
-            | SettingsField::Antigravity => Group::Ai,
+            | SettingsField::Antigravity
+            | SettingsField::OtherAiApps => Group::Ai,
         }
     }
 
@@ -190,6 +196,7 @@ impl SettingsField {
             && self.claude().is_none()
             && !self.is_switch()
             && self != SettingsField::Rustdm
+            && self != SettingsField::OtherAiApps
     }
 
     /// Rows that Enter turns on or off.
@@ -281,6 +288,7 @@ fn current_value(app: &App, field: SettingsField) -> Option<String> {
         | SettingsField::Codex
         | SettingsField::Cursor
         | SettingsField::Antigravity => field.claude().map(|which| claude_value(app, which)),
+        SettingsField::OtherAiApps => Some("Connect by hand".to_string()),
     }
 }
 
@@ -371,6 +379,11 @@ fn on_key(app: &mut App, key: &KeyEvent) -> Option<Action> {
         KeyCode::Up | KeyCode::Char('k') => select(app, -1),
         KeyCode::Down | KeyCode::Char('j') => select(app, 1),
         KeyCode::Enter if app.settings.selected.is_switch() => return toggle_switch(app),
+        KeyCode::Enter | KeyCode::Char('o')
+            if app.settings.selected == SettingsField::OtherAiApps =>
+        {
+            return Some(Action::OpenConnectFiles);
+        }
         KeyCode::Enter => start_editing(app),
         KeyCode::Char(c @ ('i' | 'u' | 'x')) if app.settings.selected.claude().is_some() => {
             let which = app.settings.selected.claude()?;
@@ -461,7 +474,8 @@ fn parse_field(field: SettingsField, text: &str) -> Result<Action, String> {
         | SettingsField::ClaudeCode
         | SettingsField::Codex
         | SettingsField::Cursor
-        | SettingsField::Antigravity => {
+        | SettingsField::Antigravity
+        | SettingsField::OtherAiApps => {
             return Err("The AI rows take a key, not typing".to_string())
         }
     })
@@ -563,6 +577,11 @@ fn render_field_block(
     if selected && field == SettingsField::Rustdm {
         let indent = Span::raw(" ".repeat((INDENT + LABEL_WIDTH) as usize));
         let hint = Span::styled("u Update · b Go back to the version before", theme::DIM);
+        put_line(frame, rows, Line::from(vec![indent, hint]));
+    }
+    if selected && field == SettingsField::OtherAiApps {
+        let indent = Span::raw(" ".repeat((INDENT + LABEL_WIDTH) as usize));
+        let hint = Span::styled("o Open the files and steps", theme::DIM);
         put_line(frame, rows, Line::from(vec![indent, hint]));
     }
     if selected && field.is_switch() {

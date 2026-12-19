@@ -75,6 +75,22 @@ jobs:
           $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
           "$hash  rustdm-setup-$version.exe" | Out-File -Encoding ascii "$setup.sha256"
 
+      # Nothing may wait for a key here: the setup runs its steps hidden.
+      - name: Run the setup without questions
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $setup = Get-Item target\installer\rustdm-setup-*.exe
+          $app = Join-Path $env:RUNNER_TEMP 'rustdm-app'
+          $run = Start-Process $setup -PassThru -ArgumentList '/CURRENTUSER', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/TASKS=""', "/DIR=$app"
+          if (-not $run.WaitForExit(120000)) { throw 'the setup did not finish in 2 minutes' }
+          if ($run.ExitCode -ne 0) { throw "the setup ended with $($run.ExitCode)" }
+          foreach ($file in 'rustdm.mcpb', 'mcp.json', 'How to connect.txt') {
+            if (-not (Test-Path "$app\ai-apps\$file")) { throw "ai-apps\$file is missing" }
+          }
+          $command = (Get-Content "$app\ai-apps\mcp.json" -Raw | ConvertFrom-Json).mcpServers.rustdm.command
+          if ($command -ne "$app\rdm.exe") { throw "mcp.json runs $command" }
+
       - name: Upload the setup file
         if: matrix.os == 'windows-latest'
         uses: actions/upload-artifact@v4

@@ -64,6 +64,8 @@ Run `rdm mcp install` once (the setup can do it for you), restart your AI app, a
 - Turn on **Ask before AI downloads** in Settings to OK every AI download yourself.
 - The **Logs** screen shows what each app did, and when.
 
+If Claude Desktop shows no install window, or you use another AI app, connect it by hand: the `ai-apps` folder inside the install folder has the Claude Desktop extension (`rustdm.mcpb`), a ready `mcp.json` for apps that read `mcpServers`, and the steps. The dashboard opens it under **Settings → Other AI apps**, and `rdm mcp files` says where it is.
+
 Give your AI app a download page and rustdm lists the files on it before anything is downloaded: numbered parts grouped, a missing part named, ads and link shorteners left out, and a "Download" button page looked behind. Parts that only your browser can open (a file host's button or browser check) open there as tabs, a few at a time: you press each site's download button and rustdm catches every part into one folder. `rdm find <page>` shows the same list in a terminal.
 
 ## Install

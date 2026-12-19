@@ -282,6 +282,12 @@ enum McpAction {
     Status,
     /// Remove rustdm from every AI app
     Uninstall,
+    /// Make the files that connect any AI app by hand, and say where they are
+    Files {
+        /// The folder to make them in
+        #[arg(long)]
+        to: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -832,21 +838,38 @@ async fn list(endpoint: &IpcEndpoint) -> CliResult {
 }
 
 fn mcp_setup(action: McpAction) -> CliResult {
+    use rustdm::mcp::connect;
     use rustdm::mcp::install::{self, Places, RealClaudeCli};
     let places = Places::from_env();
     let exe = install::this_rdm()?;
+    // The setup starts `mcp install` in a window of its own, whose lines the
+    // user reads. It starts `mcp files` hidden, where a wait would never end.
+    let wait_to_be_read = matches!(action, McpAction::Install);
     let lines = match action {
         McpAction::Install => install::install(&places, &RealClaudeCli, &exe, &|file| {
             install::open_in_claude(&places, file)
         }),
         McpAction::Status => install::status_lines(&install::status(&places, &exe)),
         McpAction::Uninstall => install::uninstall(&places, &RealClaudeCli),
+        McpAction::Files { to } => {
+            let folder = match to {
+                Some(folder) => {
+                    connect::write_files(&folder, &exe)?;
+                    folder
+                }
+                None => connect::ready_folder(&places, &exe)?,
+            };
+            vec![
+                format!("The files and steps are in {}", folder.display()),
+                "For an app that reads `mcpServers`:".to_string(),
+                connect::config_text(&exe)?,
+            ]
+        }
     };
     for line in lines {
         println!("{line}");
     }
-    // Started by the setup in a window of its own: keep the lines readable.
-    if rustdm::console::started_on_its_own_window() {
+    if wait_to_be_read && rustdm::console::started_on_its_own_window() {
         rustdm::console::pause_before_closing();
     }
     Ok(())

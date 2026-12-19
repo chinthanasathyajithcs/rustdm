@@ -4,7 +4,7 @@
 //! (`super::apps`). Every file is backed up before it changes; one that is not
 //! valid JSON is left alone.
 
-use super::{apps, extension};
+use super::{apps, connect, extension};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
@@ -35,16 +35,6 @@ pub struct Places {
 }
 
 impl Places {
-    /// Where `rustdm.mcpb` is made: this user's rustdm data folder, which is
-    /// always writable (rdm itself may sit in Program Files); beside `exe`
-    /// only when there is no such folder.
-    pub fn bundle_path(&self, exe: &Path) -> PathBuf {
-        match &self.local_appdata {
-            Some(local) => local.join("rustdm").join(extension::BUNDLE_FILE),
-            None => exe.with_file_name(extension::BUNDLE_FILE),
-        }
-    }
-
     pub fn from_env() -> Self {
         let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
         Self {
@@ -87,14 +77,23 @@ impl Places {
             .collect()
     }
 
-    /// Claude Desktop's program, where its installer puts it.
+    /// Claude Desktop's program: where its older installer puts it, else the
+    /// command its Windows app package adds for this user.
     pub fn claude_desktop_exe(&self) -> Option<PathBuf> {
-        let exe = self
-            .local_appdata
-            .as_ref()?
-            .join("AnthropicClaude")
-            .join("claude.exe");
-        exe.is_file().then_some(exe)
+        let local = self.local_appdata.as_ref()?;
+        let installed = local.join("AnthropicClaude").join("claude.exe");
+        if installed.is_file() {
+            return Some(installed);
+        }
+        let command = local
+            .join("Microsoft")
+            .join("WindowsApps")
+            .join("claude-desktop.exe");
+        // A package's command is a link only Windows can follow, so ask
+        // whether the link itself is there.
+        std::fs::symlink_metadata(&command)
+            .is_ok()
+            .then_some(command)
     }
 
     fn code_settings(&self) -> Option<PathBuf> {
@@ -392,7 +391,7 @@ pub type Open<'a> = &'a dyn Fn(&Path) -> std::io::Result<()>;
 
 /// Hand `file` (rustdm.mcpb) to Claude Desktop, which then asks to install
 /// it. Windows does not tie `.mcpb` to Claude, so Claude's own program is
-/// given the file; failing that, whatever Windows opens it with.
+/// given the file; without one, the caller says how to add it by hand.
 pub fn open_in_claude(places: &Places, file: &Path) -> std::io::Result<()> {
     if !cfg!(windows) {
         return Err(std::io::Error::new(
@@ -414,15 +413,12 @@ pub fn open_in_claude(places: &Places, file: &Path) -> std::io::Result<()> {
         // Not waited for: when Claude was closed, this starts it.
         return command.spawn().map(|_| ());
     }
-    // `start` takes its first quoted argument as a window title.
-    let mut command = std::process::Command::new("cmd");
-    command.args(["/C", "start", ""]).arg(file);
-    quiet(&mut command);
-    if command.status()?.success() {
-        Ok(())
-    } else {
-        Err(std::io::Error::other("start failed"))
-    }
+    // The steps by hand ask for this file, so have it ready on screen.
+    let _ = crate::tui::open_folder::open_folder(file);
+    Err(std::io::Error::new(
+        std::io::ErrorKind::NotFound,
+        "Claude Desktop's program was not found",
+    ))
 }
 
 /// Claude Desktop gets rustdm as an extension (which shows rustdm's icon):
@@ -475,12 +471,11 @@ pub fn install_desktop(places: &Places, exe: &Path, open: Open) -> Vec<String> {
 /// Claude Desktop's rustdm runs another rdm (rustdm moved, or an older
 /// copy). Claude Desktop refuses a second rustdm, so say how to swap it.
 fn replace_extension(places: &Places, exe: &Path, old: &str) -> Vec<String> {
-    let bundle = places.bundle_path(exe);
     let mut lines = vec![format!(
         "Claude Desktop: its rustdm extension still runs {old}, not this rustdm."
     )];
-    if let Err(why) = extension::write_bundle(&bundle, exe) {
-        lines.push(format!("  {} could not be made ({why}).", bundle.display()));
+    if let Err(why) = connect::ready_folder(places, exe) {
+        lines.push(format!("  The extension file could not be made ({why})."));
     }
     lines.push(
         "  In Claude Desktop, remove rustdm under Settings → Extensions, then set it up again: `rdm mcp install`, or Settings → AI apps in the dashboard."
@@ -489,24 +484,27 @@ fn replace_extension(places: &Places, exe: &Path, old: &str) -> Vec<String> {
     lines
 }
 
-/// Make `rustdm.mcpb` and open it for Claude Desktop.
+/// Open `rustdm.mcpb` in Claude Desktop, and say how to add it by hand:
+/// whether Claude Desktop shows its window can't be known here.
 fn offer_extension(places: &Places, exe: &Path, open: Open) -> Vec<String> {
-    let bundle = places.bundle_path(exe);
-    if let Err(why) = extension::write_bundle(&bundle, exe) {
-        return vec![format!(
-            "Claude Desktop: {} could not be made ({why}).",
-            bundle.display()
-        )];
-    }
+    let bundle = match connect::ready_folder(places, exe) {
+        Ok(folder) => folder.join(extension::BUNDLE_FILE),
+        Err(why) => {
+            return vec![format!(
+                "Claude Desktop: the extension file could not be made ({why})."
+            )]
+        }
+    };
+    let by_hand = connect::claude_desktop_steps(&bundle);
     match open(&bundle) {
         Ok(()) => vec![
             "Claude Desktop: click Install in the window it shows.".to_string(),
-            "  If it says rustdm is already there, remove rustdm under Settings → Extensions, then run this again.".to_string(),
+            format!("  No window? {by_hand}"),
         ],
-        Err(_) => vec![format!(
-            "Claude Desktop: open {} to install rustdm.",
-            bundle.display()
-        )],
+        Err(_) => vec![
+            "Claude Desktop: one step is left to do by hand.".to_string(),
+            format!("  {by_hand}"),
+        ],
     }
 }
 
@@ -563,6 +561,12 @@ pub fn install(places: &Places, cli: &dyn ClaudeCli, exe: &Path, open: Open) -> 
     let mut lines = install_desktop(places, exe, open);
     lines.extend(install_code(places, cli, exe));
     lines.extend(apps::install_all(places, exe));
+    if let Ok(folder) = connect::ready_folder(places, exe) {
+        lines.push(format!(
+            "Another AI app: the files and steps are in {}",
+            folder.display()
+        ));
+    }
     if cfg!(windows) {
         lines.extend(wsl_lines(exe));
     }
@@ -684,6 +688,16 @@ mod tests {
         rdm: PathBuf,
     }
 
+    impl Home {
+        fn bundle(&self) -> PathBuf {
+            let local = self.places.local_appdata.clone().unwrap();
+            local
+                .join("rustdm")
+                .join(connect::FILES_FOLDER)
+                .join(extension::BUNDLE_FILE)
+        }
+    }
+
     /// A Windows-like home with Claude Desktop and its Store build installed.
     fn home() -> Home {
         let dir = tempfile::tempdir().unwrap();
@@ -775,15 +789,32 @@ mod tests {
     }
 
     #[test]
-    fn install_makes_the_extension_beside_rdm_and_opens_it() {
+    fn claude_desktop_from_its_app_package_is_found_by_its_command() {
+        let h = home();
+        let local = h.places.local_appdata.clone().unwrap();
+        let folder = local.join("Microsoft").join("WindowsApps");
+        std::fs::create_dir_all(&folder).unwrap();
+        let command = folder.join("claude-desktop.exe");
+        std::fs::write(&command, b"").unwrap();
+        assert_eq!(h.places.claude_desktop_exe(), Some(command));
+    }
+
+    #[test]
+    fn install_makes_the_extension_opens_it_and_says_how_to_add_it_by_hand() {
         let h = home();
         let open = FakeOpen::default();
         let lines = install_desktop_with(&h, &open);
-        let bundle = h.places.bundle_path(&h.rdm);
+        let bundle = h.bundle();
         assert!(bundle.is_file());
         assert_eq!(*open.opened.borrow(), vec![bundle.clone()]);
         assert!(
             lines.iter().any(|l| l.contains("click Install")),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("No window?") && l.contains(&bundle.display().to_string())),
             "{lines:?}"
         );
     }
@@ -794,8 +825,12 @@ mod tests {
         let h = home();
         install_desktop_with(&h, &FakeOpen::default());
         let local = h.places.local_appdata.clone().unwrap();
-        assert!(local.join("rustdm").join("rustdm.mcpb").is_file());
-        assert!(!h.rdm.with_file_name("rustdm.mcpb").exists());
+        assert!(local
+            .join("rustdm")
+            .join("ai-apps")
+            .join("rustdm.mcpb")
+            .is_file());
+        assert!(!h.rdm.with_file_name("ai-apps").exists());
     }
 
     #[test]
@@ -836,7 +871,7 @@ mod tests {
         let lines = install_desktop_with(&h, &open);
         // Claude Desktop refuses a second rustdm, so nothing is opened yet.
         assert!(open.opened.borrow().is_empty());
-        assert!(h.places.bundle_path(&h.rdm).is_file(), "made ready");
+        assert!(h.bundle().is_file(), "made ready");
         let text = lines.join("\n");
         assert!(text.contains(r"D:\old\rdm.exe"), "{text}");
         assert!(text.contains("Settings → Extensions"), "{text}");
@@ -844,20 +879,21 @@ mod tests {
     }
 
     #[test]
-    fn when_the_extension_cannot_be_opened_its_path_is_given() {
+    fn when_the_extension_cannot_be_opened_only_the_steps_by_hand_are_given() {
         let h = home();
         let open = FakeOpen {
             fails: true,
             ..FakeOpen::default()
         };
         let lines = install_desktop_with(&h, &open);
-        let bundle = h.places.bundle_path(&h.rdm);
+        let bundle = h.bundle();
         assert!(
             lines
                 .iter()
-                .any(|l| l.contains(&format!("open {}", bundle.display()))),
+                .any(|l| l.contains(&format!("choose {}", bundle.display()))),
             "{lines:?}"
         );
+        assert!(!lines.join(" ").contains("click Install"), "{lines:?}");
     }
 
     #[test]
