@@ -3,9 +3,9 @@
 //! download could be (`javascript:`, `mailto:`, this page's own `#parts`) are
 //! dropped, and a link seen twice is kept once.
 
-use scraper::{Html, Selector};
+use scraper::{ElementRef, Html, Selector};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::HashMap;
 use url::Url;
 
 /// Longest link text kept: enough to tell "Part 07 (Mirror 2)" from an ad.
@@ -16,6 +16,9 @@ pub const MAX_SEEN_LINKS: usize = 1000;
 /// Longest title kept from a page the browser read.
 const MAX_TITLE_CHARS: usize = 300;
 
+/// The `role`s of menus and footers built from plain boxes.
+const MENU_ROLES: &[&str] = &["navigation", "menubar", "menu", "contentinfo"];
+
 /// One link as the user's browser showed it (`a.href`, already whole, and
 /// its words). From the extension: checked again before use.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,6 +26,9 @@ pub struct SeenLink {
     pub url: String,
     #[serde(default)]
     pub text: String,
+    /// In the site's menu, header or footer: see `PageLink::in_menu`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub menu: bool,
 }
 
 /// A page as the user's browser showed it: what scripts built, what a
@@ -44,6 +50,9 @@ pub struct PageLink {
     /// The file name written after the link's `#`, which `url` no longer
     /// holds: see `judge::file_name_in_fragment`.
     pub name_hint: Option<String>,
+    /// Only in the site's menu, header or footer, which show the same links
+    /// on every page: seldom what this page is about.
+    pub in_menu: bool,
 }
 
 impl PageLink {
@@ -73,7 +82,6 @@ pub fn page_links(html: &str, page: &Url) -> PageLinks {
         .and_then(|s| document.select(&s).next())
         .map(|t| tidy(&t.text().collect::<String>()))
         .filter(|t| !t.is_empty());
-    let mut seen = HashSet::new();
     let links = selector("a[href]")
         .map(|s| {
             document
@@ -86,11 +94,15 @@ pub fn page_links(html: &str, page: &Url) -> PageLinks {
                     } else {
                         text
                     };
-                    page_link(href, &text, &base, page)
+                    let link = page_link(href, &text, &base, page)?;
+                    Some(PageLink {
+                        in_menu: is_in_menu(a),
+                        ..link
+                    })
                 })
-                .filter(|link| seen.insert(link.url.clone()))
                 .collect()
         })
+        .map(each_once)
         .unwrap_or_default();
     let refresh = refresh_target(&document, &base, page);
     PageLinks {
@@ -123,14 +135,18 @@ fn refresh_target(document: &Html, base: &Url, page: &Url) -> Option<Url> {
 /// read from HTML: whole http or https links only, names after `#` kept,
 /// each link once, at most `MAX_SEEN_LINKS`.
 pub fn seen_links(page: &Url, seen: &SeenPage) -> PageLinks {
-    let mut kept = HashSet::new();
     let links = seen
         .links
         .iter()
-        .filter_map(|link| page_link(&link.url, &link.text, page, page))
-        .filter(|link| kept.insert(link.url.clone()))
-        .take(MAX_SEEN_LINKS)
+        .filter_map(|seen| {
+            let link = page_link(&seen.url, &seen.text, page, page)?;
+            Some(PageLink {
+                in_menu: seen.menu,
+                ..link
+            })
+        })
         .collect();
+    let links = each_once(links).into_iter().take(MAX_SEEN_LINKS).collect();
     let title = seen
         .title
         .as_deref()
@@ -155,7 +171,48 @@ fn page_link(href: &str, text: &str, base: &Url, page: &Url) -> Option<PageLink>
         url,
         text: tidy(text),
         name_hint,
+        in_menu: false,
     })
+}
+
+/// Each address once, where it first stands. One that is in a menu and also
+/// in the page's text counts as in the text, with the words it has there.
+fn each_once(links: Vec<PageLink>) -> Vec<PageLink> {
+    let mut at: HashMap<Url, usize> = HashMap::new();
+    let mut kept: Vec<PageLink> = Vec::new();
+    for link in links {
+        match at.get(&link.url) {
+            None => {
+                at.insert(link.url.clone(), kept.len());
+                kept.push(link);
+            }
+            Some(&i) if kept[i].in_menu && !link.in_menu => kept[i] = link,
+            Some(_) => {}
+        }
+    }
+    kept
+}
+
+/// Whether a link stands in a menu or the site's footer, or in its header
+/// (an article's own header is part of the text).
+fn is_in_menu(a: ElementRef<'_>) -> bool {
+    let mut in_header = false;
+    for parent in a.ancestors().filter_map(ElementRef::wrap) {
+        let element = parent.value();
+        match element.name() {
+            "nav" | "footer" => return true,
+            "header" => in_header = true,
+            "main" | "article" if in_header => return false,
+            _ => {}
+        }
+        if element
+            .attr("role")
+            .is_some_and(|r| MENU_ROLES.contains(&r))
+        {
+            return true;
+        }
+    }
+    in_header
 }
 
 /// `href` made whole, when it can lead to a file: http or https, and not a
@@ -216,22 +273,27 @@ mod tests {
                 SeenLink {
                     url: "https://host.example/f/pz8s#Big_Game.part01.rar".to_string(),
                     text: " https://host.example/f/pz8s ".to_string(),
+                    menu: false,
                 },
                 SeenLink {
                     url: "https://host.example/f/pz8s#other-anchor".to_string(),
                     text: "again".to_string(),
+                    menu: false,
                 },
                 SeenLink {
                     url: "javascript:void(0)".to_string(),
                     text: "Menu".to_string(),
+                    menu: false,
                 },
                 SeenLink {
                     url: "https://games.example/posts/big-game.html#comments".to_string(),
                     text: "Comments".to_string(),
+                    menu: false,
                 },
                 SeenLink {
                     url: "/relative/part02.rar".to_string(),
                     text: "Part 2".to_string(),
+                    menu: false,
                 },
             ],
         };
@@ -260,6 +322,7 @@ mod tests {
                 .map(|n| SeenLink {
                     url: format!("https://a.example/f{n}.zip"),
                     text: String::new(),
+                    menu: false,
                 })
                 .collect(),
         };
@@ -350,5 +413,47 @@ mod tests {
             page_links(&html, &page()).links[0].text.len(),
             MAX_TEXT_CHARS
         );
+    }
+
+    #[test]
+    fn links_in_the_sites_menus_are_marked() {
+        let html = r#"<header><a href="/top">Top</a></header>
+            <nav><a href="/downloads/">Downloads</a><a href="/both">Both</a></nav>
+            <div role="navigation"><a href="/side">Side</a></div>
+            <main><header><a href="/hero">Download</a></header>
+              <a href="/both">Both, in the text</a></main>
+            <footer><a href="/foot">Foot</a></footer>"#;
+        let found = page_links(html, &page());
+        let marked: Vec<(&str, bool)> = found
+            .links
+            .iter()
+            .map(|l| (l.url.path(), l.in_menu))
+            .collect();
+        assert_eq!(
+            marked,
+            [
+                ("/top", true),
+                ("/downloads/", true),
+                ("/both", false),
+                ("/side", true),
+                ("/hero", false),
+                ("/foot", true),
+            ]
+        );
+        assert_eq!(found.links[2].text, "Both, in the text");
+    }
+
+    #[test]
+    fn a_menu_link_the_browser_saw_stays_marked() {
+        let seen: SeenPage = serde_json::from_str(
+            r#"{"links":[{"url":"https://a.example/x","menu":true},{"url":"https://a.example/y"}]}"#,
+        )
+        .unwrap();
+        let marks: Vec<bool> = seen_links(&page(), &seen)
+            .links
+            .iter()
+            .map(|l| l.in_menu)
+            .collect();
+        assert_eq!(marks, [true, false]);
     }
 }

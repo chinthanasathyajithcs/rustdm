@@ -201,3 +201,30 @@ async fn a_page_named_after_a_file_already_found_is_left_out() {
     assert!(found.host_pages.is_empty(), "{:?}", found.host_pages);
     assert_eq!(found.skipped.pages, 1, "the stats page");
 }
+
+#[tokio::test]
+async fn pages_in_the_sites_menu_are_opened_only_when_the_page_has_no_files() {
+    let menu = r#"<nav><a href="/downloads/">Downloads</a></nav>"#;
+    let newest = html(r#"<a href="/cdn/app-9.0.zip">App 9.0</a>"#);
+    let server = TestServer::start_routes(vec![
+        (
+            "/old".to_string(),
+            html(&format!(r#"{menu}<a href="/cdn/app-1.0.zip">App 1.0</a>"#)),
+        ),
+        ("/empty".to_string(), html(menu)),
+        ("/downloads/".to_string(), newest),
+        ("/cdn/app-1.0.zip".to_string(), Route::ok(pattern_bytes(10))),
+        ("/cdn/app-9.0.zip".to_string(), Route::ok(pattern_bytes(20))),
+    ])
+    .await;
+    let names_on = |path: &'static str| {
+        let page = server.url().join(path).unwrap();
+        async move {
+            let found = find_files(&build_client(), &page).await.unwrap();
+            let names: Vec<String> = found.files.into_iter().map(|f| f.name).collect();
+            (names, found.skipped.pages)
+        }
+    };
+    assert_eq!(names_on("/old").await, (vec!["app-1.0.zip".to_string()], 1));
+    assert_eq!(names_on("/empty").await.0, ["app-9.0.zip"]);
+}

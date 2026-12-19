@@ -158,6 +158,11 @@ pub fn file_name_in_fragment(url: &Url) -> Option<String> {
     (!name.contains('/') && name_ending(name).is_some()).then(|| name.to_string())
 }
 
+/// Whether a file of this name is of a kind people download by itself.
+pub(super) fn is_usual_download(name: &str) -> bool {
+    name_ending(name).is_some()
+}
+
 /// The ending of `name` when it is a known file ending or a numbered piece.
 fn name_ending(name: &str) -> Option<String> {
     let name = name.to_ascii_lowercase();

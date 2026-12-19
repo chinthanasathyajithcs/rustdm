@@ -14,34 +14,48 @@ const MAX_SEEN_CHARS = 800_000;
 
 /**
  * Runs inside the page through chrome.scripting, so it uses nothing from
- * this file: every link with its words, as the page shows them now.
+ * this file: every link with its words, as the page shows them now, and
+ * whether it stands in the site's menu, header or footer.
  */
 export function readLinks() {
+  const inMenu = (a) =>
+    Boolean(
+      a.closest('nav, footer, [role="navigation"], [role="menubar"], [role="menu"], [role="contentinfo"]') ||
+        (a.closest('header') && !a.closest('main, article')),
+    );
   return {
     title: document.title,
     links: Array.from(document.querySelectorAll('a[href]'), (a) => ({
       url: a.href,
       text: (a.innerText || a.title || '').trim().slice(0, 120),
+      menu: inMenu(a),
     })),
   };
 }
 
 /**
  * What is sent from what `readLinks` gave: web links once each, short words,
- * within the message limit. Nothing usable gives {}.
+ * within the message limit. A link in a menu and also in the text counts as
+ * in the text. Nothing usable gives {}.
  */
 export function seenPage(raw) {
   const links = [];
-  const kept = new Set();
+  const kept = new Map();
   let size = 0;
   for (const link of Array.isArray(raw?.links) ? raw.links : []) {
     const url = typeof link?.url === 'string' ? link.url : '';
-    if (!/^https?:\/\//i.test(url) || url.length > MAX_URL_CHARS || kept.has(url)) continue;
+    if (!/^https?:\/\//i.test(url) || url.length > MAX_URL_CHARS) continue;
+    const before = kept.get(url);
+    if (before !== undefined && (link.menu || !links[before].menu)) continue;
     const text = typeof link.text === 'string' ? link.text.replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT_CHARS) : '';
+    if (before !== undefined) {
+      links[before] = { url, text };
+      continue;
+    }
     size += url.length + text.length + 32;
     if (links.length >= MAX_SEEN_LINKS || size > MAX_SEEN_CHARS) break;
-    kept.add(url);
-    links.push({ url, text });
+    kept.set(url, links.length);
+    links.push(link.menu ? { url, text, menu: true } : { url, text });
   }
   if (links.length === 0) return {};
   const title = typeof raw.title === 'string' ? raw.title.trim().slice(0, 300) : '';

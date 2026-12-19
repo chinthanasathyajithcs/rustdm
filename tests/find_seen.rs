@@ -49,6 +49,7 @@ async fn links_the_browser_saw_are_used_for_that_page() {
         links: vec![SeenLink {
             url: server.url().join("/f/a.zip").unwrap().to_string(),
             text: "a.zip".to_string(),
+            menu: false,
         }],
     };
     let with_key = format!("{page}#secret-key");
