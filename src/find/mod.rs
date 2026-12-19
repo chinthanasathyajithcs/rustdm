@@ -15,6 +15,7 @@ pub mod parts;
 pub mod privatebin;
 mod sites;
 pub mod suggest;
+mod sums;
 
 use crate::probe::Probe;
 use crate::template::{pick_name, sanitize_component};
@@ -226,6 +227,8 @@ pub async fn find_in_links(
         ..
     } = links;
     let mut skipped = Skipped::default();
+    let mut sums = sums::lists_among(&links);
+    sums.retain(|list| !local(list));
     let candidates = worth_checking(links, &local, &mut skipped, me);
     let checked_urls: HashSet<Url> = candidates.iter().map(|(l, _)| l.url.clone()).collect();
 
@@ -276,6 +279,7 @@ pub async fn find_in_links(
     let grouped = parts::group(files, |file| file.name.as_str());
     let mut singles = grouped.singles;
     suggest::suggest(&mut singles, me);
+    sums::attach(client, page, sums, &mut singles).await;
     let more_in_browser = by_scripts
         && grouped.sets.is_empty()
         && host_pages.is_empty()
