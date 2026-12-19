@@ -15,7 +15,7 @@ const MAX_SEEN_CHARS = 800_000;
 /**
  * Runs inside the page through chrome.scripting, so it uses nothing from
  * this file: every link with its words, as the page shows them now, and
- * whether it stands in the site's menu, header or footer.
+ * whether it stands in the site's menu, header or footer, or is not shown.
  */
 export function readLinks() {
   const inMenu = (a) =>
@@ -29,14 +29,18 @@ export function readLinks() {
       url: a.href,
       text: (a.innerText || a.title || '').trim().slice(0, 120),
       menu: inMenu(a),
+      hidden: a.checkVisibility ? !a.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) : false,
     })),
   };
 }
 
+/** In the page's text before in a menu, and shown before hidden. */
+const prominence = (link) => (link.menu ? 0 : 2) + (link.hidden ? 0 : 1);
+
 /**
  * What is sent from what `readLinks` gave: web links once each, short words,
- * within the message limit. A link in a menu and also in the text counts as
- * in the text. Nothing usable gives {}.
+ * within the message limit. A link in a menu or hidden, and also shown in
+ * the text, counts as shown there. Nothing usable gives {}.
  */
 export function seenPage(raw) {
   const links = [];
@@ -45,17 +49,19 @@ export function seenPage(raw) {
   for (const link of Array.isArray(raw?.links) ? raw.links : []) {
     const url = typeof link?.url === 'string' ? link.url : '';
     if (!/^https?:\/\//i.test(url) || url.length > MAX_URL_CHARS) continue;
+    const menu = link.menu ? { menu: true } : {};
+    const hidden = link.hidden ? { hidden: true } : {};
     const before = kept.get(url);
-    if (before !== undefined && (link.menu || !links[before].menu)) continue;
+    if (before !== undefined && prominence(link) <= prominence(links[before])) continue;
     const text = typeof link.text === 'string' ? link.text.replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT_CHARS) : '';
     if (before !== undefined) {
-      links[before] = { url, text };
+      links[before] = { url, text, ...menu, ...hidden };
       continue;
     }
     size += url.length + text.length + 32;
     if (links.length >= MAX_SEEN_LINKS || size > MAX_SEEN_CHARS) break;
     kept.set(url, links.length);
-    links.push(link.menu ? { url, text, menu: true } : { url, text });
+    links.push({ url, text, ...menu, ...hidden });
   }
   if (links.length === 0) return {};
   const title = typeof raw.title === 'string' ? raw.title.trim().slice(0, 300) : '';

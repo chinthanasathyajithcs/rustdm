@@ -137,6 +137,7 @@ pub fn paste_page(page: &Url, paste: &Paste) -> SeenPage {
             text: url.clone(),
             url,
             menu: false,
+            hidden: false,
         })
         .collect();
     let host = page.host_str().unwrap_or("a paste site");

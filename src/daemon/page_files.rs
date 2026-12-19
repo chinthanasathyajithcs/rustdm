@@ -26,15 +26,15 @@ impl DaemonCore {
                 ));
             }
         }
+        let client = if params.ai {
+            &self.ai_client
+        } else {
+            &self.client
+        };
         let found = match crate::find::github::target(&page, &self.cloud.github) {
             Some(target) => {
-                crate::find::github::release_files(
-                    &self.client,
-                    &self.cloud.github_api,
-                    &page,
-                    &target,
-                )
-                .await
+                crate::find::github::release_files(client, &self.cloud.github_api, &page, &target)
+                    .await
             }
             None => {
                 let local = |link: &Url| keep_local_out && ai_rules::local_host(link).is_some();
@@ -47,12 +47,9 @@ impl DaemonCore {
                     .recall(&page, std::time::Instant::now());
                 match seen {
                     Some(links) => {
-                        Ok(
-                            find_in_links(&self.client, &page, links, local, Computer::this())
-                                .await,
-                        )
+                        Ok(find_in_links(client, &page, links, local, Computer::this()).await)
                     }
-                    None => find_files_except(&self.client, &page, local).await,
+                    None => find_files_except(client, &page, local).await,
                 }
             }
         };

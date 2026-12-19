@@ -68,3 +68,22 @@ test('the page reader tells menu links from the rest', () => {
     delete globalThis.document;
   }
 });
+
+test('a link the page does not show is marked hidden', () => {
+  const link = (href, shown) => ({ href, innerText: href, closest: () => null, checkVisibility: () => shown });
+  globalThis.document = { title: 'T', querySelectorAll: () => [link('https://a.example/1', true), link('https://a.example/2', false)] };
+  try {
+    assert.deepEqual(seenPage(readLinks()).links, [
+      { url: 'https://a.example/1', text: 'https://a.example/1' },
+      { url: 'https://a.example/2', text: 'https://a.example/2', hidden: true },
+    ]);
+  } finally {
+    delete globalThis.document;
+  }
+});
+
+test('a link hidden in one place and shown in another counts as shown', () => {
+  const url = 'https://a.example/a.zip';
+  const sent = seenPage({ links: [{ url, text: 'old', hidden: true }, { url, text: 'Get A' }] });
+  assert.deepEqual(sent.links, [{ url, text: 'Get A' }]);
+});

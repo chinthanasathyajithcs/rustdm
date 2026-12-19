@@ -1,6 +1,7 @@
 use crate::cancel::{or_cancel, sleep_or_cancel};
 use crate::engine::Progress;
 use crate::error::{is_link_status, Error};
+use crate::home_network::home_redirect;
 use crate::retry::{backoff_delay, retry_after_secs, RetryCause, MAX_SEGMENT_ATTEMPTS};
 use reqwest::header::{
     ACCEPT_ENCODING, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG,
@@ -142,6 +143,31 @@ pub async fn probe_for(
     cancel: Option<&watch::Receiver<bool>>,
     progress: Option<&Progress>,
 ) -> Result<Probe, Error> {
+    probe_until(client, url, cancel, progress, OnBusy::Wait).await
+}
+
+/// `probe`, but a busy server is told with `Error::Busy` at once: the caller
+/// has more to ask of it and waits for all of that together.
+pub async fn probe_unless_busy(client: &reqwest::Client, url: &url::Url) -> Result<Probe, Error> {
+    probe_until(client, url, None, None, OnBusy::Tell).await
+}
+
+/// What to do when the server says it is busy (429 or 503).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OnBusy {
+    /// Wait as long as it asks, then try again.
+    Wait,
+    /// Give `Error::Busy`.
+    Tell,
+}
+
+async fn probe_until(
+    client: &reqwest::Client,
+    url: &url::Url,
+    cancel: Option<&watch::Receiver<bool>>,
+    progress: Option<&Progress>,
+    on_busy: OnBusy,
+) -> Result<Probe, Error> {
     let note = |cause, wait| {
         if let Some(p) = progress {
             p.note_retry(cause, wait);
@@ -157,6 +183,9 @@ pub async fn probe_for(
         let response = match or_cancel(request, cancel).await? {
             Ok(r) => r,
             Err(e) => {
+                if let Some(host) = home_redirect(&e) {
+                    return Err(Error::HomeRedirect { host });
+                }
                 attempt += 1;
                 if attempt >= MAX_SEGMENT_ATTEMPTS {
                     return Err(Error::Http(e));
@@ -173,18 +202,24 @@ pub async fn probe_for(
         }
         let status_code = response.status().as_u16();
         if status_code == 429 || status_code == 503 {
+            let asked_wait = response
+                .headers()
+                .get(RETRY_AFTER)
+                .and_then(|v| v.to_str().ok())
+                .and_then(retry_after_secs);
+            if on_busy == OnBusy::Tell {
+                return Err(Error::Busy {
+                    status: status_code,
+                    wait: asked_wait,
+                });
+            }
             attempt += 1;
             if attempt >= MAX_SEGMENT_ATTEMPTS {
                 return Err(Error::Protocol(format!(
                     "probe received status {status_code} after {MAX_SEGMENT_ATTEMPTS} attempts"
                 )));
             }
-            let delay = response
-                .headers()
-                .get(RETRY_AFTER)
-                .and_then(|v| v.to_str().ok())
-                .and_then(retry_after_secs)
-                .unwrap_or_else(|| backoff_delay(attempt, fastrand::f64()));
+            let delay = asked_wait.unwrap_or_else(|| backoff_delay(attempt, fastrand::f64()));
             note(
                 RetryCause::Busy {
                     status: status_code,

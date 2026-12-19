@@ -361,6 +361,11 @@ impl TaskRecord {
         had
     }
 
+    /// Whether an AI app added it, so a redirect must not lead it home.
+    pub fn is_from_ai(&self) -> bool {
+        self.added_by == Some(AddedBy::Ai)
+    }
+
     /// What a replacement client must carry, when one is waited for.
     pub fn pending_client_context(&self) -> Option<RequestContext> {
         self.client_pending.then(|| RequestContext {

@@ -7,6 +7,7 @@
 
 use crate::engine::{client_builder, Timeouts};
 use crate::error::Error;
+use crate::home_network::stay_public;
 use reqwest::cookie::Jar;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, REFERER};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -311,6 +312,14 @@ fn browser_builder(
 /// `ctx` should have passed [`RequestContext::validated`].
 pub fn client_for(ctx: &RequestContext, timeouts: Timeouts) -> Result<reqwest::Client, Error> {
     browser_builder(ctx, timeouts)?.build().map_err(Error::Http)
+}
+
+/// `client_for` for a download an AI app added: a redirect doesn't lead it to
+/// this computer or the home network.
+pub fn ai_client_for(ctx: &RequestContext, timeouts: Timeouts) -> Result<reqwest::Client, Error> {
+    stay_public(browser_builder(ctx, timeouts)?)
+        .build()
+        .map_err(Error::Http)
 }
 
 /// A client for one video stream: built like [`client_for`] (or the shared client

@@ -29,13 +29,24 @@ fn is_reserved_device_name(name: &str) -> bool {
     )
 }
 
+/// A character that shows nothing but changes how a text reads or sorts:
+/// zero-width spaces, direction marks (`photo\u{202e}gpj.exe` shows as
+/// `photoexe.jpg`) and tag characters. Not the two joiners, which Sinhala,
+/// Arabic and emoji are written with.
+pub(crate) fn is_invisible(c: char) -> bool {
+    matches!(c,
+        '\u{ad}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}'
+        | '\u{2060}'..='\u{2069}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
+}
+
 pub fn sanitize_component(raw: &str) -> String {
-    // 1. Strip control characters (U+0000 to U+001F, U+007F).
+    // 1. Strip control characters (U+0000 to U+001F, U+007F) and the
+    // invisible ones that disguise a name.
     let s: String = raw
         .chars()
         .filter(|&c| {
             let u = c as u32;
-            !(u <= 0x1F || u == 0x7F)
+            !(u <= 0x1F || u == 0x7F || is_invisible(c))
         })
         .collect();
 
@@ -528,5 +539,18 @@ mod tests {
     fn unknown_or_unclosed_braces_are_kept_as_written() {
         let t = tokens("/dl", "a.bin");
         assert_eq!(expand("{downloads}/{nope}/{name", &t), "/dl/{nope}/{name");
+    }
+
+    #[test]
+    fn characters_that_disguise_a_name_are_dropped() {
+        // Shown as `photoexe.jpg` without this.
+        assert_eq!(sanitize_component("photo\u{202e}gpj.exe"), "photogpj.exe");
+        assert_eq!(sanitize_component("a\u{200b}b\u{feff}.zip"), "ab.zip");
+        let sinhala = "\u{0dc1}\u{0dca}\u{200d}\u{0dbb}\u{0dd3}.mp4";
+        assert_eq!(
+            sanitize_component(sinhala),
+            sinhala,
+            "joiners are letters' own"
+        );
     }
 }

@@ -221,6 +221,11 @@ fn skipped_text(s: &Skipped) -> Option<String> {
             "link on the user's own network (not opened)",
             "links on the user's own network (not opened)",
         ),
+        (
+            s.busy,
+            "link not checked because its site is busy (try again in a few minutes)",
+            "links not checked because their site is busy (try again in a few minutes)",
+        ),
     ]
     .into_iter()
     .filter(|(n, ..)| *n > 0)

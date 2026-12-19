@@ -412,6 +412,7 @@ fn left_out_text(s: &Skipped) -> Option<String> {
         (s.pages, "page", "pages"),
         (s.not_files, "page", "pages"),
         (s.unreachable, "dead link", "dead links"),
+        (s.busy, "link on a busy site", "links on a busy site"),
         (s.not_checked, "unchecked link", "unchecked links"),
     ]
     .into_iter()

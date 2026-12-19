@@ -203,6 +203,9 @@ pub(super) fn validate_speed(bytes_per_sec: u64) -> Result<(), RpcError> {
 pub struct DaemonCore {
     pub state: Arc<Mutex<DaemonState>>,
     pub client: reqwest::Client,
+    /// For what an AI app asks for: a redirect doesn't lead it to this
+    /// computer or the home network.
+    pub ai_client: reqwest::Client,
     pub telemetry_tx: broadcast::Sender<TelemetryTick>,
     pub shutdown_notify: Arc<tokio::sync::Notify>,
     store: Option<Arc<QueueStore>>,
@@ -335,6 +338,7 @@ impl DaemonCore {
                 defaults,
             })),
             client,
+            ai_client: engine::build_ai_client(),
             telemetry_tx,
             shutdown_notify: Arc::new(tokio::sync::Notify::new()),
             data_dir,
@@ -492,7 +496,10 @@ impl DaemonCore {
         let validated = params.context.as_ref().map(sign_in::validate).transpose()?;
         // Turn the add away before paying for a client when it will be turned away anyway.
         self.refuse_unless_open_for(&params.url)?;
-        let context = validated.map(sign_in::with_client).transpose()?;
+        let for_ai = params.added_by == Some(AddedBy::Ai);
+        let context = validated
+            .map(|context| sign_in::with_client(context, for_ai))
+            .transpose()?;
 
         let task = {
             let mut state = self.state.lock().unwrap();
@@ -1053,7 +1060,12 @@ impl DaemonCore {
         let url = task.url.clone();
         let directory = task.directory.clone();
         let connections = task.connections;
-        let client = task.client.clone().unwrap_or_else(|| self.client.clone());
+        let shared = if task.is_from_ai() {
+            &self.ai_client
+        } else {
+            &self.client
+        };
+        let client = task.client.clone().unwrap_or_else(|| shared.clone());
         let core = self.clone();
         let record = Arc::clone(task_lock);
         let fresh = resume_from.is_none();

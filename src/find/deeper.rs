@@ -127,6 +127,7 @@ fn worth_checking(page: PageLinks) -> Vec<PageLink> {
             text: SENDS_ON_TEXT.to_string(),
             name_hint: None,
             in_menu: false,
+            hidden: false,
         });
     let links = page
         .links
