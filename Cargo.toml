@@ -1,6 +1,6 @@
 [package]
 name = "rustdm"
-version = "0.1.0"
+version = "0.1.0-beta.1"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Resilient download manager with a browser extension and an MCP server for AI apps"

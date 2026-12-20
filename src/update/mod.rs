@@ -99,11 +99,27 @@ impl UpdateState {
     }
 }
 
-/// `v0.2.0` or `0.2.0` newer than `current`.
+/// Where a version stands among the betas of its number: `beta.3` is 3, and
+/// the release itself comes after them all.
+const AFTER_EVERY_BETA: u64 = u64::MAX;
+
+/// `v0.2.0`, or a test build's `v0.2.0-beta.1`, as its numbers and its place
+/// among the betas. Any other ending is not a version of ours.
+fn parse_version(text: &str) -> Option<(Vec<u64>, u64)> {
+    let text = text.trim_start_matches('v');
+    let Some((numbers, ending)) = text.split_once('-') else {
+        return Some((version::parse(text)?, AFTER_EVERY_BETA));
+    };
+    let beta = ending.strip_prefix("beta.")?.parse().ok()?;
+    Some((version::parse(numbers)?, beta))
+}
+
+/// `v0.2.0` or `0.2.0` newer than `current`. A beta is older than its release.
 pub fn is_newer(candidate: &str, current: &str) -> bool {
-    let parse = |v: &str| version::parse(v.trim_start_matches('v'));
-    match (parse(candidate), parse(current)) {
-        (Some(a), Some(b)) => version::compare(&a, &b) == std::cmp::Ordering::Greater,
+    match (parse_version(candidate), parse_version(current)) {
+        (Some((a, a_beta)), Some((b, b_beta))) => {
+            version::compare(&a, &b).then(a_beta.cmp(&b_beta)).is_gt()
+        }
         _ => false,
     }
 }
@@ -389,6 +405,19 @@ mod tests {
         assert!(!is_newer("v0.1.0", "0.1.0"));
         assert!(!is_newer("0.0.9", "0.1.0"));
         assert!(!is_newer("nightly", "0.1.0"));
+    }
+
+    #[test]
+    fn a_beta_comes_before_its_release_and_after_the_one_before() {
+        assert!(is_newer("v0.1.0", "0.1.0-beta.1"));
+        assert!(is_newer("0.1.0-beta.10", "0.1.0-beta.9"));
+        assert!(is_newer("0.2.0-beta.1", "0.1.0"));
+        assert!(!is_newer("0.1.0-beta.1", "0.1.0"));
+        assert!(!is_newer("0.1.0-beta.1", "0.1.0-beta.1"));
+        assert!(!is_newer("0.0.9", "0.1.0-beta.1"));
+        for odd in ["0.2.0-beta", "0.2.0-beta.x", "0.2.0-rc.1", "0.2.0-"] {
+            assert!(!is_newer(odd, "0.1.0"), "{odd}");
+        }
     }
 
     #[test]

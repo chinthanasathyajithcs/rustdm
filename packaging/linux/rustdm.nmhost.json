@@ -4,6 +4,7 @@
   "path": "/usr/bin/rdm",
   "type": "stdio",
   "allowed_origins": [
-    "chrome-extension://hmigjmjgnoafbhaojjodabckpddomkdi/"
+    "chrome-extension://hmigjmjgnoafbhaojjodabckpddomkdi/",
+    "chrome-extension://hdfgdanbfiphfhnblakaenlbfedipepc/"
   ]
 }
