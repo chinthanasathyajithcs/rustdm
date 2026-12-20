@@ -215,7 +215,7 @@
       });
   }
 
-  // The page's own control in the top-right (a YouTube preview's speaker)
+  // The page's own control in the top-right (a preview's speaker)
   // sends the bar to the top-left.
   function cornerFor(video) {
     const box = video.getBoundingClientRect();

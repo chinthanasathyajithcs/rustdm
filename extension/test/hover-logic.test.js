@@ -5,9 +5,10 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const source = readFileSync(new URL('../content/hover-logic.js', import.meta.url), 'utf8');
+const read = (name) => readFileSync(new URL(`../content/${name}`, import.meta.url), 'utf8');
 const context = { WeakMap, Set, URL };
-vm.runInNewContext(source, context);
+vm.createContext(context);
+for (const name of ['hover-logic.js', 'preview-link.js']) vm.runInContext(read(name), context);
 const h = context.rdmHover;
 
 const rect = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height });

@@ -7,6 +7,7 @@ import { buildChooseMessage, buildLookUpMessage, buildStatusMessage, buildVideoM
 import { POLL_MS, flowStep, startFlow } from './lib/flow.js';
 import { openSession, request } from './lib/native.js';
 import { frameAddress, isFeedPage, otherSources, pickSource, refinePage, resolveSource } from './lib/source.js';
+import { OFF_PAGES, PAGE_SCRIPTS, hasPlayer, offReason, playerVideoAt } from './lib/site-video.js';
 
 const ALL_URLS = { origins: ['<all_urls>'] };
 const CAUGHT_PREFIX = 'caught:';
@@ -17,8 +18,9 @@ export const CARD_PORT = 'rdm-card';
 const STREAM_TYPES = ['media', 'xmlhttprequest', 'other'];
 const HOVER_SCRIPT = {
   id: 'rdm-hover',
-  js: ['content/metal.css.js', 'content/hover-logic.js', 'content/hover.js'],
+  js: ['content/metal.css.js', 'content/hover-logic.js', ...PAGE_SCRIPTS, 'content/hover.js'],
   matches: ['<all_urls>'],
+  excludeMatches: OFF_PAGES,
   allFrames: true,
   runAt: 'document_idle',
 };
@@ -32,29 +34,6 @@ export const SAVED_FOR_MS = 10 * 60_000;
 export const LOOK_UP_WAIT_MS = 65_000;
 // What rustdm answers for a lookup it stopped because a newer one came.
 const LOOKUP_STOPPED = 'cancelled';
-const isYouTube = (address) => {
-  try {
-    return /(^|\.)(youtube\.com|youtube-nocookie\.com)$/.test(new URL(address).hostname);
-  } catch {
-    return false;
-  }
-};
-
-// Runs in the page's own world (its player's API lives there): the id of the
-// video the YouTube player under the point (x, y) plays, or "".
-function playerVideoAt(x, y) {
-  let found = null;
-  for (const video of document.querySelectorAll('video')) {
-    const box = video.getBoundingClientRect();
-    const hit = box.width > 0 && box.height > 0 && x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
-    if (hit && (!found || box.width * box.height < found.area)) found = { video, area: box.width * box.height };
-  }
-  try {
-    return String(found?.video.closest('.html5-video-player')?.getVideoData?.().video_id ?? '');
-  } catch {
-    return '';
-  }
-}
 
 const caughtKey = (tabId) => `${CAUGHT_PREFIX}${tabId}`;
 const newId = () => crypto.randomUUID().replaceAll('-', '').slice(0, 8);
@@ -116,6 +95,7 @@ export function installVideo(deps) {
   }
 
   function onHeaders(details) {
+    if (offReason(details.url)) return;
     const caught = classify(details);
     if (!caught) return;
     void updateTab(details.tabId, async (record) => {
@@ -147,7 +127,7 @@ export function installVideo(deps) {
   // Right-click: one message, today's badge feedback.
   async function sendFromMenu(resolved, tab) {
     if (!resolved.ok) {
-      await showFailure(UNUSABLE);
+      await showFailure(resolved.message ? { ...UNUSABLE, message: resolved.message } : UNUSABLE);
       return;
     }
     const cookies = await collectCookies([resolved.url, tab.url]);
@@ -274,13 +254,13 @@ export function installVideo(deps) {
     return Promise.race([asked, late]);
   }
 
-  // "This page" made precise: the video the YouTube player plays, the
+  // "This page" made precise: the video the site's player plays, the
   // preview's own link, or a feed (refused). A page picked by hand from
   // "Other sources" is only checked for being a feed.
   async function videoPage(sender, seen, page, refine) {
     const address = frameAddress(sender);
     if (!refine) return isFeedPage(address, seen.videos) ? { type: 'feed' } : page;
-    const playerId = isYouTube(address) ? await askPlayer(sender, seen) : '';
+    const playerId = hasPlayer(address) ? await askPlayer(sender, seen) : '';
     return refinePage({ address, playerId, link: seen.link, videos: seen.videos });
   }
 
@@ -460,7 +440,7 @@ export function installVideo(deps) {
       const { picked, caught, resolved } = await resolveFor(sender, seen, choose, refine);
       if (mine !== generation || closed) return;
       if (!resolved.ok) {
-        const message = resolved.reason === 'feed' ? FEED : UNUSABLE.message;
+        const message = resolved.reason === 'feed' ? FEED : (resolved.message ?? UNUSABLE.message);
         post({ phase: 'failed', message }, hostOf(frameAddress(sender)), otherSources(picked ?? { type: 'page' }, caught));
         return;
       }
