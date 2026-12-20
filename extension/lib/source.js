@@ -2,13 +2,12 @@
 // step 2). Pure: the sender comes from the browser, never from the page.
 
 import { isWebUrl } from './contract.js';
+import { listsVideos, offReason, videoPageOf } from './site-video.js';
 
 const PAGE_LABEL = 'This page';
-const YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/;
 // Addresses of pages with many videos and none of their own: home, feeds,
 // search, trending. yt-dlp reads them as a list, never as the video.
 const FEED_PATH = /^\/(?:$|home\/?$|feed|explore|search|discover|trending|popular|latest|timeline|for-?you|following)/i;
-const YOUTUBE_VIDEO_PATH = /^\/(?:watch|shorts\/|embed\/|live\/|v\/)/;
 
 function parse(url) {
   try {
@@ -18,22 +17,20 @@ function parse(url) {
   }
 }
 
-const isYouTubeHost = (host) => /(^|\.)(youtube\.com|youtube-nocookie\.com)$/.test(host);
-
 /** True for an address that is a list of videos, not one video's page. */
 export function isFeedPage(address, videos) {
   const url = parse(address);
   if (!url) return false;
-  if (isYouTubeHost(url.hostname)) return !YOUTUBE_VIDEO_PATH.test(url.pathname);
-  return videos > 1 && FEED_PATH.test(url.pathname);
+  return listsVideos(url) ?? (videos > 1 && FEED_PATH.test(url.pathname));
 }
 
 /**
  * What a "This page" source becomes when the page says more: the video the
- * YouTube player plays, the video's own link, or a feed (refused).
+ * player plays, the video's own link, or a feed (refused).
  */
 export function refinePage({ address, playerId, link, videos }) {
-  if (YOUTUBE_ID.test(playerId ?? '')) return { type: 'link', url: `https://www.youtube.com/watch?v=${playerId}` };
+  const played = videoPageOf(playerId);
+  if (played) return { type: 'link', url: played };
   if (link && isWebUrl(link)) return { type: 'link', url: link };
   return isFeedPage(address, videos) ? { type: 'feed' } : { type: 'page' };
 }
@@ -77,7 +74,7 @@ function hostOf(url) {
 
 /**
  * The address of the frame the video is in. For the main page it is the tab's:
- * sites like YouTube move to another video without loading a new page, and
+ * some sites move to another video without loading a new page, and
  * the sender keeps the first address while the tab's follows. A frame keeps
  * its own (embedded players do not move like that).
  */
@@ -89,7 +86,8 @@ export function frameAddress(sender) {
 
 /**
  * Checks a source against the sender and this tab's caught list.
- * @returns `{ok: true, url, referer?, kind: 'file'|'stream'|'page', title?, cardTitle}` or `{ok: false}`
+ * @returns `{ok: true, url, referer?, kind: 'file'|'stream'|'page', title?, cardTitle}` or
+ *   `{ok: false, reason?, message?}`
  */
 export function resolveSource(source, sender, caught) {
   const refused = { ok: false };
@@ -97,6 +95,8 @@ export function resolveSource(source, sender, caught) {
   if (!tab || tab.incognito) return refused;
 
   const address = frameAddress(sender);
+  const off = (url) => ({ ok: false, reason: 'off', message: offReason(url) });
+  if (offReason(address)) return off(address);
   let picked;
   if (source?.type === 'element' && isWebUrl(source.url ?? '')) {
     picked = { url: source.url, referer: address, kind: isPlaylistLink(source.url) ? 'stream' : 'file' };
@@ -114,6 +114,7 @@ export function resolveSource(source, sender, caught) {
     return refused;
   }
 
+  if (offReason(picked.url)) return off(picked.url);
   if (!picked.referer || !isWebUrl(picked.referer)) delete picked.referer;
   const title = typeof tab.title === 'string' ? tab.title.trim() : '';
   return {

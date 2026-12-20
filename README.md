@@ -114,7 +114,7 @@ rdm update --check
 
 `rdm <command> --help` explains each one.
 
-**Privacy.** rustdm talks only to the servers you download from, to GitHub (a daily update check and the video helper tools), and to your browser and AI apps on your own computer.
+**Privacy.** rustdm talks only to the servers you download from, to GitHub (a daily update check and the video helper tools), and to your browser and AI apps on your own computer. See the [extension's privacy policy](PRIVACY.md).
 
 ## Roadmap
 

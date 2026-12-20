@@ -1,8 +1,10 @@
 // video.js against a fake `chrome` (test/fake-chrome.js).
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { after } from 'node:test';
 import { LOOK_UP_WAIT_MS, installVideo } from '../video.js';
-import { fakePort, makeChrome, settle } from './fake-chrome.js';
+import { closeNativePorts, fakePort, makeChrome, settle } from './fake-chrome.js';
+
+after(closeNativePorts);
 
 const MiB = 1024 * 1024;
 
@@ -365,8 +367,9 @@ test('the page script is registered with the grant and both switches', async () 
   const [script] = chrome.state.registered;
   assert.deepEqual(script, {
     id: 'rdm-hover',
-    js: ['content/metal.css.js', 'content/hover-logic.js', 'content/hover.js'],
+    js: ['content/metal.css.js', 'content/hover-logic.js', 'content/preview-link.js', 'content/hover.js'],
     matches: ['<all_urls>'],
+    excludeMatches: [],
     allFrames: true,
     runAt: 'document_idle',
   });

@@ -72,6 +72,14 @@ export function fakePort({ name, sender } = {}) {
   return port;
 }
 
+const nativePorts = [];
+
+// Close every native port a test left open. A request nobody answered holds its
+// timer (65 s for a lookup), and Node waits for that before it ends.
+export function closeNativePorts() {
+  for (const port of nativePorts.splice(0)) if (!port.disconnected) port.drop();
+}
+
 export function makeChrome({ granted = true, local = {}, session = {} } = {}) {
   const onChanged = event();
   const state = { granted, badge: '', registered: [], nativePorts: [], log: [] };
@@ -85,6 +93,7 @@ export function makeChrome({ granted = true, local = {}, session = {} } = {}) {
       connectNative: (host) => {
         const port = fakePort({ name: host });
         state.nativePorts.push(port);
+        nativePorts.push(port);
         return port;
       },
       sendNativeMessage: async (host, message) => {

@@ -4,6 +4,7 @@ import { buildDownloadMessage, buildMenuMessage, dedupeCookies, isWebUrl } from 
 import { describeError, request } from './lib/native.js';
 import { pageKey, recordFor, wantFor, withRecord, withoutTab } from './lib/parts.js';
 import { recordPost, shouldTakeOver } from './lib/takeover.js';
+import { offReason } from './lib/site-video.js';
 import { PAGE_MENU_ID, installVideo } from './video.js';
 
 const ALL_URLS = { origins: ['<all_urls>'] };
@@ -217,6 +218,11 @@ async function handleMenuClick(info) {
   if (!url) return;
   if (!isWebUrl(url)) {
     await fallbackToBrowser(url); // blob:, data: and the like stay with the browser
+    return;
+  }
+  const refused = offReason(url);
+  if (refused) {
+    await showFailure({ kind: 'site_off', message: refused });
     return;
   }
   const { granted } = await loadSettings();
