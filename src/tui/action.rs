@@ -69,7 +69,20 @@ pub enum Action {
     Claude(AiApp, ClaudeOp),
     /// Show the files that connect any AI app by hand.
     OpenConnectFiles,
+    /// Connecting a browser (done here, not by rdmd).
+    Browser(BrowserRequest),
     Quit,
+}
+
+/// What the Connect your browser window asks for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BrowserRequest {
+    /// Tell this browser about rustdm and open it.
+    Connect(crate::browsers::Browser),
+    /// Put `text` (the "address" or "folder", in `what`) on the clipboard.
+    Copy { text: String, what: &'static str },
+    /// Don't open the window by itself again.
+    StopOffering,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

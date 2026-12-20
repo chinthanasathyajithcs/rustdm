@@ -608,3 +608,53 @@ fn the_other_ai_apps_row_opens_the_connection_files() {
     }
     assert!(!app.settings.is_editing());
 }
+
+fn with_browsers(found: &[(Browser, Option<u64>)]) -> App {
+    let browsers = found
+        .iter()
+        .map(|(browser, last_seen)| crate::tui::browsers::BrowserRow {
+            browser: *browser,
+            program: PathBuf::from("browser"),
+            last_seen: *last_seen,
+        })
+        .collect();
+    App {
+        browsers,
+        extension_folder: Some(PathBuf::from("extension")),
+        ..settings_app()
+    }
+}
+
+#[test]
+fn each_browser_found_has_a_row_and_enter_connects_it() {
+    let mut app = with_browsers(&[(Browser::Chrome, Some(now_unix())), (Browser::Edge, None)]);
+    app.settings.selected = SettingsField::SortByType;
+    send(&mut app, key(KeyCode::Down));
+    assert_eq!(app.settings.selected, SettingsField::Chrome);
+    let text = draw(&mut app);
+    assert!(text.contains("Browsers"), "{text}");
+    assert!(
+        text.contains("● Connected · last active just now"),
+        "{text}"
+    );
+    assert!(text.contains("Not connected"), "{text}");
+    assert!(!text.contains("Brave"), "{text}");
+
+    send(&mut app, key(KeyCode::Down));
+    let action = send(&mut app, key(KeyCode::Enter));
+    let connect = crate::tui::action::BrowserRequest::Connect(Browser::Edge);
+    assert_eq!(action, Some(Action::Browser(connect)));
+    assert!(matches!(
+        app.dialogs.last(),
+        Some(crate::tui::dialogs::Dialog::Connect(_))
+    ));
+}
+
+#[test]
+fn without_browsers_their_group_is_not_there() {
+    let mut app = with_browsers(&[]);
+    assert!(!draw(&mut app).contains("Browsers"));
+    app.settings.selected = SettingsField::SortByType;
+    send(&mut app, key(KeyCode::Down));
+    assert_eq!(app.settings.selected, SettingsField::Rustdm);
+}

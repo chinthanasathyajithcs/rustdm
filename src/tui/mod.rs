@@ -1,9 +1,11 @@
 //! Interactive terminal dashboard (`rdm tui`) and its plain-text fallback.
 
 pub mod action;
+pub mod browsers;
 #[cfg(windows)]
 mod clipboard;
 mod console_text;
+mod copy;
 mod cursor_resync;
 pub mod daemon_link;
 pub mod dialogs;

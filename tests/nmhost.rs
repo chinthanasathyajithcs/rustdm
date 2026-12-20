@@ -168,6 +168,38 @@ async fn wait_for_download(client: &mut DaemonClient, id: &str, folder: &Path, n
     }
 }
 
+/// A stand-in browser: a shell named as Chrome's program, which starts the
+/// host and waits for it as a browser does.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_host_notes_which_browser_started_it() {
+    use rustdm::browsers::{seen, Browser};
+    let env = Env::new();
+    let chrome = env.dir.path().join("google").join("chrome");
+    std::fs::create_dir_all(chrome.parent().unwrap()).unwrap();
+    std::fs::copy("/bin/sh", &chrome).unwrap();
+    let mut command = Command::new(&chrome);
+    command
+        .args(["-c", r#""$0" "$1"; exit $?"#])
+        .arg(env!("CARGO_BIN_EXE_rdm"))
+        .arg(allowed_origin())
+        .env("XDG_STATE_HOME", env.dir.path().join("state"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    env.configure(&mut command);
+    let status = tokio::time::timeout(REPLY_TIMEOUT, command.status())
+        .await
+        .expect("host exits")
+        .unwrap();
+    assert!(status.success());
+
+    let data = env.dir.path().join("state").join("rustdm");
+    let note = seen::load(&data, Browser::Chrome).expect("a note for Chrome");
+    assert_eq!(note.extension, ALLOWED_EXTENSION_IDS[0]);
+    assert_eq!(seen::load(&data, Browser::Edge), None);
+}
+
 #[tokio::test]
 async fn ping_reports_the_daemon_without_starting_it() {
     let env = Env::new();

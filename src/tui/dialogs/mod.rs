@@ -3,6 +3,7 @@
 
 pub mod add;
 pub mod confirm;
+pub mod connect;
 pub mod files;
 pub mod quality;
 pub mod save;
@@ -14,6 +15,7 @@ use crate::tui::daemon_link::ActionError;
 use crate::tui::theme;
 use add::AddDialog;
 use confirm::ConfirmDialog;
+use connect::ConnectDialog;
 use files::FilesDialog;
 use quality::QualityDialog;
 use ratatui::crossterm::event::{Event, KeyCode};
@@ -54,6 +56,8 @@ pub enum Dialog {
     // Boxed: it holds the whole list of qualities.
     Quality(Box<QualityDialog>),
     Confirm(ConfirmDialog),
+    // Boxed: it holds the list of browsers.
+    Connect(Box<ConnectDialog>),
     Speed(SpeedDialog),
     // Boxed: it holds the whole list of files.
     Files(Box<FilesDialog>),
@@ -67,6 +71,7 @@ impl Dialog {
             Dialog::Add(d) => d.handle_event(event),
             Dialog::Quality(d) => d.handle_event(event),
             Dialog::Confirm(d) => d.handle_event(event),
+            Dialog::Connect(d) => d.handle_event(event),
             Dialog::Speed(d) => d.handle_event(event),
             Dialog::Files(d) => d.handle_event(event),
             Dialog::Save(d) => d.handle_event(event),
@@ -78,6 +83,7 @@ impl Dialog {
             Dialog::Add(d) => d.click(target),
             Dialog::Quality(d) => d.click(target),
             Dialog::Confirm(d) => d.click(target),
+            Dialog::Connect(d) => d.click(target),
             Dialog::Speed(d) => d.click(target),
             Dialog::Files(d) => d.click(target),
             Dialog::Save(d) => d.click(target),
@@ -90,6 +96,7 @@ impl Dialog {
             Dialog::Add(d) => d.render(frame, area),
             Dialog::Quality(d) => d.render(frame, area),
             Dialog::Confirm(d) => d.render(frame, area),
+            Dialog::Connect(d) => d.render(frame, area),
             Dialog::Speed(d) => d.render(frame, area),
             Dialog::Files(d) => d.render(frame, area),
             Dialog::Save(d) => d.render(frame, area),
@@ -102,6 +109,7 @@ impl Dialog {
             Dialog::Add(d) => d.set_error(err),
             Dialog::Quality(d) => d.set_error(err),
             Dialog::Confirm(d) => d.set_error(err),
+            Dialog::Connect(d) => d.set_error(err),
             Dialog::Speed(d) => d.set_error(err),
             Dialog::Files(d) => d.set_error(err),
             Dialog::Save(d) => d.set_error(err),
@@ -114,6 +122,7 @@ impl Dialog {
             Dialog::Add(d) => d.is_pending(),
             Dialog::Quality(d) => d.is_pending(),
             Dialog::Confirm(d) => d.is_pending(),
+            Dialog::Connect(d) => d.is_pending(),
             Dialog::Speed(d) => d.is_pending(),
             Dialog::Files(d) => d.is_pending(),
             Dialog::Save(d) => d.is_pending(),

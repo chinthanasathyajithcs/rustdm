@@ -59,6 +59,9 @@ pub async fn run_app<B: Backend>(
         );
     }
 
+    app.find_browsers(&data_dir);
+    app.offer_browsers(crate::tools::release::now_unix());
+
     let result = loop {
         if let Err(e) = terminal.draw(|frame| screens::render(frame, &mut app)) {
             break Err(io::Error::other(e.to_string()).into());
@@ -72,6 +75,7 @@ pub async fn run_app<B: Backend>(
                     Some(Action::FindFiles(url)) => {
                         find_in_background(endpoint.clone(), url, found_tx.clone());
                     }
+                    Some(Action::Browser(request)) => app.carry_out(request),
                     Some(Action::BrowseFolder(start)) => pick_in_background(start, picked_tx.clone()),
                     Some(action) => {
                         let result = perform(&mut client, &action).await;
@@ -111,6 +115,9 @@ pub async fn run_app<B: Backend>(
                 }
                 if app.screen == Screen::Logs {
                     logs::reload(&mut app);
+                }
+                if app.shows_browsers() {
+                    app.refresh_browsers(&data_dir, crate::tools::release::now_unix());
                 }
                 remember_window(&mut own_window, &mut app);
             }

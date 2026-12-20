@@ -1,14 +1,17 @@
 //! The Settings screen: the daemon's limits and the defaults for new
 //! downloads, each field edited in place and saved straight to the daemon.
 
+use crate::browsers::Browser;
 use crate::daemon::core::MAX_ACTIVE_LIMIT;
 use crate::dirs::{full_folder, home_dir};
 use crate::engine::MAX_CONNECTIONS;
 use crate::ipc::protocol::{SetDefaultsParams, SetLimitsParams, ToolName};
 use crate::mcp::install::AiApp;
+use crate::tools::release::now_unix;
 use crate::tui::action::Action;
 use crate::tui::console_text::shown;
 use crate::tui::daemon_link::ActionError;
+use crate::tui::dialogs::connect::state_text;
 use crate::tui::format::format_speed_cap;
 use crate::tui::screens::hit;
 use crate::tui::state::App;
@@ -46,6 +49,12 @@ pub enum SettingsField {
     AskWhereToSave,
     /// New downloads go into a folder for their type; Enter turns it on or off.
     SortByType,
+    /// Whether each browser has the extension; Enter connects it.
+    Chrome,
+    Edge,
+    Brave,
+    Chromium,
+    Vivaldi,
     /// rustdm itself: `u` updates it, `b` goes back to the version before.
     Rustdm,
     /// The helper tools; these rows are not edited, they take `u` and `b`.
@@ -71,6 +80,7 @@ pub enum SettingsField {
 enum Group {
     Limits,
     NewDownloads,
+    Browsers,
     Tools,
     Ai,
 }
@@ -78,15 +88,16 @@ enum Group {
 /// Always shown under "Other AI apps", which says little by itself.
 const OTHER_APPS_NOTE: &str = "For any app that supports MCP, or if a setup above fails";
 
-const GROUPS: [(&str, Group); 4] = [
+const GROUPS: [(&str, Group); 5] = [
     ("Limits", Group::Limits),
     ("New downloads", Group::NewDownloads),
+    ("Browsers", Group::Browsers),
     ("Tools", Group::Tools),
     ("AI apps", Group::Ai),
 ];
 
 impl SettingsField {
-    pub const ALL: [SettingsField; 19] = [
+    pub const ALL: [SettingsField; 24] = [
         SettingsField::MaxActive,
         SettingsField::TotalSpeed,
         SettingsField::Folder,
@@ -94,6 +105,11 @@ impl SettingsField {
         SettingsField::Speed,
         SettingsField::AskWhereToSave,
         SettingsField::SortByType,
+        SettingsField::Chrome,
+        SettingsField::Edge,
+        SettingsField::Brave,
+        SettingsField::Chromium,
+        SettingsField::Vivaldi,
         SettingsField::Rustdm,
         SettingsField::YtDlp,
         SettingsField::Ffmpeg,
@@ -117,6 +133,11 @@ impl SettingsField {
             SettingsField::Speed => "Speed cap per download",
             SettingsField::AskWhereToSave => "Ask where to save",
             SettingsField::SortByType => "Sort by file type",
+            SettingsField::Chrome => Browser::Chrome.name(),
+            SettingsField::Edge => Browser::Edge.name(),
+            SettingsField::Brave => Browser::Brave.name(),
+            SettingsField::Chromium => Browser::Chromium.name(),
+            SettingsField::Vivaldi => Browser::Vivaldi.name(),
             SettingsField::Rustdm => "rustdm",
             SettingsField::YtDlp => "yt-dlp",
             SettingsField::Ffmpeg => "ffmpeg",
@@ -138,7 +159,12 @@ impl SettingsField {
             SettingsField::Connections => format!("1 to {MAX_CONNECTIONS}"),
             SettingsField::Folder => "A full path; created when a download needs it".into(),
             SettingsField::TotalSpeed | SettingsField::Speed => SPEED_HINT.into(),
-            SettingsField::Rustdm
+            SettingsField::Chrome
+            | SettingsField::Edge
+            | SettingsField::Brave
+            | SettingsField::Chromium
+            | SettingsField::Vivaldi
+            | SettingsField::Rustdm
             | SettingsField::YtDlp
             | SettingsField::Ffmpeg
             | SettingsField::Deno
@@ -155,10 +181,6 @@ impl SettingsField {
         }
     }
 
-    fn index(self) -> usize {
-        Self::ALL.iter().position(|f| *f == self).unwrap_or(0)
-    }
-
     fn group(self) -> Group {
         match self {
             SettingsField::MaxActive | SettingsField::TotalSpeed => Group::Limits,
@@ -167,6 +189,11 @@ impl SettingsField {
             | SettingsField::Speed
             | SettingsField::AskWhereToSave
             | SettingsField::SortByType => Group::NewDownloads,
+            SettingsField::Chrome
+            | SettingsField::Edge
+            | SettingsField::Brave
+            | SettingsField::Chromium
+            | SettingsField::Vivaldi => Group::Browsers,
             SettingsField::Rustdm
             | SettingsField::YtDlp
             | SettingsField::Ffmpeg
@@ -194,10 +221,35 @@ impl SettingsField {
         }
     }
 
-    /// Rows that are not values to type: the tools, Claude and the switches.
+    /// The browser this row is about, for the browser rows.
+    pub fn browser(self) -> Option<Browser> {
+        match self {
+            SettingsField::Chrome => Some(Browser::Chrome),
+            SettingsField::Edge => Some(Browser::Edge),
+            SettingsField::Brave => Some(Browser::Brave),
+            SettingsField::Chromium => Some(Browser::Chromium),
+            SettingsField::Vivaldi => Some(Browser::Vivaldi),
+            _ => None,
+        }
+    }
+
+    /// The rows there are: only the browsers on this computer have one.
+    fn shown(app: &App) -> Vec<SettingsField> {
+        Self::ALL
+            .into_iter()
+            .filter(|f| {
+                f.browser()
+                    .is_none_or(|b| app.browsers.iter().any(|row| row.browser == b))
+            })
+            .collect()
+    }
+
+    /// Rows that are not values to type: the tools, Claude, the browsers and
+    /// the switches.
     fn is_editable(self) -> bool {
         self.tool().is_none()
             && self.claude().is_none()
+            && self.browser().is_none()
             && !self.is_switch()
             && self != SettingsField::Rustdm
             && self != SettingsField::OtherAiApps
@@ -293,6 +345,17 @@ fn current_value(app: &App, field: SettingsField) -> Option<String> {
         | SettingsField::Cursor
         | SettingsField::Antigravity => field.claude().map(|which| claude_value(app, which)),
         SettingsField::OtherAiApps => Some("Connect by hand".to_string()),
+        SettingsField::Chrome
+        | SettingsField::Edge
+        | SettingsField::Brave
+        | SettingsField::Chromium
+        | SettingsField::Vivaldi => {
+            let row = app
+                .browsers
+                .iter()
+                .find(|row| Some(row.browser) == field.browser())?;
+            Some(state_text(row.last_seen, now_unix()))
+        }
     }
 }
 
@@ -388,6 +451,10 @@ fn on_key(app: &mut App, key: &KeyEvent) -> Option<Action> {
         {
             return Some(Action::OpenConnectFiles);
         }
+        KeyCode::Enter if app.settings.selected.browser().is_some() => {
+            let browser = app.settings.selected.browser()?;
+            return app.connect_from_settings(browser);
+        }
         KeyCode::Enter => start_editing(app),
         KeyCode::Char(c @ ('i' | 'u' | 'x')) if app.settings.selected.claude().is_some() => {
             let which = app.settings.selected.claude()?;
@@ -404,9 +471,14 @@ fn on_key(app: &mut App, key: &KeyEvent) -> Option<Action> {
 }
 
 fn select(app: &mut App, delta: isize) {
-    let last = SettingsField::ALL.len() as isize - 1;
-    let next = (app.settings.selected.index() as isize + delta).clamp(0, last);
-    app.settings.selected = SettingsField::ALL[next as usize];
+    let fields = SettingsField::shown(app);
+    let at = fields
+        .iter()
+        .position(|f| *f == app.settings.selected)
+        .unwrap_or(0);
+    let last = fields.len() as isize - 1;
+    let next = (at as isize + delta).clamp(0, last);
+    app.settings.selected = fields[next as usize];
 }
 
 fn start_editing(app: &mut App) {
@@ -465,6 +537,11 @@ fn parse_field(field: SettingsField, text: &str) -> Result<Action, String> {
             max_bytes_per_sec: Some(parse_speed(text)?),
             ..Default::default()
         }),
+        SettingsField::Chrome
+        | SettingsField::Edge
+        | SettingsField::Brave
+        | SettingsField::Chromium
+        | SettingsField::Vivaldi => return Err("Enter connects a browser".to_string()),
         SettingsField::Rustdm
         | SettingsField::YtDlp
         | SettingsField::Ffmpeg
@@ -535,7 +612,11 @@ fn render_groups(
 ) -> (Vec<(Rect, SettingsField)>, u16) {
     let mut hits = Vec::new();
     let mut end = 0;
+    let shown_fields = SettingsField::shown(app);
     for (title, group) in GROUPS {
+        if !shown_fields.iter().any(|f| f.group() == group) {
+            continue;
+        }
         if rows.line > 0 {
             rows.line += 1;
         }
@@ -544,10 +625,7 @@ fn render_groups(
             rows,
             Line::styled(format!(" {title}"), theme::TABLE_HEADER),
         );
-        for field in SettingsField::ALL
-            .into_iter()
-            .filter(|f| f.group() == group)
-        {
+        for field in shown_fields.iter().copied().filter(|f| f.group() == group) {
             if let Some(row) = render_field_block(frame, app, field, rows) {
                 hits.push((row, field));
             }
@@ -577,6 +655,11 @@ fn render_field_block(
     }
     if let Some(which) = field.claude() {
         render_claude_notes(frame, app, which, selected, rows);
+    }
+    if selected && field.browser().is_some() {
+        let indent = Span::raw(" ".repeat((INDENT + LABEL_WIDTH) as usize));
+        let hint = Span::styled("Enter Connect it, step by step", theme::DIM);
+        put_line(frame, rows, Line::from(vec![indent, hint]));
     }
     if selected && field == SettingsField::Rustdm {
         let indent = Span::raw(" ".repeat((INDENT + LABEL_WIDTH) as usize));

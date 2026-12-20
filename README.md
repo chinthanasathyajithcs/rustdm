@@ -74,7 +74,7 @@ Give your AI app a download page and rustdm lists the files on it before anythin
 
 1. Download `rustdm-setup-<version>.exe` from the [Releases](https://github.com/chinthanasathyajithcs/rustdm/releases) page and run it. It asks whether to install for everyone on this PC (into Program Files, with one administrator prompt) or just for you (no administrator rights needed).
 2. Pick what it sets up: shortcuts, the connection to Chrome and Edge, the AI apps it finds, and starting rustdm in the background.
-3. To catch browser downloads, open `chrome://extensions` (or `edge://extensions`), turn on **Developer mode**, choose **Load unpacked**, and pick the `extension` folder inside the install folder.
+3. To catch browser downloads, open rustdm. **Connect your browser** finds Chrome, Edge, Brave and Vivaldi, shows the steps with the address and folder ready to copy, and says when the browser is connected. It is always there under **Settings → Browsers**.
 
 To remove rustdm, uninstall it from Windows' **Apps** settings. It asks whether to delete your queue and settings in `%LOCALAPPDATA%\rustdm` too; the files you downloaded always stay.
 
@@ -85,7 +85,7 @@ To remove rustdm, uninstall it from Windows' **Apps** settings. It asks whether 
    sudo apt install ./rustdm_<version>_amd64.deb     # Ubuntu, Debian, Linux Mint
    sudo dnf install ./rustdm-<version>.x86_64.rpm    # Fedora
    ```
-2. The package connects rustdm to Chrome, Chromium and Edge. To catch browser downloads, open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked**, and pick `/usr/share/rustdm/extension`.
+2. The package connects rustdm to Chrome, Chromium and Edge. To catch browser downloads, open rustdm and follow **Connect your browser**, or find it later under **Settings → Browsers**.
 3. Run `rdm mcp install` to set up your AI apps.
 
 rustdm starts in the background when you log in, with a tray icon on desktops that show one (KDE, Xfce, Cinnamon, and GNOME with the AppIndicator extension). Open the dashboard from your app menu; it runs in a terminal. To remove rustdm, run `sudo apt remove rustdm` or `sudo dnf remove rustdm`; your queue and settings stay in `~/.local/state/rustdm` until you delete them.

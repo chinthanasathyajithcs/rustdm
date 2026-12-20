@@ -51,19 +51,23 @@ fn path_to_show(path: &Path) -> PathBuf {
 
 /// Start `command` with no terminal input or output. A thread reaps it when it
 /// exits, so it never lingers as a zombie. Errors name the command.
-fn spawn_detached(command: OsString, args: Vec<OsString>) -> io::Result<()> {
-    let mut child = Command::new(&command)
+pub(crate) fn spawn_detached(command: OsString, args: Vec<OsString>) -> io::Result<()> {
+    let mut program = Command::new(&command);
+    program
         .args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| {
-            io::Error::new(
-                e.kind(),
-                format!("{} failed: {e}", command.to_string_lossy()),
-            )
-        })?;
+        .stderr(Stdio::null());
+    // A group of its own: closing the dashboard's terminal must not close a
+    // browser or file manager it opened.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut program, 0);
+    let mut child = program.spawn().map_err(|e| {
+        io::Error::new(
+            e.kind(),
+            format!("{} failed: {e}", command.to_string_lossy()),
+        )
+    })?;
     std::thread::spawn(move || child.wait());
     Ok(())
 }

@@ -55,10 +55,23 @@ impl HostFailure {
     }
 }
 
+/// Leave a note of which browser the extension called from, for the dashboard.
+/// The extension is served whether or not that works.
+fn note_browser(extension: &str) {
+    let Some(browser) = crate::browsers::caller::started_by() else {
+        return;
+    };
+    let data_dir = crate::daemon::queue_store::default_data_dir();
+    let now = crate::tools::release::now_unix();
+    if let Err(e) = crate::browsers::seen::mark(&data_dir, browser, extension, now) {
+        tracing::warn!("couldn't note that {} is connected: {e}", browser.name());
+    }
+}
+
 /// Serve the browser extension over stdin and stdout. `args` are the
 /// program's arguments; the first is the extension's address.
 pub fn run(args: &[String]) -> Result<(), HostFailure> {
-    check_caller(args).map_err(|e| HostFailure::new(2, e))?;
+    let extension = check_caller(args).map_err(|e| HostFailure::new(2, e))?;
 
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -69,6 +82,7 @@ pub fn run(args: &[String]) -> Result<(), HostFailure> {
         .with_writer(std::io::stderr)
         .init();
 
+    note_browser(extension);
     let endpoint = daemon_endpoint().map_err(|e| HostFailure::new(2, e))?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

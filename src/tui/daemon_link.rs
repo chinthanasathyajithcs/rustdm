@@ -292,6 +292,7 @@ pub(crate) async fn perform(
         | Action::OpenFolder(_)
         | Action::Claude(..)
         | Action::OpenConnectFiles
+        | Action::Browser(_)
         | Action::FindFiles(_)
         | Action::BrowseFolder(_) => return Ok(Outcome::default()),
     };

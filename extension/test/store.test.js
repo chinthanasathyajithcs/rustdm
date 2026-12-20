@@ -108,6 +108,7 @@ test('"Download with rustdm" on a YouTube link refuses it and starts nothing', a
   chrome.downloads = { onDeterminingFilename: event(), download: async (o) => started.push(o.url) };
   chrome.action = { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {}, getBadgeText: async () => '' };
   chrome.runtime.onInstalled = event();
+  chrome.runtime.onStartup = event();
   globalThis.chrome = chrome;
   await packed('background.js');
   chrome.contextMenus.onClicked.fire({ menuItemId: 'rustdm-download-link', linkUrl: WATCH, pageUrl: 'https://blog.example.com/' }, tabAt('https://blog.example.com/'));

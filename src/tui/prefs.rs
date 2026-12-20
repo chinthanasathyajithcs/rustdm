@@ -19,6 +19,10 @@ pub struct DashboardPrefs {
     /// or resized.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowPlace>,
+    /// "Don't ask again" was chosen: "Connect your browser" no longer opens
+    /// by itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub browsers_not_offered: bool,
 }
 
 /// The saved prefs; a missing or unreadable file means the defaults.
@@ -67,7 +71,7 @@ mod tests {
         let path = dir.path().join(FILE_NAME);
         let prefs = DashboardPrefs {
             details_rows: Some(9),
-            window: None,
+            ..Default::default()
         };
         save(&path, &prefs).unwrap();
         assert_eq!(load(&path), prefs);
@@ -90,6 +94,7 @@ mod tests {
                 height: 820,
                 maximized: true,
             }),
+            browsers_not_offered: true,
         };
         save(&path, &prefs).unwrap();
         assert_eq!(load(&path), prefs);
