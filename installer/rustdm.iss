@@ -141,14 +141,11 @@ end;
 // /SPAWNWND= and the first, non-elevated Setup runs those steps). Setup
 // started as an administrator (an admin PowerShell, "Run as administrator")
 // has no such user, and the daemon must never run elevated.
+// The whole command line is read, not ParamStr: Inno Setup leaves the
+// parameters it adds itself out of that.
 function RunsAsUser: Boolean;
-var
-  I: Integer;
 begin
-  Result := not IsAdmin;
-  for I := 1 to ParamCount do
-    if Pos('/SPAWNWND=', Uppercase(ParamStr(I))) = 1 then
-      Result := True;
+  Result := (not IsAdmin) or (Pos(' /SPAWNWND=', ' ' + Uppercase(GetCmdTail)) > 0);
 end;
 
 // The uninstall key a "just for me" install of rustdm leaves for this user.
