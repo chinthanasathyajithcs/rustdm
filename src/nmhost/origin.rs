@@ -2,9 +2,12 @@
 //! first argument; the host runs only for the extensions listed here.
 
 /// Extension IDs allowed to use the host. The first is the development ID that
-/// the `key` in `extension/manifest.json` produces; store IDs are added when
-/// the extension is published (the store package is built without `key`).
-pub const ALLOWED_EXTENSION_IDS: &[&str] = &["hmigjmjgnoafbhaojjodabckpddomkdi"];
+/// the `key` in `extension/manifest.json` produces; the second is the Chrome Web
+/// Store's (its package is built without `key`). packaging/linux lists them too.
+pub const ALLOWED_EXTENSION_IDS: &[&str] = &[
+    "hmigjmjgnoafbhaojjodabckpddomkdi",
+    "hdfgdanbfiphfhnblakaenlbfedipepc",
+];
 
 const ORIGIN_PREFIX: &str = "chrome-extension://";
 const EXTENSION_ID_LEN: usize = 32;
@@ -52,6 +55,24 @@ mod tests {
             assert_eq!(id.len(), EXTENSION_ID_LEN);
             assert!(id.bytes().all(|b| (b'a'..=b'p').contains(&b)), "{id}");
         }
+    }
+
+    #[test]
+    fn the_chrome_web_stores_extension_is_allowed() {
+        let store = "hdfgdanbfiphfhnblakaenlbfedipepc";
+        assert_eq!(check_caller(&[origin_of(store)]), Ok(store));
+    }
+
+    /// The Linux packages carry a ready manifest instead of one rdm writes.
+    #[test]
+    fn the_linux_packages_allow_the_same_extensions() {
+        let packaged: serde_json::Value =
+            serde_json::from_str(include_str!("../../packaging/linux/rustdm.nmhost.json")).unwrap();
+        let ours: Vec<String> = ALLOWED_EXTENSION_IDS
+            .iter()
+            .map(|id| origin_of(id))
+            .collect();
+        assert_eq!(packaged["allowed_origins"], serde_json::json!(ours));
     }
 
     #[test]

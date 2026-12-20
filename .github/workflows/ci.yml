@@ -160,10 +160,13 @@ jobs:
       - name: Build rdm
         run: cargo build --release --bin rdm
 
+      # An .rpm version can't hold a "-": a beta is 0.1.0~beta.1 there, as
+      # cargo-deb writes it by itself. Both sort it before 0.1.0.
       - name: Build the .deb and the .rpm
         run: |
           cargo deb --no-build
-          cargo generate-rpm
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1 | tr '-' '~')
+          cargo generate-rpm --set-metadata "version = \"$version\""
 
       - name: Install the .deb and run it
         run: |
