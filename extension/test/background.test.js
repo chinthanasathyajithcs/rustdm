@@ -40,6 +40,7 @@ globalThis.chrome = {
   contextMenus: { onClicked: event('menu'), create: (o) => log.push(['menu', o.id]), update: async () => {} },
   runtime: {
     onInstalled: event('installed'),
+    onStartup: event('startup'),
     onConnect: event('connect'),
     onMessage: event('message'),
     openOptionsPage: () => log.push(['options']),
@@ -324,4 +325,13 @@ test('an ordinary download names no part page and closes no tab', async () => {
   const add = log.find((e) => e[0] === 'native' && e[1] === 'add');
   assert.equal(add[4], undefined);
   assert.ok(!log.some((e) => e[0] === 'tabRemove'));
+});
+
+test('rustdm hears from the extension when the browser starts and when it is added', async () => {
+  for (const wake of [() => listeners.startup(), () => listeners.installed({ reason: 'install' })]) {
+    log.length = 0;
+    wake();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(log.filter(([kind]) => kind === 'native').map(([, type]) => type), ['ping']);
+  }
 });

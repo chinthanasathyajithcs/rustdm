@@ -229,6 +229,12 @@ pub struct App {
     pub notice: Option<Notice>,
     /// Where Claude is set up to use rustdm (the Settings screen's Claude rows).
     pub claude: Vec<crate::mcp::install::PlaceReport>,
+    /// The browsers on this computer, and when each one's extension was heard.
+    pub browsers: Vec<crate::tui::browsers::BrowserRow>,
+    /// The extension's folder in this install, when its files are there.
+    pub extension_folder: Option<PathBuf>,
+    /// "Connect your browser" no longer opens by itself.
+    pub browsers_not_offered: bool,
     /// A newer rustdm, as rdmd's daily check last found.
     pub newer_rustdm: Option<crate::update::Release>,
     /// Every notice shown, oldest first, up to `NOTICE_HISTORY`.
@@ -273,6 +279,9 @@ impl Default for App {
             table_offset: 0,
             notice: None,
             claude: Vec::new(),
+            browsers: Vec::new(),
+            extension_folder: None,
+            browsers_not_offered: false,
             newer_rustdm: None,
             history: VecDeque::new(),
             hits: HitMap::default(),
@@ -295,6 +304,7 @@ impl App {
                 .unwrap_or(crate::tui::screens::downloads::DETAILS_HEIGHT),
             prefs_path: Some(path.to_path_buf()),
             window: saved.window,
+            browsers_not_offered: saved.browsers_not_offered,
             ..Self::default()
         }
     }
@@ -304,6 +314,7 @@ impl App {
         crate::tui::prefs::DashboardPrefs {
             details_rows: Some(self.details_rows),
             window: self.window,
+            browsers_not_offered: self.browsers_not_offered,
         }
     }
 
@@ -386,15 +397,25 @@ impl App {
         self.ask_where_to_save();
     }
 
+    /// Whether a dialog may open by itself: never over a dialog in use or
+    /// another screen. "Connect your browser" may be covered: the first
+    /// download after connecting is how people try it.
+    fn free_for_a_dialog(&self) -> bool {
+        let in_use = self
+            .dialogs
+            .iter()
+            .any(|d| !matches!(d, Dialog::Connect(_)));
+        !in_use && self.screen == Screen::Downloads && !self.help_open
+    }
+
     /// Open the "where to save" dialog for a browser download that waits for
     /// its folder, select it, and ask for the window to come forward. Each
-    /// opens by itself once, and never over another dialog or screen.
+    /// opens by itself once, and never over a dialog in use or another screen.
     fn ask_where_to_save(&mut self) {
         let downloads = &self.downloads;
         self.asked_folders
             .retain(|id| downloads.iter().any(|d| &d.id == id));
-        let free = self.dialogs.is_empty() && self.screen == Screen::Downloads && !self.help_open;
-        if !free {
+        if !self.free_for_a_dialog() {
             return;
         }
         let Some(d) = self
@@ -467,8 +488,7 @@ impl App {
     /// Open Add, reading the next page, when nothing else is open. The event
     /// loop takes `page_read`, removes the failed download and reads the page.
     fn read_next_page(&mut self) {
-        let free = self.dialogs.is_empty() && self.screen == Screen::Downloads && !self.help_open;
-        if !free || self.page_read.is_some() || self.pages_to_read.is_empty() {
+        if !self.free_for_a_dialog() || self.page_read.is_some() || self.pages_to_read.is_empty() {
             return;
         }
         let (id, url) = self.pages_to_read.remove(0);
@@ -521,8 +541,7 @@ impl App {
         });
         // Not over a dialog, and not while the user is on another screen or
         // reading Help, where Enter and typing mean something else.
-        let free = self.dialogs.is_empty() && self.screen == Screen::Downloads && !self.help_open;
-        if !free {
+        if !self.free_for_a_dialog() {
             return;
         }
         let waiting = self.downloads.iter().find_map(|d| {
@@ -1408,6 +1427,7 @@ mod tests {
             &crate::tui::prefs::DashboardPrefs {
                 details_rows: Some(9),
                 window: Some(window),
+                ..Default::default()
             },
         )
         .unwrap();

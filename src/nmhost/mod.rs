@@ -7,5 +7,5 @@ pub mod message;
 pub mod origin;
 mod panel;
 #[cfg(windows)]
-mod registry;
+pub(crate) mod registry;
 pub mod relay;

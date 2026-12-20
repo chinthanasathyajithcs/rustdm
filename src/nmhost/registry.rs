@@ -7,6 +7,7 @@ use std::io;
 
 type Hkey = isize;
 const HKEY_CURRENT_USER: Hkey = 0x8000_0001u32 as i32 as isize;
+const HKEY_LOCAL_MACHINE: Hkey = 0x8000_0002u32 as i32 as isize;
 const REG_SZ: u32 = 1;
 const RRF_RT_REG_SZ: u32 = 0x0000_0002;
 const ERROR_SUCCESS: u32 = 0;
@@ -68,12 +69,21 @@ pub fn set_default(sub_key: &str, value: &str) -> io::Result<()> {
 
 /// The default value of `HKCU\<sub_key>`, or `None` when the key or value is missing.
 pub fn get_default(sub_key: &str) -> io::Result<Option<String>> {
+    default_in(HKEY_CURRENT_USER, sub_key)
+}
+
+/// As `get_default`, for the whole computer (`HKLM`).
+pub fn get_default_of_computer(sub_key: &str) -> io::Result<Option<String>> {
+    default_in(HKEY_LOCAL_MACHINE, sub_key)
+}
+
+fn default_in(hive: Hkey, sub_key: &str) -> io::Result<Option<String>> {
     let key = wide(sub_key);
     let mut bytes = 0u32;
     // SAFETY: a null data pointer only asks for the size; `key` is NUL-terminated.
     let code = unsafe {
         RegGetValueW(
-            HKEY_CURRENT_USER,
+            hive,
             key.as_ptr(),
             std::ptr::null(),
             RRF_RT_REG_SZ,
@@ -92,7 +102,7 @@ pub fn get_default(sub_key: &str) -> io::Result<Option<String>> {
     // SAFETY: `buf` holds `capacity` bytes, which is what is passed.
     check(unsafe {
         RegGetValueW(
-            HKEY_CURRENT_USER,
+            hive,
             key.as_ptr(),
             std::ptr::null(),
             RRF_RT_REG_SZ,

@@ -282,7 +282,14 @@ const video = installVideo({ chrome, setInterval, clearInterval, now: Date.now, 
 void clearStaleOkBadge(); // the worker may have stopped before the 4 s timer fired
 chrome.permissions.onAdded.addListener(() => void watchPosts());
 
+// Let rustdm know this browser has the extension: its dashboard shows which
+// browsers are connected, and waits for this while one is being added. With
+// rustdm missing nobody needs to hear; the panel says it when it is opened.
+const sayHello = () => void request({ type: 'ping', id: messageId() }, { send });
+chrome.runtime.onStartup.addListener(sayHello);
+
 chrome.runtime.onInstalled.addListener((details) => {
+  sayHello();
   chrome.contextMenus.create({
     id: MENU_ID,
     title: 'Download with rustdm',
