@@ -616,6 +616,7 @@ fn with_browsers(found: &[(Browser, Option<u64>)]) -> App {
             browser: *browser,
             program: PathBuf::from("browser"),
             last_seen: *last_seen,
+            bundled: false,
         })
         .collect();
     App {

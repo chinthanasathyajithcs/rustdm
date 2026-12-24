@@ -35,9 +35,9 @@ pub fn register(browser: Browser) -> Result<(), String> {
         .map_err(|e| format!("{} can't be told about rustdm: {e}", browser.name()))
 }
 
-/// Open the browser at `program`, or bring it forward.
-pub fn open(program: &Path) -> std::io::Result<()> {
-    spawn_detached(program.into(), Vec::new())
+/// Open the browser at `program`, or bring it forward; on `page` when given.
+pub fn open(program: &Path, page: Option<&str>) -> std::io::Result<()> {
+    spawn_detached(program.into(), page.into_iter().map(Into::into).collect())
 }
 
 #[cfg(all(test, unix))]

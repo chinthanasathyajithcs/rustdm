@@ -15,12 +15,11 @@ function extensionIdFor(base64Key) {
   return [...digest.slice(0, 32)].map((c) => String.fromCharCode(97 + parseInt(c, 16))).join('');
 }
 
-test('the manifest key produces an ID that the host allows', () => {
+test('the manifest key produces the ID the host knows as rustdm's own', () => {
   const source = read('../../src/nmhost/origin.rs');
-  const list = source.match(/ALLOWED_EXTENSION_IDS: &\[&str\] = &\[([^\]]*)\]/);
-  assert.ok(list, 'ALLOWED_EXTENSION_IDS found in origin.rs');
-  const allowed = [...list[1].matchAll(/"([a-p]{32})"/g)].map((m) => m[1]);
-  assert.ok(allowed.includes(extensionIdFor(manifest.key)), `allowed: ${allowed}`);
+  const bundled = source.match(/BUNDLED_EXTENSION_ID: &str = "([a-p]{32})"/);
+  assert.ok(bundled, 'BUNDLED_EXTENSION_ID found in origin.rs');
+  assert.equal(extensionIdFor(manifest.key), bundled[1]);
 });
 
 test('permissions are exactly the documented set', () => {

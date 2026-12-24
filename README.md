@@ -74,7 +74,7 @@ Give your AI app a download page and rustdm lists the files on it before anythin
 
 1. Download `rustdm-setup-<version>.exe` from the [Releases](https://github.com/chinthanasathyajithcs/rustdm/releases) page and run it. It asks whether to install for everyone on this PC (into Program Files, with one administrator prompt) or just for you (no administrator rights needed).
 2. Pick what it sets up: shortcuts, the connection to Chrome and Edge, the AI apps it finds, and starting rustdm in the background.
-3. To catch browser downloads, open rustdm. **Connect your browser** finds Chrome, Edge, Brave and Vivaldi, shows the steps with the address and folder ready to copy, and says when the browser is connected. It is always there under **Settings → Browsers**.
+3. To catch browser downloads, open rustdm. **Connect your browser** finds Chrome, Edge, Brave and Vivaldi, opens the [rustdm extension](https://chromewebstore.google.com/detail/hdfgdanbfiphfhnblakaenlbfedipepc) in the Chrome Web Store for you to add, and says when the browser is connected. Chrome and Edge also offer it by themselves the next time they start. The full version, with the video button on YouTube, comes with rustdm and is added by hand from the same window. It is always there under **Settings → Browsers**.
 
 To remove rustdm, uninstall it from Windows' **Apps** settings. It asks whether to delete your queue and settings in `%LOCALAPPDATA%\rustdm` too; the files you downloaded always stay.
 
