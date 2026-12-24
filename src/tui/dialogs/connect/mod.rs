@@ -1,8 +1,9 @@
 //! "Connect your browser": which browsers have the rustdm extension, and the
-//! steps that add it to one. It sees by itself when the extension is there.
+//! steps that add it to one, from the store or by hand. It sees by itself when
+//! the extension is there.
 
 use super::{dialog_area, draw_box, put, render_buttons, DialogResult, DialogTarget};
-use crate::browsers::Browser;
+use crate::browsers::{store, Browser};
 use crate::tools::display::age_text;
 use crate::tui::action::{Action, BrowserRequest};
 use crate::tui::browsers::BrowserRow;
@@ -24,8 +25,19 @@ const COPY_ADDRESS: &str = "[ 1 Copy ]";
 const COPY_FOLDER: &str = "[ 3 Copy ]";
 const FILES_MISSING: &str =
     "The extension's files are missing. Install rustdm again to get them back.";
+/// Two extensions in one browser would each catch every download.
+const BOTH_CATCH: &str = "or both catch your downloads.";
 const NO_BROWSER: &str =
     "rustdm found no browser it can connect: Chrome, Edge, Brave, Chromium or Vivaldi.";
+
+/// Where the extension comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    /// The Chrome Web Store.
+    Store,
+    /// The folder that comes with rustdm: the full version, loaded unpacked.
+    ByHand,
+}
 
 /// What the window shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,7 +45,11 @@ enum Page {
     /// The browsers; `done` is the one that was just connected.
     Browsers { done: Option<Browser> },
     /// The steps for one browser, waiting to hear from it since `since`.
-    Steps { browser: Browser, since: u64 },
+    Steps {
+        browser: Browser,
+        way: Way,
+        since: u64,
+    },
 }
 
 /// A line under the rest: what a key just did, or why it could not.
@@ -101,13 +117,19 @@ impl ConnectDialog {
     pub fn update(&mut self, rows: &[BrowserRow], now: u64) {
         self.rows = rows.to_vec();
         self.now = now;
-        let Page::Steps { browser, since } = self.page else {
+        let Page::Steps {
+            browser,
+            way,
+            since,
+        } = self.page
+        else {
             return;
         };
-        let heard = self
-            .rows
-            .iter()
-            .any(|r| r.browser == browser && r.last_seen.is_some_and(|at| at >= since));
+        let heard = self.rows.iter().any(|r| {
+            r.browser == browser
+                && r.bundled == (way == Way::ByHand)
+                && r.last_seen.is_some_and(|at| at >= since)
+        });
         if heard {
             self.page = Page::Browsers {
                 done: Some(browser),
@@ -119,10 +141,12 @@ impl ConnectDialog {
 
     /// `browser` was told about rustdm and opened, or why not. The steps show
     /// either way: they can be done in a browser the user opens.
-    pub fn started(&mut self, browser: Browser, now: u64, result: Result<(), String>) {
-        if !matches!(self.page, Page::Steps { browser: b, .. } if b == browser) {
+    pub fn started(&mut self, browser: Browser, way: Way, now: u64, result: Result<(), String>) {
+        if !matches!(self.page, Page::Steps { browser: b, way: w, .. } if b == browser && w == way)
+        {
             self.page = Page::Steps {
                 browser,
+                way,
                 since: now,
             };
         }
@@ -176,29 +200,41 @@ impl ConnectDialog {
                     self.selected = (self.selected + 1).min(last);
                     None
                 }
-                KeyCode::Enter if self.folder.is_some() => {
-                    self.selected_browser().map(BrowserRequest::Connect)
-                }
+                KeyCode::Enter => self
+                    .rows
+                    .get(self.selected)
+                    .map(BrowserRow::connect_request),
                 KeyCode::Char('n') if self.can_stop_offering(done) => {
                     Some(BrowserRequest::StopOffering)
                 }
                 _ => None,
             },
-            Page::Steps { browser, .. } => match key.code {
-                KeyCode::Esc => {
+            Page::Steps { browser, way, .. } => match (key.code, way) {
+                (KeyCode::Esc, _) => {
                     self.page = Page::Browsers { done: None };
                     self.note = None;
                     None
                 }
-                KeyCode::Char('1') => Some(BrowserRequest::Copy {
-                    text: browser.extensions_page().to_string(),
+                (KeyCode::Char('1'), _) => Some(BrowserRequest::Copy {
+                    text: match way {
+                        Way::Store => store::page(),
+                        Way::ByHand => browser.extensions_page().to_string(),
+                    },
                     what: "address",
                 }),
-                KeyCode::Char('3') => self.folder.as_ref().map(|folder| BrowserRequest::Copy {
-                    text: folder.display().to_string(),
-                    what: "folder",
-                }),
-                KeyCode::Char('o') => Some(BrowserRequest::Connect(browser)),
+                (KeyCode::Char('3'), Way::ByHand) => {
+                    self.folder.as_ref().map(|folder| BrowserRequest::Copy {
+                        text: folder.display().to_string(),
+                        what: "folder",
+                    })
+                }
+                (KeyCode::Char('o'), Way::Store) | (KeyCode::Char('s'), Way::ByHand) => {
+                    Some(BrowserRequest::Connect(browser))
+                }
+                (KeyCode::Char('o'), Way::ByHand) => Some(BrowserRequest::ByHand(browser)),
+                (KeyCode::Char('h'), Way::Store) if self.folder.is_some() => {
+                    Some(BrowserRequest::ByHand(browser))
+                }
                 _ => None,
             },
         };
@@ -227,6 +263,11 @@ impl ConnectDialog {
     pub fn render(&self, frame: &mut Frame, area: Rect) -> Vec<(Rect, DialogTarget)> {
         match self.page {
             Page::Browsers { done } => self.render_browsers(frame, area, done),
+            Page::Steps {
+                browser,
+                way: Way::Store,
+                ..
+            } => self.render_store(frame, area, browser),
             Page::Steps { browser, .. } => self.render_steps(frame, area, browser),
         }
     }
@@ -247,7 +288,7 @@ impl ConnectDialog {
             ],
             None => [
                 Line::raw("Let rustdm catch the downloads you start in your browser."),
-                Line::raw("It takes about a minute for each one."),
+                Line::raw("rustdm opens its page in the extension store there, and you add it."),
             ],
         };
         let listed = (self.rows.len() as u16).max(1);
@@ -287,20 +328,10 @@ impl ConnectDialog {
             }
         }
         line += listed + 1;
-        if self.folder.is_none() {
-            put(
-                frame,
-                inner,
-                line,
-                Line::styled(FILES_MISSING, theme::ERROR),
-            );
-        } else {
-            self.put_note(frame, inner, line);
-        }
+        self.put_note(frame, inner, line);
 
         let connect = self
             .selected_browser()
-            .filter(|_| self.folder.is_some())
             .map(|b| format!("[ Enter Connect {} ]", b.name()));
         let leave = match done {
             Some(_) => "[ Esc Done ]",
@@ -329,7 +360,7 @@ impl ConnectDialog {
         let box_width = WIDTH.min(area.width);
         let room = box_width.saturating_sub(2 + STEP_INDENT).max(1) as usize;
         let folder = self.folder.as_ref().map(|f| f.display().to_string());
-        let folder_lines = wrap(&shown(folder.as_deref().unwrap_or_default()), room);
+        let folder_lines = wrap(&shown(folder.as_deref().unwrap_or(FILES_MISSING)), room);
         // The button goes beside the folder when both fit on its line.
         let beside = folder_lines.len() == 1
             && folder_lines[0].chars().count() + 2 + COPY_FOLDER.len() <= room;
@@ -340,18 +371,10 @@ impl ConnectDialog {
         let x = inner.x + STEP_INDENT.min(inner.width);
         let mut hits = Vec::new();
         let step = |frame: &mut Frame, line: u16, number: u8, text: String| {
-            let number = Span::styled(format!("{number}  "), theme::CURRENT);
-            put(
-                frame,
-                inner,
-                line,
-                Line::from(vec![number, Span::styled(text, theme::CURRENT)]),
-            );
+            put_step(frame, inner, line, number, text)
         };
         let value = |frame: &mut Frame, line: u16, text: &str| {
-            let indent = Span::raw(" ".repeat(STEP_INDENT as usize));
-            let text = Span::styled(text.to_string(), theme::FIELD_FOCUSED);
-            put(frame, inner, line, Line::from(vec![indent, text]));
+            put_under(frame, inner, line, text, theme::FIELD_FOCUSED)
         };
 
         step(
@@ -389,13 +412,15 @@ impl ConnectDialog {
         } else {
             (6 + folder_lines.len() as u16, x)
         };
-        hits.extend(render_buttons(
-            frame,
-            inner,
-            copy_line,
-            copy_x,
-            &[(COPY_FOLDER, KeyCode::Char('3'), theme::BUTTON)],
-        ));
+        if self.folder.is_some() {
+            hits.extend(render_buttons(
+                frame,
+                inner,
+                copy_line,
+                copy_x,
+                &[(COPY_FOLDER, KeyCode::Char('3'), theme::BUTTON)],
+            ));
+        }
         let mut line = 6 + folder_rows + 1;
         step(
             frame,
@@ -404,9 +429,12 @@ impl ConnectDialog {
             "Press Allow on all sites, in the rustdm page that opens".to_string(),
         );
         line += 2;
-        let waiting = format!("◌ Waiting for {name}… this changes by itself");
-        put(frame, inner, line, Line::styled(waiting, theme::MUTED));
+        put_waiting(frame, inner, line, name);
         self.put_note(frame, inner, line + 1);
+        if self.last_heard_with(browser, Way::Store) {
+            let text = format!("If {name} still has the store's rustdm, remove it, {BOTH_CATCH}");
+            put(frame, inner, line + 2, Line::styled(text, theme::ERROR));
+        }
         let open = format!("[ o Open {name} again ]");
         hits.extend(render_buttons(
             frame,
@@ -416,9 +444,17 @@ impl ConnectDialog {
             &[
                 ("[ Esc Back ]", KeyCode::Esc, theme::BUTTON),
                 (&open, KeyCode::Char('o'), theme::BUTTON),
+                ("[ s Use the store ]", KeyCode::Char('s'), theme::BUTTON),
             ],
         ));
         hits
+    }
+
+    /// Whether `browser` was last heard with the extension that came this `way`.
+    fn last_heard_with(&self, browser: Browser, way: Way) -> bool {
+        self.rows.iter().any(|r| {
+            r.browser == browser && r.last_seen.is_some() && r.bundled == (way == Way::ByHand)
+        })
     }
 
     fn put_note(&self, frame: &mut Frame, inner: Rect, line: u16) {
@@ -438,6 +474,25 @@ impl ConnectDialog {
     }
 }
 
+/// The heading of step `number`.
+fn put_step(frame: &mut Frame, inner: Rect, line: u16, number: u8, text: String) {
+    let number = Span::styled(format!("{number}  "), theme::CURRENT);
+    let text = Span::styled(text, theme::CURRENT);
+    put(frame, inner, line, Line::from(vec![number, text]));
+}
+
+/// `text` under a step's heading.
+fn put_under(frame: &mut Frame, inner: Rect, line: u16, text: &str, style: Style) {
+    let indent = Span::raw(" ".repeat(STEP_INDENT as usize));
+    let text = Span::styled(text.to_string(), style);
+    put(frame, inner, line, Line::from(vec![indent, text]));
+}
+
+fn put_waiting(frame: &mut Frame, inner: Rect, line: u16, name: &str) {
+    let waiting = format!("◌ Waiting for {name}… this changes by itself");
+    put(frame, inner, line, Line::styled(waiting, theme::MUTED));
+}
+
 /// `text` in lines of at most `width` characters, none of it left out.
 fn wrap(text: &str, width: usize) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
@@ -447,5 +502,6 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
     chars.chunks(width).map(|c| c.iter().collect()).collect()
 }
 
+mod store_steps;
 #[cfg(test)]
 mod tests;

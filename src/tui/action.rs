@@ -77,8 +77,10 @@ pub enum Action {
 /// What the Connect your browser window asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BrowserRequest {
-    /// Tell this browser about rustdm and open it.
+    /// Tell this browser about rustdm and open the extension's store page in it.
     Connect(crate::browsers::Browser),
+    /// The same, for the extension that comes with rustdm, added by hand.
+    ByHand(crate::browsers::Browser),
     /// Put `text` (the "address" or "folder", in `what`) on the clipboard.
     Copy { text: String, what: &'static str },
     /// Don't open the window by itself again.

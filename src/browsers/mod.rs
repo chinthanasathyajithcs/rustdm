@@ -5,6 +5,7 @@ pub mod caller;
 pub mod connect;
 pub mod find;
 pub mod seen;
+pub mod store;
 
 use std::path::{Path, PathBuf};
 

@@ -3,6 +3,7 @@
 //! reads it to say which browsers are connected.
 
 use super::Browser;
+use crate::nmhost::origin::BUNDLED_EXTENSION_ID;
 use crate::state::write_atomic;
 use serde::{Deserialize, Serialize};
 use std::io;
@@ -21,6 +22,13 @@ pub struct Seen {
     pub extension: String,
     /// Unix seconds.
     pub last_seen: u64,
+}
+
+impl Seen {
+    /// It was the extension that comes with rustdm, not the store's.
+    pub fn is_bundled(&self) -> bool {
+        self.extension == BUNDLED_EXTENSION_ID
+    }
 }
 
 fn note_path(data_dir: &Path, browser: Browser) -> PathBuf {

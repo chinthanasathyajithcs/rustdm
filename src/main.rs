@@ -1,4 +1,5 @@
 use clap::{Parser, Subcommand, ValueEnum};
+use rustdm::browsers::{store, Browser};
 use rustdm::daemon::launch::{daemon_exe_path, spawn_detached};
 use rustdm::daemon::service::{daemon_holds_lock, DEFAULT_SETTLE_TIMEOUT};
 use rustdm::daemon::speed::SpeedMeter;
@@ -938,10 +939,25 @@ fn browser(action: BrowserAction) -> CliResult {
             for entry in &done {
                 println!("Registered with {}", entry.browser);
             }
-            println!("Next: load the rustdm extension in your browser.");
+            let data_dir = rustdm::daemon::queue_store::default_data_dir();
+            for browser in store::offer(&data_dir)? {
+                println!(
+                    "{} offers the rustdm extension when it next starts, if it isn't there yet",
+                    browser.name()
+                );
+            }
+            println!("Or add the extension yourself: {}", store::page());
         }
         BrowserAction::Uninstall => {
-            let report = install::uninstall()?;
+            let mut report = install::uninstall()?;
+            for browser in Browser::ALL {
+                if let Err(e) = store::withdraw(browser) {
+                    report.problems.push(format!(
+                        "{}: cannot take back the extension's offer: {e}",
+                        browser.name()
+                    ));
+                }
+            }
             for entry in &report.removed {
                 println!("Removed from {}", entry.browser);
             }

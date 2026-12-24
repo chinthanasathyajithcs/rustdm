@@ -58,7 +58,7 @@ RestartApplications=no
 [Tasks]
 Name: "startmenu"; Description: "Add rustdm to the Start menu"
 Name: "desktop"; Description: "Put rustdm on the Desktop"
-Name: "browser"; Description: "Connect Chrome and Edge (the rustdm extension)"
+Name: "browser"; Description: "Connect Chrome and Edge (they offer the rustdm extension when they next start)"
 Name: "aiapps"; Description: "Connect the AI apps on this computer (Claude, Codex, Cursor, Antigravity)"
 Name: "startnow"; Description: "Start rustdm in the background (its icon sits by the clock)"
 
@@ -93,7 +93,8 @@ Name: "{autodesktop}\rustdm"; Filename: "{sys}\conhost.exe"; Parameters: """{app
 ; Setup itself: a normal user can't write in Program Files.
 Filename: "{app}\rdm.exe"; Parameters: "mcp files --to ""{app}\ai-apps"""; Flags: runhidden
 ; As the user who started the setup, not the admin account it may run as:
-; the browser, the AI apps and the daemon belong to that user.
+; the browser, the AI apps and the daemon belong to that user. The first one
+; also leaves the offer of the store's extension in that user's registry.
 Filename: "{app}\rdm.exe"; Parameters: "browser install"; Flags: runhidden runasoriginaluser; Tasks: browser
 ; In a window of its own that waits for Enter, so the steps it prints (such
 ; as replacing an older rustdm in Claude Desktop) can be read.

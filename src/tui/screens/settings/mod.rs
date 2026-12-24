@@ -658,7 +658,7 @@ fn render_field_block(
     }
     if selected && field.browser().is_some() {
         let indent = Span::raw(" ".repeat((INDENT + LABEL_WIDTH) as usize));
-        let hint = Span::styled("Enter Connect it, step by step", theme::DIM);
+        let hint = Span::styled("Enter Connect it", theme::DIM);
         put_line(frame, rows, Line::from(vec![indent, hint]));
     }
     if selected && field == SettingsField::Rustdm {

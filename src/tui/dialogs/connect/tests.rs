@@ -15,6 +15,15 @@ fn row(browser: Browser, last_seen: Option<u64>) -> BrowserRow {
         browser,
         program: PathBuf::from("browser"),
         last_seen,
+        bundled: false,
+    }
+}
+
+/// A browser heard with the extension that comes with rustdm.
+fn bundled_row(browser: Browser, last_seen: u64) -> BrowserRow {
+    BrowserRow {
+        bundled: true,
+        ..row(browser, Some(last_seen))
     }
 }
 
@@ -34,6 +43,10 @@ fn connect(browser: Browser) -> DialogResult {
     DialogResult::Submit(Action::Browser(BrowserRequest::Connect(browser)))
 }
 
+fn by_hand(browser: Browser) -> DialogResult {
+    DialogResult::Submit(Action::Browser(BrowserRequest::ByHand(browser)))
+}
+
 fn draw_at(dialog: &ConnectDialog, width: u16, height: u16) -> (String, App) {
     let mut app = sample_app();
     app.dialogs.push(Dialog::Connect(Box::new(dialog.clone())));
@@ -46,12 +59,83 @@ fn draw(dialog: &ConnectDialog) -> String {
     draw_at(dialog, 110, 34).0
 }
 
-/// The dialog on the steps for Chrome, opened at `NOW`.
-fn on_steps() -> ConnectDialog {
+/// The dialog on the store's steps for Chrome, opened at `NOW`.
+fn on_store() -> ConnectDialog {
     let mut d = dialog();
     assert_eq!(press(&mut d, KeyCode::Enter), connect(Browser::Chrome));
-    d.started(Browser::Chrome, NOW, Ok(()));
+    d.started(Browser::Chrome, Way::Store, NOW, Ok(()));
     d
+}
+
+/// The dialog on the steps by hand for Chrome, opened at `NOW`.
+fn on_steps() -> ConnectDialog {
+    let mut d = on_store();
+    assert_eq!(press(&mut d, KeyCode::Char('h')), by_hand(Browser::Chrome));
+    d.started(Browser::Chrome, Way::ByHand, NOW, Ok(()));
+    d
+}
+
+#[test]
+fn connecting_leads_through_the_store_page() {
+    let mut d = on_store();
+    let text = draw(&d);
+    assert!(text.contains("store page that opened in Chrome"), "{text}");
+    assert!(text.contains(&store::page()), "{text}");
+    assert!(text.contains("Allow on all sites"), "{text}");
+    assert!(text.contains("Waiting for Chrome"), "{text}");
+    assert!(!text.contains("Developer mode"), "{text}");
+    assert_eq!(
+        press(&mut d, KeyCode::Char('1')),
+        DialogResult::Submit(Action::Browser(BrowserRequest::Copy {
+            text: store::page(),
+            what: "address",
+        }))
+    );
+    assert_eq!(press(&mut d, KeyCode::Char('3')), DialogResult::Used);
+    assert_eq!(press(&mut d, KeyCode::Char('o')), connect(Browser::Chrome));
+
+    d.update(&[row(Browser::Chrome, Some(NOW + 2))], NOW + 2);
+    assert!(draw(&d).contains("● Chrome is connected"));
+}
+
+#[test]
+fn edge_is_told_about_other_stores() {
+    let mut d = dialog();
+    d.started(Browser::Edge, Way::Store, NOW, Ok(()));
+    assert!(draw(&d).contains("allow extensions from other stores"));
+}
+
+#[test]
+fn the_whole_store_address_fits_a_small_window() {
+    let (text, _) = draw_at(&on_store(), 80, 24);
+    assert!(text.contains(&store::page()), "{text}");
+    assert!(text.contains("[ h Full version by hand ]"), "{text}");
+}
+
+#[test]
+fn a_browser_with_the_bundled_extension_goes_on_by_hand() {
+    let rows = vec![bundled_row(Browser::Chrome, NOW - 60)];
+    let mut d = ConnectDialog::new(rows, Some(PathBuf::from(FOLDER)), NOW);
+    assert_eq!(press(&mut d, KeyCode::Enter), by_hand(Browser::Chrome));
+    d.started(Browser::Chrome, Way::ByHand, NOW, Ok(()));
+    assert!(!draw(&d).contains("both catch"));
+    // Going to the store anyway: the one added by hand has to go.
+    assert_eq!(press(&mut d, KeyCode::Char('s')), connect(Browser::Chrome));
+    d.started(Browser::Chrome, Way::Store, NOW, Ok(()));
+    assert!(draw(&d).contains("Remove the rustdm added by hand from Chrome"));
+    // Hearing the old one again is not the store's being there.
+    d.update(&[bundled_row(Browser::Chrome, NOW + 1)], NOW + 1);
+    assert!(draw(&d).contains("Waiting for Chrome"));
+}
+
+#[test]
+fn by_hand_the_stores_extension_has_to_go() {
+    let mut d = on_steps();
+    assert!(!draw(&d).contains("both catch"));
+    d.update(&[row(Browser::Chrome, Some(NOW + 1))], NOW + 1);
+    let text = draw(&d);
+    assert!(text.contains("still has the store's rustdm"), "{text}");
+    assert!(text.contains("Waiting for Chrome"), "{text}");
 }
 
 #[test]
@@ -124,7 +208,7 @@ fn the_steps_show_and_copy_the_address_and_the_real_folder() {
         copy("chrome://extensions", "address")
     );
     assert_eq!(press(&mut d, KeyCode::Char('3')), copy(FOLDER, "folder"));
-    assert_eq!(press(&mut d, KeyCode::Char('o')), connect(Browser::Chrome));
+    assert_eq!(press(&mut d, KeyCode::Char('o')), by_hand(Browser::Chrome));
     d.copied(Ok("folder"));
     assert!(draw(&d).contains("The folder is copied"));
     d.copied(Err("the clipboard is busy".to_string()));
@@ -134,9 +218,7 @@ fn the_steps_show_and_copy_the_address_and_the_real_folder() {
 #[test]
 fn edge_has_its_own_address_and_switch() {
     let mut d = dialog();
-    press(&mut d, KeyCode::Down);
-    press(&mut d, KeyCode::Enter);
-    d.started(Browser::Edge, NOW, Ok(()));
+    d.started(Browser::Edge, Way::ByHand, NOW, Ok(()));
     let text = draw(&d);
     assert!(text.contains("edge://extensions"), "{text}");
     assert!(text.contains("Developer mode, on the left"), "{text}");
@@ -149,8 +231,7 @@ fn a_long_folder_is_shown_whole() {
         "a-long-name\\".repeat(9).trim_end_matches('\\')
     );
     let mut d = ConnectDialog::new(rows(), Some(PathBuf::from(&folder)), NOW);
-    press(&mut d, KeyCode::Enter);
-    d.started(Browser::Chrome, NOW, Ok(()));
+    d.started(Browser::Chrome, Way::ByHand, NOW, Ok(()));
     let (text, _) = draw_at(&d, 80, 34);
     let joined: String = text
         .lines()
@@ -165,13 +246,13 @@ fn it_notices_the_extension_by_itself() {
     let mut d = on_steps();
     // Edge is heard, and Chrome only from before: still waiting.
     let before = vec![
-        row(Browser::Chrome, Some(NOW - 5)),
+        bundled_row(Browser::Chrome, NOW - 5),
         row(Browser::Edge, Some(NOW + 1)),
     ];
     d.update(&before, NOW + 1);
     assert!(draw(&d).contains("Waiting for Chrome"));
     let rows = vec![
-        row(Browser::Chrome, Some(NOW + 2)),
+        bundled_row(Browser::Chrome, NOW + 2),
         row(Browser::Edge, None),
     ];
     d.update(&rows, NOW + 2);
@@ -191,14 +272,11 @@ fn it_notices_the_extension_by_itself() {
 fn a_browser_that_did_not_start_is_said_and_the_steps_stay() {
     let mut d = dialog();
     press(&mut d, KeyCode::Enter);
-    d.started(
-        Browser::Chrome,
-        NOW,
-        Err("Couldn't open Chrome".to_string()),
-    );
+    let failed = Err("Couldn't open Chrome".to_string());
+    d.started(Browser::Chrome, Way::Store, NOW, failed);
     let text = draw(&d);
     assert!(text.contains("Couldn't open Chrome"), "{text}");
-    assert!(text.contains("chrome://extensions"), "{text}");
+    assert!(text.contains(&store::page()), "{text}");
 }
 
 #[test]
@@ -210,12 +288,17 @@ fn esc_goes_back_from_the_steps_then_closes() {
 }
 
 #[test]
-fn missing_extension_files_are_said_instead_of_a_wrong_folder() {
+fn without_the_extensions_files_only_the_store_is_offered() {
     let mut d = ConnectDialog::new(rows(), None, NOW);
+    assert_eq!(press(&mut d, KeyCode::Enter), connect(Browser::Chrome));
+    d.started(Browser::Chrome, Way::Store, NOW, Ok(()));
+    assert!(!draw(&d).contains("by hand"));
+    assert_eq!(press(&mut d, KeyCode::Char('h')), DialogResult::Used);
+    // Asked for from a browser that has the bundled one: said, not a wrong folder.
+    d.started(Browser::Chrome, Way::ByHand, NOW, Ok(()));
     let text = draw(&d);
     assert!(text.contains("extension's files are missing"), "{text}");
-    assert!(!text.contains("[ Enter"), "{text}");
-    assert_eq!(press(&mut d, KeyCode::Enter), DialogResult::Used);
+    assert!(!text.contains("[ 3 Copy ]"), "{text}");
 }
 
 #[test]
@@ -254,7 +337,7 @@ fn the_copy_buttons_can_be_clicked() {
 
 #[test]
 fn it_fits_small_windows_and_keeps_its_keys() {
-    for d in [dialog().offered(), on_steps()] {
+    for d in [dialog().offered(), on_store(), on_steps()] {
         for (width, height) in [(80, 24), (60, 16), (30, 8), (10, 3), (1, 1)] {
             let (text, app) = draw_at(&d, width, height);
             for (rect, _) in &app.hits.dialog {

@@ -50,16 +50,23 @@ fn check(code: u32) -> io::Result<()> {
 
 /// Set the default value of `HKCU\<sub_key>` to `value`, creating the key.
 pub fn set_default(sub_key: &str, value: &str) -> io::Result<()> {
+    // An empty name is the key's default value.
+    set_value(sub_key, "", value)
+}
+
+/// Set the value `name` of `HKCU\<sub_key>` to `value`, creating the key.
+pub fn set_value(sub_key: &str, name: &str, value: &str) -> io::Result<()> {
     let key = wide(sub_key);
+    let name = wide(name);
     let data = wide(value);
     let bytes = (data.len() * 2) as u32;
-    // SAFETY: `key` and `data` are NUL-terminated and outlive the call; a null
-    // value name means the key's default value; `bytes` is the size of `data`.
+    // SAFETY: `key`, `name` and `data` are NUL-terminated and outlive the call;
+    // `bytes` is the size of `data`.
     check(unsafe {
         RegSetKeyValueW(
             HKEY_CURRENT_USER,
             key.as_ptr(),
-            std::ptr::null(),
+            name.as_ptr(),
             REG_SZ,
             data.as_ptr().cast(),
             bytes,
@@ -69,23 +76,31 @@ pub fn set_default(sub_key: &str, value: &str) -> io::Result<()> {
 
 /// The default value of `HKCU\<sub_key>`, or `None` when the key or value is missing.
 pub fn get_default(sub_key: &str) -> io::Result<Option<String>> {
-    default_in(HKEY_CURRENT_USER, sub_key)
+    value_in(HKEY_CURRENT_USER, sub_key, "")
+}
+
+/// The value `name` of `HKCU\<sub_key>`, or `None` when the key or value is missing.
+#[cfg(test)]
+pub fn get_value(sub_key: &str, name: &str) -> io::Result<Option<String>> {
+    value_in(HKEY_CURRENT_USER, sub_key, name)
 }
 
 /// As `get_default`, for the whole computer (`HKLM`).
 pub fn get_default_of_computer(sub_key: &str) -> io::Result<Option<String>> {
-    default_in(HKEY_LOCAL_MACHINE, sub_key)
+    value_in(HKEY_LOCAL_MACHINE, sub_key, "")
 }
 
-fn default_in(hive: Hkey, sub_key: &str) -> io::Result<Option<String>> {
+fn value_in(hive: Hkey, sub_key: &str, name: &str) -> io::Result<Option<String>> {
     let key = wide(sub_key);
+    let name = wide(name);
     let mut bytes = 0u32;
-    // SAFETY: a null data pointer only asks for the size; `key` is NUL-terminated.
+    // SAFETY: a null data pointer only asks for the size; `key` and `name` are
+    // NUL-terminated.
     let code = unsafe {
         RegGetValueW(
             hive,
             key.as_ptr(),
-            std::ptr::null(),
+            name.as_ptr(),
             RRF_RT_REG_SZ,
             std::ptr::null_mut(),
             std::ptr::null_mut(),
@@ -104,7 +119,7 @@ fn default_in(hive: Hkey, sub_key: &str) -> io::Result<Option<String>> {
         RegGetValueW(
             hive,
             key.as_ptr(),
-            std::ptr::null(),
+            name.as_ptr(),
             RRF_RT_REG_SZ,
             std::ptr::null_mut(),
             buf.as_mut_ptr().cast(),

@@ -1,13 +1,14 @@
 //! Who may start the host. Chrome passes the calling extension's origin as the
 //! first argument; the host runs only for the extensions listed here.
 
-/// Extension IDs allowed to use the host. The first is the development ID that
-/// the `key` in `extension/manifest.json` produces; the second is the Chrome Web
-/// Store's (its package is built without `key`). packaging/linux lists them too.
-pub const ALLOWED_EXTENSION_IDS: &[&str] = &[
-    "hmigjmjgnoafbhaojjodabckpddomkdi",
-    "hdfgdanbfiphfhnblakaenlbfedipepc",
-];
+/// The extension that comes with rustdm: the ID that the `key` in
+/// `extension/manifest.json` produces.
+pub const BUNDLED_EXTENSION_ID: &str = "hmigjmjgnoafbhaojjodabckpddomkdi";
+/// The Chrome Web Store's extension (its package is built without `key`).
+pub const STORE_EXTENSION_ID: &str = "hdfgdanbfiphfhnblakaenlbfedipepc";
+
+/// Extension IDs allowed to use the host. packaging/linux lists them too.
+pub const ALLOWED_EXTENSION_IDS: &[&str] = &[BUNDLED_EXTENSION_ID, STORE_EXTENSION_ID];
 
 const ORIGIN_PREFIX: &str = "chrome-extension://";
 const EXTENSION_ID_LEN: usize = 32;
