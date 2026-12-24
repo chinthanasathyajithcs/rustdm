@@ -15,7 +15,7 @@ function extensionIdFor(base64Key) {
   return [...digest.slice(0, 32)].map((c) => String.fromCharCode(97 + parseInt(c, 16))).join('');
 }
 
-test('the manifest key produces the ID the host knows as rustdm's own', () => {
+test('the manifest key produces the ID the host knows as its own', () => {
   const source = read('../../src/nmhost/origin.rs');
   const bundled = source.match(/BUNDLED_EXTENSION_ID: &str = "([a-p]{32})"/);
   assert.ok(bundled, 'BUNDLED_EXTENSION_ID found in origin.rs');
