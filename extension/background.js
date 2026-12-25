@@ -1,8 +1,9 @@
 // Browser event wiring: the only Chrome-specific file. The decisions live in lib/.
 
 import { buildDownloadMessage, buildMenuMessage, dedupeCookies, isWebUrl } from './lib/contract.js';
+import { createFeedback, takenNote } from './lib/feedback.js';
 import { createHello } from './lib/hello.js';
-import { describeError, request } from './lib/native.js';
+import { openSession, request } from './lib/native.js';
 import { pageKey, recordFor, wantFor, withRecord, withoutTab } from './lib/parts.js';
 import { recordPost, shouldTakeOver } from './lib/takeover.js';
 import { offReason } from './lib/site-video.js';
@@ -10,12 +11,8 @@ import { PAGE_MENU_ID, installVideo } from './video.js';
 
 const ALL_URLS = { origins: ['<all_urls>'] };
 const MENU_ID = 'rustdm-download-link';
-const BADGE_MS = 4000;
 // A worker that just woke has an event to handle first.
 const HELLO_AFTER_MS = 3000;
-const OK_SHOWN_AT = 'okBadgeShownAt';
-const OK = '#4d4d4d';
-const RED = '#cf222e';
 
 const recentPosts = new Map();
 let nextMessageId = 1;
@@ -31,6 +28,18 @@ async function whileHanding(work) {
 }
 
 const send = (host, message) => chrome.runtime.sendNativeMessage(host, message);
+const quietly = (work) => void work.catch(() => {});
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const feedback = createFeedback({
+  chrome,
+  openSession: () =>
+    openSession({
+      connect: (host) => chrome.runtime.connectNative(host),
+      lastError: () => chrome.runtime.lastError,
+    }),
+  now: Date.now,
+  wait: sleep,
+});
 
 async function loadSettings() {
   let enabled = true;
@@ -49,43 +58,13 @@ async function loadSettings() {
   return { enabled, granted, pausedUntil, offSites };
 }
 
-async function clearOkBadge() {
-  if ((await chrome.action.getBadgeText({})) === 'OK') {
-    await chrome.action.setBadgeText({ text: '' });
-  }
-  await chrome.storage.session.remove(OK_SHOWN_AT).catch(() => {});
-}
-
-// The worker can stop before the 4 s timer fires, so the time is also kept in
-// session storage and checked whenever the worker starts or an event arrives.
-async function clearStaleOkBadge() {
-  const stored = await chrome.storage.session.get(OK_SHOWN_AT).catch(() => ({}));
-  const shownAt = stored?.[OK_SHOWN_AT];
-  if (typeof shownAt === 'number' && Date.now() - shownAt >= BADGE_MS) await clearOkBadge();
-}
-
-async function flashOk() {
-  await chrome.storage.local.remove('lastError').catch(() => {});
-  await chrome.action.setBadgeBackgroundColor({ color: OK });
-  await chrome.action.setBadgeText({ text: 'OK' });
-  await chrome.storage.session.set({ [OK_SHOWN_AT]: Date.now() }).catch(() => {});
-  setTimeout(() => void clearOkBadge(), BADGE_MS);
-}
-
 // rustdm could not take it, so the browser's own download goes ahead.
 async function fallbackToBrowser(url) {
   try {
     await chrome.downloads.download({ url });
   } catch (error) {
-    await showFailure({ kind: 'browser_download_failed', message: String(error?.message ?? error) });
+    await feedback.failed({ kind: 'browser_download_failed', message: String(error?.message ?? error) });
   }
-}
-
-async function showFailure(error) {
-  const lastError = { kind: error.kind, message: describeError(error), at: Date.now() };
-  await chrome.storage.local.set({ lastError }).catch(() => {});
-  await chrome.action.setBadgeBackgroundColor({ color: RED });
-  await chrome.action.setBadgeText({ text: '!' });
 }
 
 async function collectCookies(urls) {
@@ -100,6 +79,7 @@ function messageId() {
   return nextMessageId++;
 }
 
+const fileNameOf = (item) => String(item.filename ?? '').split(/[\\/]/).pop();
 const handedOff = (reply) => reply.ok || reply.error?.kind === 'duplicate';
 
 // Parts opened as tabs (N1f B): which tab shows which part page, in
@@ -185,7 +165,6 @@ async function handleDownload(item, suggest) {
     void chrome.runtime.lastError;
   };
   try {
-    await clearStaleOkBadge();
     const decision = shouldTakeOver(item, await loadSettings(), recentPosts, Date.now());
     if (!decision.take) return;
 
@@ -200,7 +179,7 @@ async function handleDownload(item, suggest) {
     if (part) message.parts_page = part.page;
     const reply = await request(message, { send });
     if (!handedOff(reply)) {
-      await showFailure(reply.error);
+      await feedback.failed(reply.error);
       return;
     }
     try {
@@ -208,15 +187,16 @@ async function handleDownload(item, suggest) {
     } catch (error) {
       // The browser still has its copy and keeps it (released below), so say
       // that rustdm has one too instead of claiming success.
-      await showFailure({ kind: 'cancel_failed', message: String(error?.message ?? error) });
+      await feedback.failed({ kind: 'cancel_failed', message: String(error?.message ?? error) });
       return;
     }
     release(); // after cancel, so the browser does not start writing the file
     await chrome.downloads.erase({ id: item.id }).catch(() => {});
-    await flashOk();
+    // A part's tab closes itself, and its list goes on by itself: no note.
+    await feedback.taken(part ? null : takenNote(reply, { name: fileNameOf(item) }));
     if (part && reply.ok) await partCaught(part);
   } catch (error) {
-    await showFailure({ kind: 'internal', message: String(error?.message ?? error) }).catch(() => {});
+    await feedback.failed({ kind: 'internal', message: String(error?.message ?? error) }).catch(() => {});
   } finally {
     release();
   }
@@ -228,7 +208,6 @@ chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
 });
 
 async function handleMenuClick(info) {
-  await clearStaleOkBadge();
   const url = info.linkUrl || info.srcUrl;
   if (!url) return;
   if (!isWebUrl(url)) {
@@ -237,7 +216,7 @@ async function handleMenuClick(info) {
   }
   const refused = offReason(url);
   if (refused) {
-    await showFailure({ kind: 'site_off', message: refused });
+    await feedback.failed({ kind: 'site_off', message: refused });
     return;
   }
   const { granted } = await loadSettings();
@@ -251,10 +230,10 @@ async function handleMenuClick(info) {
   });
   const reply = await request(message, { send });
   if (handedOff(reply)) {
-    await flashOk();
+    await feedback.taken(takenNote(reply, { name: url }));
     return;
   }
-  await showFailure(reply.error);
+  await feedback.failed(reply.error);
   await fallbackToBrowser(url); // not caught again: it is started by an extension
 }
 
@@ -269,6 +248,14 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   else if (info.menuItemId !== MENU_ID) return;
   else if (isBlobMedia(info)) void whileHanding(video.menuBlob(info, tab));
   else void whileHanding(handleMenuClick(info));
+});
+
+// "Open rustdm" on a note, "Resume all" in the panel.
+chrome.runtime.onMessage.addListener((message, sender) => {
+  if (sender?.id !== chrome.runtime.id) return false;
+  if (message?.type === 'open_rustdm') void request({ type: 'open', id: messageId() }, { send });
+  if (message?.type === 'count') quietly(feedback.count());
+  return false;
 });
 
 // Learn which pages were POSTed, so a form download is left to the browser.
@@ -293,14 +280,12 @@ async function watchPosts() {
 }
 
 void watchPosts();
-const video = installVideo({ chrome, setInterval, clearInterval, now: Date.now, collectCookies, flashOk, showFailure });
-void clearStaleOkBadge(); // the worker may have stopped before the 4 s timer fired
+const video = installVideo({ chrome, setInterval, clearInterval, now: Date.now, collectCookies, feedback });
 chrome.permissions.onAdded.addListener(() => void watchPosts());
 
 // Let rustdm know this browser has the extension: its dashboard shows which
 // browsers are connected, and waits for this while one is being added. With
 // rustdm missing nobody needs to hear; the panel says it when it is opened.
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const hello = createHello({
   ping: () => request({ type: 'ping', id: messageId() }, { send }),
   local: chrome.storage.local,
@@ -310,12 +295,15 @@ const hello = createHello({
   busy: () => handing > 0 || video.busy(),
   reload: () => chrome.runtime.reload(),
 });
-const quietly = (work) => void work.catch(() => {});
-chrome.runtime.onStartup.addListener(() => quietly(hello.started()));
+chrome.runtime.onStartup.addListener(() => {
+  quietly(hello.started());
+  quietly(feedback.count());
+});
 setTimeout(() => quietly(hello.due()), HELLO_AFTER_MS);
 
 chrome.runtime.onInstalled.addListener((details) => {
   quietly(hello.loaded());
+  quietly(feedback.count());
   chrome.contextMenus.create({
     id: MENU_ID,
     title: 'Download with rustdm',

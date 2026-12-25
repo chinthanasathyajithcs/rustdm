@@ -209,7 +209,10 @@ async function refreshDownloads() {
 
 function bindDownloadButtons() {
   $('pause-all').addEventListener('click', async () => showDownloads(await ask({ type: 'pause_all' })));
-  $('resume-all').addEventListener('click', async () => showDownloads(await ask({ type: 'resume_all' })));
+  $('resume-all').addEventListener('click', async () => {
+    showDownloads(await ask({ type: 'resume_all' }));
+    void chrome.runtime.sendMessage({ type: 'count' }).catch(() => {}); // the button counts them again
+  });
   $('open').addEventListener('click', async () => {
     const reply = await ask({ type: 'open' });
     if (reply.ok) window.close();
@@ -236,8 +239,8 @@ async function showLastError() {
   const { lastError } = await chrome.storage.local.get('lastError');
   $('error-box').hidden = !lastError;
   if (lastError) showMessage($('error'), String(lastError.message ?? ''));
-  // Seeing the problem is what clears the badge.
-  await chrome.action.setBadgeText({ text: '' });
+  // Seeing the problem is what clears its badge.
+  if ((await chrome.action.getBadgeText({})) === '!') await chrome.action.setBadgeText({ text: '' });
 }
 
 async function showHost() {

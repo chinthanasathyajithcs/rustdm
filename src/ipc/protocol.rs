@@ -1,3 +1,4 @@
+use crate::browsers::Browser;
 use crate::video::{ChosenQuality, VideoChoice};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
@@ -470,6 +471,9 @@ pub struct AddDownloadParams {
     /// the browser can see and change through the host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_by: Option<AddedBy>,
+    /// Which browser a browser download came from, when rustdm could tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_browser: Option<Browser>,
     /// For a video: start with this choice (an `id` from `video.look_up`)
     /// instead of asking. Not together with `quality`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1113,6 +1117,9 @@ pub struct DownloadSummary {
     /// Who added the download, when it was the browser or an AI.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_by: Option<AddedBy>,
+    /// Which browser a browser download came from, when rustdm could tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_browser: Option<Browser>,
     /// Why a `waiting` download waits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_reason: Option<WaitReason>,

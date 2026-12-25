@@ -3,9 +3,10 @@
 //! extension's address as the first argument, and talk to it over stdin and
 //! stdout; stdout carries frames only.
 
+use crate::browsers::Browser;
 use crate::ipc::transport::IpcEndpoint;
 use crate::nmhost::origin::{check_caller, BUNDLED_EXTENSION_ID};
-use crate::nmhost::relay::run_host;
+use crate::nmhost::relay::{run_host, Caller};
 use std::time::Duration;
 
 /// How a browser names the extension that starts its native host.
@@ -57,10 +58,7 @@ impl HostFailure {
 
 /// Leave a note of which browser the extension called from, for the dashboard.
 /// The extension is served whether or not that works.
-fn note_browser(extension: &str) {
-    let Some(browser) = crate::browsers::caller::started_by() else {
-        return;
-    };
+fn note_browser(browser: Browser, extension: &str) {
     let data_dir = crate::daemon::queue_store::default_data_dir();
     let now = crate::tools::release::now_unix();
     if let Err(e) = crate::browsers::seen::mark(&data_dir, browser, extension, now) {
@@ -82,7 +80,10 @@ pub fn run(args: &[String]) -> Result<(), HostFailure> {
         .with_writer(std::io::stderr)
         .init();
 
-    note_browser(extension);
+    let browser = crate::browsers::caller::started_by();
+    if let Some(browser) = browser {
+        note_browser(browser, extension);
+    }
     let endpoint = daemon_endpoint().map_err(|e| HostFailure::new(2, e))?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -90,14 +91,17 @@ pub fn run(args: &[String]) -> Result<(), HostFailure> {
         .map_err(|e| HostFailure::new(1, format!("cannot start: {e}")))?;
     // The browser updates the store's extension; only rustdm's own needs to be
     // told that its files changed.
-    let bundled = (extension == BUNDLED_EXTENSION_ID)
-        .then(crate::browsers::extension_folder)
-        .flatten();
+    let caller = Caller {
+        browser,
+        bundled: (extension == BUNDLED_EXTENSION_ID)
+            .then(crate::browsers::extension_folder)
+            .flatten(),
+    };
     let result = runtime.block_on(run_host(
         &mut tokio::io::stdin(),
         &mut tokio::io::stdout(),
         &endpoint,
-        bundled.as_deref(),
+        &caller,
     ));
     // A stdin read can still be pending in a helper thread; do not wait for it.
     runtime.shutdown_timeout(SHUTDOWN_GRACE);

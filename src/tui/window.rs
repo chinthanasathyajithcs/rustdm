@@ -58,7 +58,9 @@ impl Watch {
 }
 
 /// The dashboard's own console window, when it has one.
-pub use platform::{bring_to_front, own_window, raise_open_dashboard, OwnWindow};
+pub use platform::{
+    bring_to_front, let_others_forward, own_window, raise_open_dashboard, OwnWindow,
+};
 
 #[cfg(windows)]
 mod platform {
@@ -118,11 +120,26 @@ mod platform {
         fn IsIconic(window: Hwnd) -> i32;
         fn ShowWindow(window: Hwnd, command: i32) -> i32;
         fn SetForegroundWindow(window: Hwnd) -> i32;
+        fn AllowSetForegroundWindow(process: u32) -> i32;
+        fn SetWindowPos(
+            window: Hwnd,
+            after: isize,
+            x: i32,
+            y: i32,
+            width: i32,
+            height: i32,
+            flags: u32,
+        ) -> i32;
         fn FlashWindowEx(info: *const FlashInfo) -> i32;
         fn FindWindowW(class: *const u16, title: *const u16) -> Hwnd;
     }
 
     const SW_RESTORE: i32 = 9;
+    const HWND_TOPMOST: isize = -1;
+    const HWND_NOTOPMOST: isize = -2;
+    /// SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE: only the order changes.
+    const ORDER_ONLY: u32 = 0x1 | 0x2 | 0x10;
+    const ASFW_ANY: u32 = u32::MAX;
     /// FLASHW_ALL | FLASHW_TIMERNOFG: caption and taskbar, until it comes forward.
     const FLASH_UNTIL_FRONT: u32 = 3 | 12;
 
@@ -136,8 +153,14 @@ mod platform {
         timeout: u32,
     }
 
-    /// Bring rdm's console window forward (restored if minimized). Windows
-    /// may refuse a program in the background; its taskbar button flashes then.
+    /// Let another program bring its window forward, when this one may: the
+    /// program the browser just started may, the dashboard behind it may not.
+    pub fn let_others_forward() {
+        // SAFETY: takes a plain number. A refusal changes nothing.
+        unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    }
+
+    /// Bring rdm's console window forward (restored if minimized).
     pub fn bring_to_front() {
         // SAFETY: no arguments; returns null when there is no console window.
         let window = unsafe { GetConsoleWindow() };
@@ -160,8 +183,10 @@ mod platform {
         true
     }
 
-    /// Restore `window` if minimized and make it the foreground window, or
-    /// flash its taskbar button when Windows refuses.
+    /// Restore `window` if minimized and make it the foreground window.
+    /// Windows refuses that to a program in the background; the window then
+    /// goes above the others without taking the keyboard, and its taskbar
+    /// button flashes.
     fn raise(window: Hwnd) {
         // SAFETY: `window` is a live window handle for each call, and `info`
         // is a complete FLASHWINFO with its size set.
@@ -170,6 +195,9 @@ mod platform {
                 ShowWindow(window, SW_RESTORE);
             }
             if SetForegroundWindow(window) == 0 {
+                for after in [HWND_TOPMOST, HWND_NOTOPMOST] {
+                    SetWindowPos(window, after, 0, 0, 0, 0, ORDER_ONLY);
+                }
                 let info = FlashInfo {
                     size: std::mem::size_of::<FlashInfo>() as u32,
                     window,
@@ -283,6 +311,9 @@ mod platform {
 
     /// No window to bring forward off Windows.
     pub fn bring_to_front() {}
+
+    /// Nothing to allow off Windows.
+    pub fn let_others_forward() {}
 
     /// No dashboard windows to find off Windows.
     pub fn raise_open_dashboard() -> bool {

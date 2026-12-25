@@ -418,6 +418,7 @@ impl RustdmServer {
                         None
                     },
                     added_by: Some(AddedBy::Ai),
+                    from_browser: None,
                     choice_id: None,
                     page: None,
                     sha256: sha256.map(str::to_string),

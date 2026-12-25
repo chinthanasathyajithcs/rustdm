@@ -83,6 +83,8 @@ pub struct TaskRecord {
     pub has_cookies: bool,
     /// Who added the download, when it was the browser.
     pub added_by: Option<AddedBy>,
+    /// Which browser it came from, when rustdm could tell.
+    pub from_browser: Option<crate::browsers::Browser>,
     /// The title of the page the link came from, when the browser sent one.
     pub page_title: Option<String>,
     /// Why a `waiting` download waits for the user's OK.
@@ -227,6 +229,7 @@ impl TaskRecord {
             pieces_counter: None,
             progress_base: 0,
             added_by: None,
+            from_browser: None,
             page_title: None,
             wait_reason: None,
             sha256: None,
@@ -261,6 +264,7 @@ impl TaskRecord {
         rec.referer = saved.referer;
         rec.user_agent = saved.user_agent;
         rec.added_by = saved.added_by;
+        rec.from_browser = saved.from_browser;
         rec.page_title = saved.page_title;
         rec.wait_reason = saved.wait_reason;
         rec.sha256 = saved.sha256;
@@ -303,6 +307,7 @@ impl TaskRecord {
             video: self.video.clone(),
             quality: self.quality_text.clone(),
             added_by: self.added_by,
+            from_browser: self.from_browser,
             page_title: self.page_title.clone(),
             wait_reason: self.wait_reason.clone(),
             sha256: self.sha256.clone(),
@@ -425,6 +430,7 @@ impl TaskRecord {
                 .map(|plan| summarize(plan, self.status == DownloadStatus::Choosing)),
             step: self.step.clone(),
             added_by: self.added_by,
+            from_browser: self.from_browser,
             wait_reason: self.wait_reason.clone(),
             checksum: self.checksum,
             ai_app: self.ai_app.clone(),
@@ -1302,10 +1308,12 @@ mod tests {
     fn added_by_survives_save_and_restore() {
         let mut rec = record(DownloadStatus::Queued);
         rec.added_by = Some(AddedBy::Browser);
+        rec.from_browser = Some(crate::browsers::Browser::Brave);
 
         let back = TaskRecord::from_saved(rec.to_saved());
 
         assert_eq!(back.added_by, Some(AddedBy::Browser));
+        assert_eq!(back.from_browser, Some(crate::browsers::Browser::Brave));
         assert_eq!(back.to_summary().added_by, Some(AddedBy::Browser));
         assert_eq!(record(DownloadStatus::Queued).to_summary().added_by, None);
     }

@@ -5,6 +5,7 @@
 
 use super::message::{HostErrorKind, HostReply};
 use super::relay::{failure_for, trimmed_status, RDM_EXE, SPAWN_TIMEOUT};
+use crate::browsers::Browser;
 use crate::find::links::SeenPage;
 use crate::ipc::client::{connect_or_spawn, DaemonClient};
 use crate::ipc::protocol::{
@@ -25,11 +26,17 @@ fn not_done(status: DownloadStatus) -> bool {
     )
 }
 
+/// Whether `d` came from the browser asking. One whose browser rustdm could
+/// not tell is shown only to a browser it can't tell either.
+fn is_from(d: &DownloadSummary, from: Option<Browser>) -> bool {
+    d.added_by == Some(AddedBy::Browser) && d.from_browser == from
+}
+
 /// The browser's downloads that are not done, newest first, as the panel shows them.
-fn panel_rows(all: &[DownloadSummary]) -> Vec<Value> {
+fn panel_rows(all: &[DownloadSummary], from: Option<Browser>) -> Vec<Value> {
     all.iter()
         .rev()
-        .filter(|d| d.added_by == Some(AddedBy::Browser) && not_done(d.status))
+        .filter(|d| is_from(d, from) && not_done(d.status))
         .take(MAX_LISTED)
         .map(|d| {
             let mut row = trimmed_status(d);
@@ -39,10 +46,15 @@ fn panel_rows(all: &[DownloadSummary]) -> Vec<Value> {
         .collect()
 }
 
-fn listed(id: u64, all: &[DownloadSummary], lists: &[PartsSummary]) -> HostReply {
+fn listed(
+    id: u64,
+    from: Option<Browser>,
+    all: &[DownloadSummary],
+    lists: &[PartsSummary],
+) -> HostReply {
     HostReply::success(
         id,
-        json!({ "downloads": panel_rows(all), "parts": parts_rows(lists) }),
+        json!({ "downloads": panel_rows(all, from), "parts": parts_rows(lists) }),
     )
 }
 
@@ -63,7 +75,7 @@ fn parts_rows(lists: &[PartsSummary]) -> Vec<Value> {
 }
 
 /// `list`. Never starts the daemon: a closed rustdm has no downloads running.
-pub async fn list(id: u64, endpoint: &IpcEndpoint) -> HostReply {
+pub async fn list(id: u64, from: Option<Browser>, endpoint: &IpcEndpoint) -> HostReply {
     let mut client = match DaemonClient::connect(endpoint).await {
         Ok(client) => client,
         Err(e) => return failure_for(id, e),
@@ -72,7 +84,7 @@ pub async fn list(id: u64, endpoint: &IpcEndpoint) -> HostReply {
         Ok(all) => all,
         Err(e) => return failure_for(id, e),
     };
-    listed(id, &all, &parts_lists(&mut client).await)
+    listed(id, from, &all, &parts_lists(&mut client).await)
 }
 
 /// rdmd's parts lists; none from an older rdmd that has no such lists.
@@ -105,7 +117,12 @@ pub async fn parts_next(id: u64, list: &str, want: usize, endpoint: &IpcEndpoint
 }
 
 /// `pause_all` (`pause`) or `resume_all`: every browser download that can.
-pub async fn pause_all(id: u64, endpoint: &IpcEndpoint, pause: bool) -> HostReply {
+pub async fn pause_all(
+    id: u64,
+    from: Option<Browser>,
+    endpoint: &IpcEndpoint,
+    pause: bool,
+) -> HostReply {
     let mut client = match DaemonClient::connect(endpoint).await {
         Ok(client) => client,
         Err(e) => return failure_for(id, e),
@@ -114,7 +131,7 @@ pub async fn pause_all(id: u64, endpoint: &IpcEndpoint, pause: bool) -> HostRepl
         Ok(all) => all,
         Err(e) => return failure_for(id, e),
     };
-    for d in all.iter().filter(|d| d.added_by == Some(AddedBy::Browser)) {
+    for d in all.iter().filter(|d| is_from(d, from)) {
         let running = matches!(
             d.status,
             DownloadStatus::Active | DownloadStatus::Queued | DownloadStatus::Retrying
@@ -129,7 +146,7 @@ pub async fn pause_all(id: u64, endpoint: &IpcEndpoint, pause: bool) -> HostRepl
         }
     }
     match client.list().await {
-        Ok(all) => listed(id, &all, &parts_lists(&mut client).await),
+        Ok(all) => listed(id, from, &all, &parts_lists(&mut client).await),
         Err(e) => failure_for(id, e),
     }
 }
@@ -141,6 +158,10 @@ async fn start_dashboard(endpoint: &IpcEndpoint) -> io::Result<()> {
     // Tests check the request, not a real window.
     #[cfg(feature = "testing")]
     if std::env::var_os("RUSTDM_NO_DASHBOARD").is_some() {
+        return Ok(());
+    }
+    // Raised from here, as the browser that was just clicked started us.
+    if crate::tui::window::raise_open_dashboard() {
         return Ok(());
     }
     if !cfg!(windows) {
@@ -251,7 +272,7 @@ mod tests {
             d("dl_4", Some(AddedBy::Browser), DownloadStatus::Completed),
             d("dl_5", Some(AddedBy::Browser), DownloadStatus::Paused),
         ];
-        let rows = panel_rows(&all);
+        let rows = panel_rows(&all, None);
         let ids: Vec<&str> = rows
             .iter()
             .map(|r| r["download_id"].as_str().unwrap())
@@ -268,6 +289,29 @@ mod tests {
     }
 
     #[test]
+    fn a_browser_sees_only_its_own_downloads() {
+        let from = |id: &str, browser| DownloadSummary {
+            from_browser: browser,
+            ..d(id, Some(AddedBy::Browser), DownloadStatus::Active)
+        };
+        let all = [
+            from("dl_1", Some(Browser::Chrome)),
+            from("dl_2", Some(Browser::Brave)),
+            from("dl_3", None),
+        ];
+        let seen_by = |browser| -> Vec<String> {
+            let rows = panel_rows(&all, browser);
+            rows.iter()
+                .map(|r| r["download_id"].as_str().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(seen_by(Some(Browser::Chrome)), ["dl_1"]);
+        assert_eq!(seen_by(Some(Browser::Brave)), ["dl_2"]);
+        assert!(seen_by(Some(Browser::Edge)).is_empty());
+        assert_eq!(seen_by(None), ["dl_3"]);
+    }
+
+    #[test]
     fn the_list_is_capped() {
         let all: Vec<_> = (0..30)
             .map(|i| {
@@ -278,6 +322,6 @@ mod tests {
                 )
             })
             .collect();
-        assert_eq!(panel_rows(&all).len(), MAX_LISTED);
+        assert_eq!(panel_rows(&all, None).len(), MAX_LISTED);
     }
 }

@@ -1,3 +1,4 @@
+use crate::browsers::Browser;
 use crate::ipc::protocol::{
     AddedBy, ChecksumState, DaemonLimits, DownloadStatus, SavedDefaults, WaitReason,
 };
@@ -62,6 +63,10 @@ pub struct SavedDownload {
     /// Who added the download, when it was the browser. Missing from older queue files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_by: Option<AddedBy>,
+    /// Which browser a browser download came from, when rustdm could
+    /// tell. Missing from older queue files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_browser: Option<Browser>,
     /// The title of the page the link came from. Missing from older queue files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_title: Option<String>,
