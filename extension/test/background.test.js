@@ -14,7 +14,10 @@ const state = {
   cancelFails: false,
   downloadFails: false,
   badge: '',
+  activeTab: { id: 5 },
 };
+// The note put on the page last.
+const noteShown = () => log.filter((e) => e[0] === 'script' && !Array.isArray(e[1])).at(-1)?.[1];
 
 const event = (name) => ({
   addListener: (fn) => {
@@ -50,7 +53,7 @@ globalThis.chrome = {
     },
   },
   permissions: { contains: async () => state.granted, onAdded: event('added'), onRemoved: event('removed') },
-  scripting: { getRegisteredContentScripts: async () => [], registerContentScripts: async () => {}, unregisterContentScripts: async () => {} },
+  scripting: { executeScript: async (o) => log.push(['script', o.files ?? o.args[0]]), getRegisteredContentScripts: async () => [], registerContentScripts: async () => {}, unregisterContentScripts: async () => {} },
   storage: {
     local: {
       get: async (defaults) => ({ ...(typeof defaults === 'object' ? defaults : {}), ...store }),
@@ -75,6 +78,7 @@ globalThis.chrome = {
       log.push(['badge', o.text]);
     },
     setBadgeBackgroundColor: async () => {},
+    setTitle: async () => {},
     getBadgeText: async () => state.badge,
   },
   webRequest: { onBeforeRequest: event('post'), onHeadersReceived: event('headers') },
@@ -128,12 +132,12 @@ test('a taken download is sent, cancelled, erased and badged', async () => {
   await run.done();
   const steps = log.map((entry) => entry[0]);
   assert.deepEqual(steps.slice(0, 2), ['native', 'cancel']);
-  assert.ok(steps.includes('erase') && steps.includes('badge'));
+  assert.ok(steps.includes('erase'));
   assert.equal(run.suggested(), 1);
   const native = log.find((entry) => entry[0] === 'native');
   assert.equal(native[2], 'https://example.com/x.zip');
   assert.match(native[3], /"SID"/);
-  assert.ok(log.some((e) => e[0] === 'badge' && e[1] === 'OK'));
+  assert.deepEqual(noteShown(), { title: 'Downloading in rustdm', file: 'x.zip', line: '' });
 });
 
 test('a duplicate counts as handed over', async () => {
@@ -141,6 +145,7 @@ test('a duplicate counts as handed over', async () => {
   const run = offer();
   await run.done();
   assert.ok(log.some((e) => e[0] === 'cancel'));
+  assert.equal(noteShown().title, 'Already in rustdm');
 });
 
 test('a failure leaves the browser download alone and shows the red badge', async () => {
@@ -170,14 +175,14 @@ test('the context menu falls back to the browser when rustdm cannot take the lin
   assert.deepEqual(log.find((e) => e[0] === 'download'), ['download', 'https://example.com/a.zip']);
 });
 
-test('if the browser cannot stop its own copy, nothing is erased and no OK is shown', async () => {
+test('if the browser cannot stop its own copy, nothing is erased and the note says so', async () => {
   state.reply = { id: 1, ok: true, result: { download_id: 'dl_1' } };
   state.cancelFails = true;
   const run = offer();
   await run.done();
   state.cancelFails = false;
   assert.ok(!log.some((e) => e[0] === 'erase'));
-  assert.ok(!log.some((e) => e[0] === 'badge' && e[1] === 'OK'));
+  assert.match(noteShown().title, /so does the browser/);
   assert.ok(log.some((e) => e[0] === 'badge' && e[1] === '!'));
   assert.equal(run.suggested(), 1, 'the browser keeps its download');
   assert.match(store.lastError.message, /twice/);
@@ -207,23 +212,12 @@ test('a browser fallback that fails is reported instead of lost', async () => {
   assert.match(store.lastError.message, /browser could not start/);
 });
 
-test('an OK badge older than 4 s is cleared by the next event, a fresh one is not', async () => {
-  state.badge = 'OK';
-  session.okBadgeShownAt = Date.now() - 1000;
-  await offer({ incognito: true }).done();
-  assert.equal(state.badge, 'OK', 'still fresh');
-
-  session.okBadgeShownAt = Date.now() - 5000;
-  await offer({ incognito: true }).done();
-  assert.equal(state.badge, '');
-  assert.ok(!('okBadgeShownAt' in session));
-});
-
-test('clearing a stale OK never wipes a red badge', async () => {
-  state.badge = '!';
-  session.okBadgeShownAt = Date.now() - 5000;
-  await offer({ incognito: true }).done();
-  assert.equal(state.badge, '!');
+test('"Open rustdm" on a note opens it, for this extension only', async () => {
+  log.length = 0;
+  for (const listen of allListeners.message) listen({ type: 'open_rustdm' }, { id: 'another' }, () => {});
+  assert.deepEqual(log, []);
+  for (const listen of allListeners.message) listen({ type: 'open_rustdm' }, { id: chrome.runtime.id }, () => {});
+  assert.deepEqual(log.map((e) => e[1]), ['open']);
 });
 
 test('the page menu item is created', () => {

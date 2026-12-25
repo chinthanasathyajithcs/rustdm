@@ -220,6 +220,8 @@ pub struct App {
     /// Browser downloads whose "where to save" dialog has opened by itself
     /// once; Enter on the row opens it again.
     pub asked_folders: HashSet<String>,
+    /// Those the window already came forward for.
+    pub came_forward_for: HashSet<String>,
     /// The window should come forward: a browser download waits for the user.
     pub wants_front: bool,
     /// A page the browser's panel asked to find files on, not yet shown.
@@ -274,6 +276,7 @@ impl Default for App {
             page_read: None,
             pages_read: HashSet::new(),
             asked_folders: HashSet::new(),
+            came_forward_for: HashSet::new(),
             wants_front: false,
             page_ask: None,
             table_offset: 0,
@@ -397,25 +400,34 @@ impl App {
         self.ask_where_to_save();
     }
 
-    /// Whether a dialog may open by itself: never over a dialog in use or
-    /// another screen. "Connect your browser" may be covered: the first
-    /// download after connecting is how people try it.
-    fn free_for_a_dialog(&self) -> bool {
-        let in_use = self
-            .dialogs
+    /// Whether a dialog is open that must not be covered. "Connect your
+    /// browser" may be: the first download after connecting is how people try it.
+    fn dialog_in_use(&self) -> bool {
+        self.dialogs
             .iter()
-            .any(|d| !matches!(d, Dialog::Connect(_)));
-        !in_use && self.screen == Screen::Downloads && !self.help_open
+            .any(|d| !matches!(d, Dialog::Connect(_)))
+    }
+
+    /// Whether a dialog may open by itself: never over a dialog in use or
+    /// another screen.
+    fn free_for_a_dialog(&self) -> bool {
+        !self.dialog_in_use() && self.screen == Screen::Downloads && !self.help_open
     }
 
     /// Open the "where to save" dialog for a browser download that waits for
     /// its folder, select it, and ask for the window to come forward. Each
-    /// opens by itself once, and never over a dialog in use or another screen.
+    /// opens by itself once, on the Downloads screen, and never over a dialog
+    /// in use or a setting being typed: the window still comes forward then.
     fn ask_where_to_save(&mut self) {
         let downloads = &self.downloads;
         self.asked_folders
             .retain(|id| downloads.iter().any(|d| &d.id == id));
-        if !self.free_for_a_dialog() {
+        self.came_forward_for
+            .retain(|id| downloads.iter().any(|d| &d.id == id));
+        for d in downloads.iter().filter(|d| waits_for_folder(d)) {
+            self.wants_front |= self.came_forward_for.insert(d.id.clone());
+        }
+        if self.dialog_in_use() || self.help_open || self.settings.is_editing() {
             return;
         }
         let Some(d) = self
@@ -428,8 +440,8 @@ impl App {
         let dialog = SaveDialog::new(d);
         self.asked_folders.insert(d.id.clone());
         self.selected = Some(d.id.clone());
+        self.screen = Screen::Downloads;
         self.dialogs.push(Dialog::Save(Box::new(dialog)));
-        self.wants_front = true;
     }
 
     /// The browser's panel asked for a page's files: open Add already
@@ -1142,6 +1154,34 @@ mod tests {
         app.dialogs.clear();
         app.refresh_downloads(vec![waiting_for_folder("dl_3")]);
         assert_eq!(app.dialogs.len(), 1, "opens once the other closes");
+    }
+
+    #[test]
+    fn a_browser_file_is_asked_about_from_any_screen() {
+        for screen in [Screen::Settings, Screen::Logs] {
+            let mut app = App {
+                screen,
+                ..App::default()
+            };
+            app.refresh_downloads(vec![waiting_for_folder("dl_1")]);
+            assert!(matches!(app.dialogs.last(), Some(Dialog::Save(_))));
+            assert_eq!(app.screen, Screen::Downloads);
+            assert!(app.wants_front);
+        }
+    }
+
+    #[test]
+    fn a_second_browser_file_comes_forward_behind_the_open_dialog() {
+        let mut app = App::default();
+        app.refresh_downloads(vec![waiting_for_folder("dl_1")]);
+        app.wants_front = false;
+        let both = || vec![waiting_for_folder("dl_1"), waiting_for_folder("dl_2")];
+        app.refresh_downloads(both());
+        assert_eq!(app.dialogs.len(), 1);
+        assert!(app.wants_front, "the user just clicked a download");
+        app.wants_front = false;
+        app.refresh_downloads(both());
+        assert!(!app.wants_front, "once for each");
     }
 
     #[test]

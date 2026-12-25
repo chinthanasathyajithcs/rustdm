@@ -4,6 +4,7 @@
 
 import { addCaught, classify, documentKey, fileInfo, tabRecordAfterNavigation } from './lib/catch.js';
 import { buildChooseMessage, buildLookUpMessage, buildStatusMessage, buildVideoMessage } from './lib/contract.js';
+import { takenNote } from './lib/feedback.js';
 import { POLL_MS, flowStep, startFlow } from './lib/flow.js';
 import { openSession, request } from './lib/native.js';
 import { frameAddress, isFeedPage, otherSources, pickSource, refinePage, resolveSource } from './lib/source.js';
@@ -39,11 +40,11 @@ const caughtKey = (tabId) => `${CAUGHT_PREFIX}${tabId}`;
 const newId = () => crypto.randomUUID().replaceAll('-', '').slice(0, 8);
 
 /**
- * @param deps `{chrome, setInterval, clearInterval, now, collectCookies, flashOk, showFailure}`
+ * @param deps `{chrome, setInterval, clearInterval, now, collectCookies, feedback}`
  * @returns `{caughtFor, menuPage, menuBlob}`
  */
 export function installVideo(deps) {
-  const { chrome, now, collectCookies, flashOk, showFailure } = deps;
+  const { chrome, now, collectCookies, feedback } = deps;
   // Taken out of `deps` so they run as plain functions: a browser's timers
   // throw "Illegal invocation" when called as a method of another object.
   const startTimer = deps.setInterval;
@@ -127,7 +128,7 @@ export function installVideo(deps) {
   // Right-click: one message, today's badge feedback.
   async function sendFromMenu(resolved, tab) {
     if (!resolved.ok) {
-      await showFailure(resolved.message ? { ...UNUSABLE, message: resolved.message } : UNUSABLE);
+      await feedback.failed(resolved.message ? { ...UNUSABLE, message: resolved.message } : UNUSABLE);
       return;
     }
     const cookies = await collectCookies([resolved.url, tab.url]);
@@ -136,8 +137,8 @@ export function installVideo(deps) {
       id: menuMessageId++,
     };
     const reply = await request(message, { send: (host, m) => chrome.runtime.sendNativeMessage(host, m) });
-    if (reply.ok || reply.error?.kind === 'duplicate') await flashOk();
-    else await showFailure(reply.error);
+    if (reply.ok || reply.error?.kind === 'duplicate') await feedback.taken(takenNote(reply, { name: tab.title, asks: true }));
+    else await feedback.failed(reply.error);
   }
 
   // Chrome gives `frameUrl` only for a click inside a frame; on the main page
@@ -418,6 +419,7 @@ export function installVideo(deps) {
           break;
         case 'view':
           post(effect.view, resolved.cardTitle, run.others);
+          if (effect.view.phase === 'started') void feedback.count().catch(() => {});
           break;
         case 'stop':
           end(run);

@@ -277,6 +277,7 @@ async fn add_starts_the_daemon_when_none_is_running() {
         )
         .await;
     assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(reply["result"]["choose_folder"], true, "{reply}");
 
     // "Ask where to save" is on as it starts: the file waits for its folder.
     let mut client = env.wait_for_daemon_as_is().await;

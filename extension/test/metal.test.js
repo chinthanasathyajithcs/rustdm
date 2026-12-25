@@ -54,6 +54,10 @@ test('the css uses only palette colours, and no Ember ones', () => {
   for (const old of OLD_EMBER) assert.ok(!metal.css.toLowerCase().includes(old), `${old} is gone`);
 });
 
+test('the note on the page brings no colours of its own', () => {
+  assert.deepEqual(hexes(read('../content/note.js')), []);
+});
+
 test('every palette colour is a custom property', () => {
   for (const [name, value] of Object.entries(PALETTE)) {
     assert.ok(metal.css.includes(`--rdm-${name.toLowerCase().replaceAll('_', '-')}: ${value};`), name);
@@ -102,9 +106,9 @@ test('the panel uses only metal colours, with chrome switches', () => {
 });
 
 test('the toolbar badge is grey when all is well, red for a problem', () => {
-  const background = read('../background.js');
-  assert.match(background, /const OK = '#4d4d4d';/);
-  assert.doesNotMatch(background, /#1a7f37|GREEN/);
+  const feedback = read('../lib/feedback.js');
+  assert.match(feedback, /const OK = '#4d4d4d';/);
+  assert.doesNotMatch(feedback, /#1a7f37|GREEN/);
 });
 
 // The bar is a steel tile; pointing at it slides out ✕ and Download (the

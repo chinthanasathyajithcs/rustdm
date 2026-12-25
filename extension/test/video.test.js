@@ -33,8 +33,11 @@ function install(options = {}) {
       chrome.state.log.push(['cookies', urls]);
       return chrome.state.cookies ?? [];
     },
-    flashOk: async () => chrome.state.log.push(['ok']),
-    showFailure: async (error) => chrome.state.log.push(['failure', error]),
+    feedback: {
+      taken: async (note) => chrome.state.log.push(['taken', note]),
+      failed: async (error) => chrome.state.log.push(['failure', error]),
+      count: async () => chrome.state.log.push(['count']),
+    },
   });
   // Run every interval once, as if POLL_MS passed.
   const tick = async (ms = 500) => {
@@ -156,7 +159,7 @@ test('the page menu sends the frame url with the tab title', async () => {
   assert.equal(add.url, 'https://www.youtube.com/embed/x');
   assert.equal(add.context.title, 'Angel One');
   assert.equal('referer' in add.context, false);
-  assert.ok(chrome.state.log.some((e) => e[0] === 'ok'));
+  assert.match(chrome.state.log.find((e) => e[0] === 'taken')[1].line, /qualities/);
   await video.menuPage({ pageUrl: 'https://blog.example.com/post' }, tab());
   assert.equal(nativeAdds(chrome)[1].url, 'https://blog.example.com/post');
 });
@@ -478,8 +481,7 @@ test('an unexpected error in the card shows a failure instead of looking forever
     clearInterval: () => {},
     now: () => 0,
     collectCookies: async () => [],
-    flashOk: async () => {},
-    showFailure: async () => {},
+    feedback: { taken: async () => {}, failed: async () => {}, count: async () => {} },
   });
   const card = await openCard(chrome);
   await settle();

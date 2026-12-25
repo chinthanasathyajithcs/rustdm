@@ -2,6 +2,7 @@
 //! Only the requests in `HostRequest` reach the daemon; only `add` may start it.
 
 use crate::browsers::files::fingerprint;
+use crate::browsers::Browser;
 use crate::daemon::launch::{daemon_exe_path, spawn_detached};
 use crate::ipc::client::{connect_or_spawn, ClientError, DaemonClient};
 use crate::ipc::protocol::{
@@ -18,7 +19,7 @@ use crate::request_context::RequestContext;
 use crate::video::VideoChoice;
 use serde_json::{json, Map, Value};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -46,21 +47,29 @@ fn require_local(endpoint: IpcEndpoint) -> Result<IpcEndpoint, String> {
     }
 }
 
+/// Who started this host.
+#[derive(Debug, Default)]
+pub struct Caller {
+    /// The browser, when rustdm knows it.
+    pub browser: Option<Browser>,
+    /// The extension's folder, when it is the one that comes with rustdm.
+    pub bundled: Option<PathBuf>,
+}
+
 /// Serve requests until the browser closes the input. Starts `rdmd` from the
-/// folder this program is in when an `add` finds none running. `bundled` is
-/// the extension's folder when the caller is the one that comes with rustdm.
+/// folder this program is in when an `add` finds none running.
 pub async fn run_host<R, W>(
     reader: &mut R,
     writer: &mut W,
     endpoint: &IpcEndpoint,
-    bundled: Option<&Path>,
+    caller: &Caller,
 ) -> io::Result<()>
 where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
     let spawn = || spawn_detached(&daemon_exe_path()?, endpoint);
-    serve(reader, writer, endpoint, spawn, REQUEST_TIMEOUT, bundled).await
+    serve(reader, writer, endpoint, spawn, REQUEST_TIMEOUT, caller).await
 }
 
 /// `run_host` with the way to start the daemon supplied by the caller.
@@ -91,7 +100,8 @@ where
     W: AsyncWrite + Unpin,
     S: Fn() -> io::Result<()>,
 {
-    serve(reader, writer, endpoint, spawn, request_timeout, None).await
+    let caller = Caller::default();
+    serve(reader, writer, endpoint, spawn, request_timeout, &caller).await
 }
 
 async fn serve<R, W, S>(
@@ -100,7 +110,7 @@ async fn serve<R, W, S>(
     endpoint: &IpcEndpoint,
     spawn: S,
     request_timeout: Duration,
-    bundled: Option<&Path>,
+    caller: &Caller,
 ) -> io::Result<()>
 where
     R: AsyncRead + Unpin,
@@ -110,7 +120,7 @@ where
     loop {
         let reply = match read_frame(reader).await {
             Ok(None) => return Ok(()),
-            Ok(Some(bytes)) => answer(&bytes, endpoint, &spawn, request_timeout, bundled).await,
+            Ok(Some(bytes)) => answer(&bytes, endpoint, &spawn, request_timeout, caller).await,
             Err(FrameError::TooLarge(len)) => {
                 // The oversized body is still unread, so the stream cannot be
                 // trusted past this point: say so and stop.
@@ -146,7 +156,7 @@ async fn answer<S: Fn() -> io::Result<()>>(
     endpoint: &IpcEndpoint,
     spawn: &S,
     request_timeout: Duration,
-    bundled: Option<&Path>,
+    caller: &Caller,
 ) -> HostReply {
     let request = match HostRequest::parse(bytes) {
         Ok(request) => request,
@@ -156,7 +166,7 @@ async fn answer<S: Fn() -> io::Result<()>>(
     };
     let id = request.id();
     let limit = time_limit(&request, request_timeout);
-    match tokio::time::timeout(limit, handle(request, endpoint, spawn, bundled)).await {
+    match tokio::time::timeout(limit, handle(request, endpoint, spawn, caller)).await {
         Ok(reply) => reply,
         // Giving up does not undo an `add` the daemon is already acting on: it
         // may still finish after this reply, and the browser then fetches the
@@ -186,10 +196,11 @@ async fn handle<S: Fn() -> io::Result<()>>(
     request: HostRequest,
     endpoint: &IpcEndpoint,
     spawn: &S,
-    bundled: Option<&Path>,
+    caller: &Caller,
 ) -> HostReply {
+    let from = caller.browser;
     match request {
-        HostRequest::Ping { id } => ping(id, endpoint, bundled).await,
+        HostRequest::Ping { id } => ping(id, endpoint, caller.bundled.as_deref()).await,
         HostRequest::Add {
             id,
             url,
@@ -203,6 +214,7 @@ async fn handle<S: Fn() -> io::Result<()>>(
             let params = AddDownloadParams {
                 size_hint: size,
                 parts_page,
+                from_browser: from,
                 ..add_params(
                     &url,
                     filename.as_deref(),
@@ -220,9 +232,9 @@ async fn handle<S: Fn() -> io::Result<()>>(
             download_id,
             choice_id,
         } => choose_quality(id, &download_id, &choice_id, endpoint).await,
-        HostRequest::List { id } => super::panel::list(id, endpoint).await,
-        HostRequest::PauseAll { id } => super::panel::pause_all(id, endpoint, true).await,
-        HostRequest::ResumeAll { id } => super::panel::pause_all(id, endpoint, false).await,
+        HostRequest::List { id } => super::panel::list(id, from, endpoint).await,
+        HostRequest::PauseAll { id } => super::panel::pause_all(id, from, endpoint, true).await,
+        HostRequest::ResumeAll { id } => super::panel::pause_all(id, from, endpoint, false).await,
         HostRequest::Open { id } => super::panel::open(id, endpoint).await,
         HostRequest::PartsNext { id, list, want } => {
             super::panel::parts_next(id, &list, want, endpoint).await
@@ -267,13 +279,12 @@ async fn add<S: Fn() -> io::Result<()>>(
     .await;
     match outcome {
         Ok(summary) => {
+            let mut result = json!({ "download_id": summary.id, "filename": summary.filename });
             if summary.wait_reason == Some(WaitReason::ChooseFolder) {
                 show_dashboard(endpoint).await;
+                result["choose_folder"] = json!(true);
             }
-            HostReply::success(
-                id,
-                json!({ "download_id": summary.id, "filename": summary.filename }),
-            )
+            HostReply::success(id, result)
         }
         Err(e) => {
             let reply = failure_for(id, e);
@@ -290,6 +301,7 @@ async fn show_dashboard(endpoint: &IpcEndpoint) {
         return;
     };
     if client.ping().await.is_ok_and(|p| p.dashboards > 0) {
+        crate::tui::window::let_others_forward();
         return;
     }
     let rdm = std::env::current_exe().map(|exe| exe.with_file_name(RDM_EXE));

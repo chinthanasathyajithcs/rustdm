@@ -35,8 +35,11 @@ async function installStore(options) {
     clearInterval: () => {},
     now: () => 1_000_000,
     collectCookies: async () => [],
-    flashOk: async () => chrome.state.log.push(['ok']),
-    showFailure: async (error) => chrome.state.log.push(['failure', error]),
+    feedback: {
+      taken: async (note) => chrome.state.log.push(['taken', note]),
+      failed: async (error) => chrome.state.log.push(['failure', error]),
+      count: async () => chrome.state.log.push(['count']),
+    },
   });
   await settle();
   return { chrome, video };

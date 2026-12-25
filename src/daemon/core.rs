@@ -109,6 +109,7 @@ struct NewDownload {
     /// The quality asked for, with the text it was asked in.
     quality: Option<(Quality, String)>,
     added_by: Option<AddedBy>,
+    from_browser: Option<crate::browsers::Browser>,
     /// A choice id from a browser lookup (spec 1f).
     wanted_choice: Option<String>,
     /// The link is a page: straight to the video lookup, no link check.
@@ -540,6 +541,7 @@ impl DaemonCore {
                             max_bytes_per_sec,
                             quality,
                             added_by: params.added_by,
+                            from_browser: params.from_browser,
                             wanted_choice: params.choice_id,
                             page: params.page == Some(true),
                             wait,
@@ -683,6 +685,7 @@ impl DaemonCore {
         );
         task.speed_limiter.set_bytes_per_sec(new.max_bytes_per_sec);
         task.added_by = new.added_by;
+        task.from_browser = new.from_browser;
         task.wanted_choice = new.wanted_choice;
         task.lookup_next = new.page;
         if task.added_by == Some(AddedBy::Ai) {

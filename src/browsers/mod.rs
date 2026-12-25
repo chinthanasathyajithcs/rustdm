@@ -9,6 +9,7 @@ pub mod find;
 pub mod seen;
 pub mod store;
 
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// The extension's folder beside rdm, as the Windows setup puts it there.
@@ -17,7 +18,8 @@ const EXTENSION_FOLDER: &str = "extension";
 const PACKAGED_EXTENSION: &str = "/usr/share/rustdm/extension";
 
 /// A browser the extension can be added to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Browser {
     Chrome,
     Edge,
