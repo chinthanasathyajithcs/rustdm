@@ -56,6 +56,8 @@ rustdm works with Claude, Codex, Cursor and Antigravity. Say what you want in yo
   <img src="docs/images/how-ai-apps-work.webp" width="100%" alt="1: you paste links into your AI app and say: Save these 8 lectures in a folder called Week 3. Only the sound. 2: rustdm downloads them, 5 of 8 so far. 3: your AI app tells you all 8 are in Downloads\Week 3, as sound files.">
 </p>
 
+### Does your AI app have to stay open?
+
 You can close your AI app after asking. Start times, stop times and timed speed limits are kept by rustdm. Only requests like "until it's here" or "when it's done" need the app to stay open.
 
 ### You stay in control
