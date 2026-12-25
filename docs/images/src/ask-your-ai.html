@@ -1,15 +1,20 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Your presentation goes first</title><link rel="stylesheet" href="theme.css">
+<html lang="en"><head><meta charset="utf-8"><title>You ask your AI</title><link rel="stylesheet" href="theme.css">
 <!-- Source of docs/images/ask-your-ai.webp and its still, ask-your-ai-still.webp.
-     The river is an internet line of 5 MB/s: 120 MB at 4.5 MB/s take about 27 seconds, while the other download keeps 0.5 MB/s.
-     Your AI does this with rustdm's own tools: download, speed, wait, and speed again.
+     Two scenes, one after the other.
+     1. The files, the version and the size are what `rdm find https://www.audacityteam.org/download/` answered on 26 December 2026.
+     2. The river is an internet line of 5 MB/s: 120 MB at 4.5 MB/s take about 27 seconds, while the other download keeps 0.5 MB/s.
+        Your AI does this with rustdm's own tools: download, speed, wait, and speed again.
      show(t) draws the scene at t seconds; opened in a browser, it plays. -->
 <style>
-.b { height: 796px; padding: 40px 72px 0; }
+.b { position: relative; height: 796px; padding: 40px 72px 0; }
+.scene { position: absolute; left: 72px; right: 72px; top: 257px; }
+.which { position: absolute; right: 76px; top: 52px; display: flex; gap: 8px; }
+.which i { width: 9px; height: 9px; border-radius: 5px; background: var(--silver); }
 .label { font-weight: 600; font-size: 24px; line-height: 1.3; width: max-content; }
 .ask { position: relative; height: 174px; margin-top: 12px; padding: 18px 24px 0; border-radius: 32px; }
-.chip { display: inline-flex; align-items: center; gap: 10px; height: 42px; padding: 0 16px 0 13px; border-radius: 14px; background: rgba(255,255,255,.11); box-shadow: inset 0 0 0 1px rgba(255,255,255,.16); font-weight: 600; font-size: 19px; letter-spacing: -.01em; color: var(--silver); white-space: nowrap; }
-.said { display: block; height: 84px; margin-top: 11px; font-weight: 600; font-size: 32px; line-height: 42px; letter-spacing: -.02em; white-space: pre; }
+.chip { transform-origin: left center; position: absolute; left: 24px; top: 18px; display: inline-flex; align-items: center; gap: 10px; height: 42px; padding: 0 16px 0 13px; border-radius: 14px; background: rgba(255,255,255,.11); box-shadow: inset 0 0 0 1px rgba(255,255,255,.16); font-weight: 600; font-size: 19px; letter-spacing: -.01em; color: var(--silver); white-space: nowrap; }
+.said { position: absolute; left: 24px; top: 71px; height: 84px; font-weight: 600; font-size: 32px; line-height: 42px; letter-spacing: -.02em; white-space: pre; }
 .said i { display: inline-block; width: 3px; height: 34px; margin-left: 4px; vertical-align: -6px; background: var(--white); }
 .send { position: absolute; right: 20px; bottom: 20px; width: 56px; height: 56px; border-radius: 18px; background: var(--silver-fill); color: var(--on-silver); display: grid; place-items: center; }
 .line { position: relative; height: 284px; margin-top: 24px; padding: 16px 20px 0; }
@@ -30,17 +35,49 @@ strong { font-weight: 700; font-size: 34px; line-height: 1.26; letter-spacing: -
 .file > .ring { position: absolute; inset: -1.5px; border-radius: 20px; }
 .file p { display: flex; margin: 0 0 14px; font: 700 22px/1.3 Inter, sans-serif; letter-spacing: -.02em; }
 .file p span { margin-left: auto; font: 600 19px/1.4 Inter, sans-serif; letter-spacing: 0; color: var(--silver); font-variant-numeric: tabular-nums; }
-.end { display: flex; align-items: center; justify-content: space-between; margin-top: 18px; }
+.pick { height: 302px; margin-top: 24px; padding: 16px 20px 0; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; grid-auto-flow: column; grid-template-rows: repeat(6, 30px); gap: 5px 14px; margin-top: 12px; }
+.entry { position: relative; display: flex; align-items: center; justify-content: space-between; padding: 0 14px; border-radius: 10px; background: rgba(255,255,255,.055); font: 500 17px/1 var(--mono); letter-spacing: -.01em; white-space: nowrap; }
+.entry > span { font: 500 17px/1 Inter, sans-serif; letter-spacing: 0; color: var(--detail); }
+.entry .ring { position: absolute; inset: -3px; border-radius: 12px; }
+.entry > b, .entry > span { position: relative; }
+.entry > b { font-weight: 500; }
+.entry > .mine { font-weight: 600; color: transparent; }
+.steps { display: grid; grid-template-columns: 484px minmax(0, 1fr); gap: 16px; margin-top: 16px; }
+.step { position: relative; display: flex; align-items: center; gap: 16px; height: 78px; padding: 0 22px 0 16px; }
+.step strong { font-size: 27px; }
+.step .right { font-size: 20px; }
+.step > .ring { position: absolute; inset: -1.5px; border-radius: 20px; }
+.step > :not(.ring) { z-index: 1; }
+.bar { width: 118px; margin-left: auto; }
+.bar + .right { margin-left: 0; width: 88px; text-align: right; }
+.end { height: 62px; margin-top: 18px; }
 .done { display: inline-flex; align-items: center; gap: 13px; height: 62px; padding: 0 26px 0 22px; border-radius: 20px 20px 20px 6px; background: var(--silver-fill); color: var(--on-silver); font-weight: 600; font-size: 26px; letter-spacing: -.01em; }
-.mark { display: flex; align-items: center; gap: 14px; font-weight: 800; font-size: 32px; letter-spacing: -.04em; }
+.mark { position: absolute; right: 72px; top: 698px; display: flex; align-items: center; gap: 14px; font-weight: 800; font-size: 32px; letter-spacing: -.04em; }
 </style></head><body>
 <div class="b air">
   <div class="label ai-text">You ask your AI</div>
+  <div class="which"><i id="w0"></i><i id="w1"></i></div>
   <div class="ask ai">
-    <span class="chip"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3.2-3.2a4.5 4.5 0 0 0-6.4-6.4L12 5.6M14 10a4.5 4.5 0 0 0-6.4 0l-3.2 3.2a4.5 4.5 0 0 0 6.4 6.4L12 18.4"/></svg>drive.example/presentation.zip</span>
+    <span class="chip" id="chip"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3.2-3.2a4.5 4.5 0 0 0-6.4-6.4L12 5.6M14 10a4.5 4.5 0 0 0-6.4 0l-3.2 3.2a4.5 4.5 0 0 0 6.4 6.4L12 18.4"/></svg><span id="link"></span></span>
     <span class="said" id="said"></span>
     <span class="send" id="send"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4M5 11l7-7 7 7"/></svg></span>
   </div>
+  <div class="scene" id="scene0">
+    <div class="card pick" id="pick">
+      <div class="head">
+        <span class="dot" id="dot1"><i class="spin"></i><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg><i class="full"></i><svg class="tick" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.200" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.500l4.500 4.500L19 7"/></svg></span>
+        <strong id="title"></strong><span class="right">41 files · newest: 4.0.2</span>
+      </div>
+      <div class="grid" id="grid"></div>
+    </div>
+    <div class="steps">
+      <div class="card step" id="get"><i class="ring ai"></i><span class="dot" id="dot2"><i class="spin"></i><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg><i class="full"></i><svg class="tick" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.200" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.500l4.500 4.500L19 7"/></svg></span><strong>Downloads it</strong><span class="track bar"><b id="fill" style="background:var(--ai);background-size:118px 100%"></b></span><span class="right" id="size"></span></div>
+      <div class="card step" id="check"><i class="ring ai"></i><span class="dot" id="dot3"><i class="spin"></i><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7.5 2.800v5.700c0 4.600-3.100 8-7.500 9.500-4.400-1.500-7.500-4.900-7.500-9.500V5.800z"/></svg><i class="full"></i><svg class="tick" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.200" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.500l4.500 4.500L19 7"/></svg></span><strong>Checks it</strong><span class="right"><span id="scan">no viruses found</span></span></div>
+    </div>
+    <div class="end"><span class="done" id="done1"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.500l4.500 4.500L19 7"/></svg>Done. The Audacity setup is in your Downloads.</span></div>
+  </div>
+  <div class="scene" id="scene1">
   <div class="card line" id="line">
     <div class="head">
       <span class="dot" id="dot"><i class="spin"></i><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17V7m0 0L1.500 9.500M4 7l2.500 2.500M11 7h11M11 12h8M11 17h5"/></svg><i class="full"></i><svg class="tick" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.200" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.500l4.500 4.500L19 7"/></svg></span>
@@ -58,22 +95,28 @@ strong { font-weight: 700; font-size: 34px; line-height: 1.26; letter-spacing: -
     <div class="card file" id="a"><i class="ring ai"></i><p>Your presentation<span id="na"></span></p><div class="track"><b id="fa" style="background:var(--ai);background-size:514px 100%"></b></div></div>
     <div class="card file" id="b"><p>Game download<span id="nb"></span></p><div class="track"><b id="fb"></b></div></div>
   </div>
-  <div class="end"><span class="done" id="done"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.500l4.500 4.500L19 7"/></svg>Your presentation is here. The game is back at full speed.</span>
-    <span class="mark"><img src="../../../assets/icon/rustdm.svg" width="56" height="56" alt="">rustdm</span></div>
+  <div class="end"><span class="done" id="done"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.500l4.500 4.500L19 7"/></svg>Your presentation is here. The game is back at full speed.</span></div>
+  </div>
+  <span class="mark"><img src="../../../assets/icon/rustdm.svg" width="56" height="56" alt="">rustdm</span>
 </div>
 <script>
-const SAID = "I need my presentation first.\nSlow down the game download until it's here.";
+const SAID = ["I want to record my voice.\nGet me Audacity, and check it for viruses.", "I need my presentation first.\nSlow down the game download until it's here."];
+const LINKS = ['audacityteam.org/download', 'drive.example/presentation.zip'];
+const FILES = [['audacity-linux-4.0.2-x86_64.AppImage', 'for Linux'], ['audacity-linux-4.0.2-aarch64.AppImage', 'for Linux'], ['audacity-macOS-4.0.2-arm64.dmg', 'for Mac'], ['audacity-macOS-4.0.2-universal.dmg', 'for Mac'], ['audacity-macOS-4.0.2-x86_64.dmg', 'for Mac'], ['audacity-sources-4.0.2.tar.xz', 'source code'],
+  ['audacity-win-4.0.2-arm64.7z', 'for ARM PCs'], ['audacity-win-4.0.2-arm64.msi', 'for ARM PCs'], ['audacity-win-4.0.2-x86_64.7z', 'without a setup'], ['audacity-win-4.0.2-x86_64.msi', 'for your PC'], ['audacity-win-4.0.1-x86_64.msi', 'older version'], ['… and 30 more', '']];
+/** The right file, and its size in MB. */
+const MINE = 9, MSI = 49.8;
 /** MB/s of the whole line, and what the other download keeps meanwhile; MB of the wanted file. */
 const LINE = 5, KEPT = .5, SIZE = 120;
 const WIDTH = 1093, HEIGHT = 180;
 /** Where on the river the wanted file starts and ends. */
 const FROM = .2, TO = .8, BEND = .055;
-/** The loop's length; six seconds is one turn of the ring, so it closes. */
-const LOOP = 12;
-/** The picture starts on the finished scene, so its first frame says it all. */
-const START = 9.9;
+/** A scene's length, and the loop's; six seconds is one turn of the ring, so it closes. */
+const SCENE = 12, LOOP = 2 * SCENE;
+/** The picture starts on a finished scene, so its first frame says it all. */
+const START = SCENE + 9.9;
 /** Where something new appears: render.mjs starts a fresh, full picture there. */
-const CUTS = [0, 2.2, 2.8, 4, 5.2, 6.4, 7.5, 8.6];
+const CUTS = [0, 2.2, 2.8, 3.8, 5, 5.9, 6.8, 7.7, 9.4, 10.6, ...[0, 2.2, 2.8, 4, 5.2, 6.4, 7.5, 8.6].map((t) => SCENE + t)];
 const $ = (id) => document.getElementById(id);
 const clamp = (v) => Math.min(1, Math.max(0, v));
 /** How far `t` is from `a` to `b`, gathering speed and settling. */
@@ -94,15 +137,45 @@ const WHOLE = area(1);
 /** "5 MB/s" or "4.5 MB/s". */
 const speed = (value) => `${Number(value.toFixed(1))} MB/s`;
 const enter = (node, k, dy = 14) => { node.style.opacity = k; node.style.transform = `translateY(${(1 - k) * dy}px)`; };
-function show(seconds) {
-  const t = ((seconds % LOOP) + LOOP) % LOOP;
-  document.documentElement.style.setProperty('--turn', `${215 + t * 60}deg`);
-  // Short and even: a slow fade on black changes too little per frame, and WebP then leaves traces of it.
-  const out = 1 - clamp((t - 11.5) / .3);
-  $('said').textContent = SAID.slice(0, Math.round(clamp((t - .25) / 1.6) * SAID.length));
-  $('said').style.opacity = out;
-  if (t < 2.1) $('said').append(document.createElement('i'));
-  $('send').style.transform = `scale(${1 - .1 * Math.sin(Math.PI * clamp((t - 2) / .35))})`;
+/** A round sign: turning while it works, ticked when done (0 to 1). */
+function mark(id, done) {
+  const dot = $(id);
+  dot.querySelector('.spin').style.opacity = 1 - done;
+  for (const node of [dot.querySelector('.full'), dot.querySelector('.tick')]) { node.style.opacity = done; node.style.transform = `scale(${.6 + .4 * done})`; }
+}
+$('grid').innerHTML = FILES.map(([name, why], i) => `<div class="entry">${i === MINE ? '<i class="ring ai"></i>' : ''}<b>${name}</b><span class="${i === MINE ? 'mine ai-text' : ''}">${why}</span></div>`).join('');
+const entries = [...document.querySelectorAll('.entry')];
+
+/** Scene 1: the newest version, and the right file of it. */
+function findsIt(t, out) {
+  enter($('pick'), go(t, 2.2, 2.8) * out);
+  const chosen = go(t, 5, 5.5);
+  $('title').textContent = t < 5 ? 'Finds the newest version' : 'Picks the right file for your PC';
+  mark('dot1', chosen);
+  entries.forEach((entry, i) => {
+    const name = go(t, 2.6 + i * .06, 3.1 + i * .06), why = go(t, 3.8 + i * .06, 4.2 + i * .06), mine = i === MINE;
+    entry.querySelector('b').style.opacity = name * (mine ? 1 : 1 - .52 * why);
+    entry.querySelector('span').style.opacity = mine ? chosen : .8 * why;
+    if (!mine) return;
+    const ring = entry.querySelector('.ring');
+    ring.style.opacity = chosen;
+    ring.style.setProperty('--glow', 1 - .75 * go(t, 5.5, 6) + .75 * go(t, 9.1, 9.6));
+  });
+  enter($('get'), go(t, 5.5, 6) * out);
+  const got = go(t, 5.9, 7.7), checked = go(t, 9.1, 9.4);
+  $('fill').style.width = `${got * 100}%`;
+  $('size').textContent = `${(got * MSI).toFixed(1)} MB`;
+  mark('dot2', go(t, 7.7, 8));
+  $('get').querySelector('.ring').style.opacity = 1 - go(t, 7.6, 8);
+  enter($('check'), go(t, 7.7, 8.2) * out);
+  $('scan').style.opacity = go(t, 8.8, 9.1);
+  mark('dot3', checked);
+  $('check').querySelector('.ring').style.opacity = 1 - checked;
+  enter($('done1'), go(t, 9.4, 9.9) * out);
+}
+
+/** Scene 2: one file goes first. */
+function goesFirst(t, out) {
   enter($('line'), go(t, 2.2, 2.8) * out);
   const x = clamp((t - 2.7) / 5.9);
   $('clip').setAttribute('width', x * WIDTH);
@@ -110,8 +183,7 @@ function show(seconds) {
   $('edge').style.opacity = x > 0 && x < 1 ? 1 : 0;
   $('t1').style.opacity = go(x, .14, .18); $('t2').style.opacity = go(x, .64, .7); $('t3').style.opacity = go(x, .97, 1);
   const got = area(x) / WHOLE, mine = share(x) * LINE, here = go(x, TO - .01, TO + .03);
-  $('dot').querySelector('.spin').style.opacity = 1 - here;
-  for (const node of [$('dot').querySelector('.full'), $('dot').querySelector('.tick')]) { node.style.opacity = here; node.style.transform = `scale(${.6 + .4 * here})`; }
+  mark('dot', here);
   enter($('a'), go(t, 3.7, 4.1) * out);
   enter($('b'), go(t, 2.4, 2.9) * out);
   $('a').querySelector('.ring').style.opacity = 1 - here;
@@ -120,6 +192,26 @@ function show(seconds) {
   $('fb').style.width = `${41 + 2 * x}%`;
   $('nb').textContent = `${Math.floor(41 + 2 * x)}% · ${speed(LINE - mine)}`;
   enter($('done'), go(t, 8.6, 9.1) * out);
+}
+
+const SCENES = [findsIt, goesFirst];
+function show(seconds) {
+  const whole = ((seconds % LOOP) + LOOP) % LOOP;
+  const scene = Math.floor(whole / SCENE), t = whole % SCENE;
+  document.documentElement.style.setProperty('--turn', `${215 + whole * 60}deg`);
+  // Short and even: a slow fade on black changes too little per frame, and WebP then leaves traces of it.
+  const out = 1 - clamp((t - 11.5) / .3);
+  SCENES.forEach((_, i) => { $(`scene${i}`).style.display = i === scene ? 'block' : 'none'; $(`w${i}`).style.cssText = i === scene ? 'width: 26px' : 'opacity: .35'; });
+  // The link is pasted first, then the words are typed.
+  const pasted = go(t, .15, .4);
+  $('link').textContent = LINKS[scene];
+  $('chip').style.opacity = pasted * out;
+  $('chip').style.transform = `scale(${.9 + .1 * pasted})`;
+  $('said').textContent = SAID[scene].slice(0, Math.round(clamp((t - .65) / 1.35) * SAID[scene].length));
+  $('said').style.opacity = out;
+  if (t < 2.1) $('said').append(document.createElement('i'));
+  $('send').style.transform = `scale(${1 - .1 * Math.sin(Math.PI * clamp((t - 2) / .35))})`;
+  SCENES[scene](t, out);
 }
 window.LOOP = LOOP; window.START = START; window.CUTS = CUTS; window.show = show;
 if (!new URLSearchParams(location.search).has('still')) requestAnimationFrame(function play(now) { show(START + now / 1000); requestAnimationFrame(play); }); else show(START);
