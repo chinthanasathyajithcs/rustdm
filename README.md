@@ -36,7 +36,7 @@ rustdm splits big files across up to 16 connections and picks up where it left o
 <p align="center">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/ask-your-ai-still.webp">
-    <img src="docs/images/ask-your-ai.webp" width="100%" alt="You ask your AI: I need my presentation first. Slow down the game download until it's here. Your internet of 5 MB/s makes room: the game download drops to 0.5 MB/s while your presentation takes almost all of it, and then the game gets full speed again. Your AI answers: Your presentation is here. The game is back at full speed.">
+    <img src="docs/images/ask-your-ai.webp" width="100%" alt="Two things you can ask your AI, one after the other. First, you paste Audacity's download page and say: I want to record my voice. Get me Audacity, and check it for viruses. It finds the newest version among 41 files, picks the right file for your PC, downloads it and checks it: no viruses found. Second, you paste a link and say: I need my presentation first. Slow down the game download until it's here. The game download drops to 0.5 MB/s while your presentation takes almost all of your internet, and then the game gets full speed again.">
   </picture>
 </p>
 

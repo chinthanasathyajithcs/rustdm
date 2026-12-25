@@ -12,7 +12,7 @@ import { promisify } from 'node:util';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = join(HERE, '..');
 const FPS = 20;
-const PAGES_AT_ONCE = 8;
+const PAGES_AT_ONCE = 16;
 const QUALITY = '88';
 const MOVING_QUALITY = '92';
 
