@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Your presentation goes first</title><link rel="stylesheet" href="theme.css">
+<!-- Source of docs/images/ask-your-ai.webp and its still, ask-your-ai-still.webp.
+     The river is an internet line of 5 MB/s: 120 MB at 4.5 MB/s take about 27 seconds, while the other download keeps 0.5 MB/s.
+     Your AI does this with rustdm's own tools: download, speed, wait, and speed again.
+     show(t) draws the scene at t seconds; opened in a browser, it plays. -->
+<style>
+.b { height: 796px; padding: 40px 72px 0; }
+.label { font-weight: 600; font-size: 24px; line-height: 1.3; width: max-content; }
+.ask { position: relative; height: 174px; margin-top: 12px; padding: 18px 24px 0; border-radius: 32px; }
+.chip { display: inline-flex; align-items: center; gap: 10px; height: 42px; padding: 0 16px 0 13px; border-radius: 14px; background: rgba(255,255,255,.11); box-shadow: inset 0 0 0 1px rgba(255,255,255,.16); font-weight: 600; font-size: 19px; letter-spacing: -.01em; color: var(--silver); white-space: nowrap; }
+.said { display: block; height: 84px; margin-top: 11px; font-weight: 600; font-size: 32px; line-height: 42px; letter-spacing: -.02em; white-space: pre; }
+.said i { display: inline-block; width: 3px; height: 34px; margin-left: 4px; vertical-align: -6px; background: var(--white); }
+.send { position: absolute; right: 20px; bottom: 20px; width: 56px; height: 56px; border-radius: 18px; background: var(--silver-fill); color: var(--on-silver); display: grid; place-items: center; }
+.line { position: relative; height: 284px; margin-top: 24px; padding: 16px 20px 0; }
+.head { display: flex; align-items: center; gap: 18px; height: 52px; }
+.dot { position: relative; flex: none; width: 46px; height: 46px; border-radius: 50%; background: var(--raised); color: var(--white); display: grid; place-items: center; }
+.dot svg, .dot .full { grid-area: 1 / 1; }
+.dot .tick { color: var(--on-silver); }
+.dot .full { width: 46px; height: 46px; border-radius: 50%; background: var(--white); }
+.dot .spin { position: absolute; inset: -3px; border-radius: 50%; background: conic-gradient(from calc(var(--turn, 0deg) * 4), transparent 25%, #ffbfdc, #d6bdff, #b4d0ff); -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px)); mask: radial-gradient(closest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px)); }
+strong { font-weight: 700; font-size: 34px; line-height: 1.26; letter-spacing: -.02em; white-space: nowrap; }
+.right { margin-left: auto; font-size: 21px; color: var(--detail); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.river { position: absolute; left: 20px; top: 84px; width: 1093px; height: 180px; border-radius: 12px; background: rgba(0, 0, 1, .5); box-shadow: var(--track-shadow); overflow: hidden; }
+.river text { font: 700 23px Inter, sans-serif; letter-spacing: -.02em; }
+.river tspan { font-weight: 500; font-size: 18.5px; letter-spacing: -.005em; }
+.files { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; }
+.file { position: relative; height: 96px; padding: 17px 22px 0; }
+.file > :not(.ring) { position: relative; z-index: 1; }
+.file > .ring { position: absolute; inset: -1.5px; border-radius: 20px; }
+.file p { display: flex; margin: 0 0 14px; font: 700 22px/1.3 Inter, sans-serif; letter-spacing: -.02em; }
+.file p span { margin-left: auto; font: 600 19px/1.4 Inter, sans-serif; letter-spacing: 0; color: var(--silver); font-variant-numeric: tabular-nums; }
+.end { display: flex; align-items: center; justify-content: space-between; margin-top: 18px; }
+.done { display: inline-flex; align-items: center; gap: 13px; height: 62px; padding: 0 26px 0 22px; border-radius: 20px 20px 20px 6px; background: var(--silver-fill); color: var(--on-silver); font-weight: 600; font-size: 26px; letter-spacing: -.01em; }
+.mark { display: flex; align-items: center; gap: 14px; font-weight: 800; font-size: 32px; letter-spacing: -.04em; }
+</style></head><body>
+<div class="b air">
+  <div class="label ai-text">You ask your AI</div>
+  <div class="ask ai">
+    <span class="chip"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3.2-3.2a4.5 4.5 0 0 0-6.4-6.4L12 5.6M14 10a4.5 4.5 0 0 0-6.4 0l-3.2 3.2a4.5 4.5 0 0 0 6.4 6.4L12 18.4"/></svg>drive.example/presentation.zip</span>
+    <span class="said" id="said"></span>
+    <span class="send" id="send"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4M5 11l7-7 7 7"/></svg></span>
+  </div>
+  <div class="card line" id="line">
+    <div class="head">
+      <span class="dot" id="dot"><i class="spin"></i><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17V7m0 0L1.500 9.500M4 7l2.500 2.500M11 7h11M11 12h8M11 17h5"/></svg><i class="full"></i><svg class="tick" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.200" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.500l4.500 4.500L19 7"/></svg></span>
+      <strong>Your presentation goes first</strong><span class="right">Your internet · 5 MB/s</span>
+    </div>
+    <svg class="river" viewBox="0 0 1093 180"><defs>
+      <linearGradient id="ai" x1="0" x2="1" y1="0" y2="0"><stop stop-color="#ffbfdc"/><stop offset=".36" stop-color="#d6bdff"/><stop offset=".68" stop-color="#b4d0ff"/><stop offset="1" stop-color="#ffe7c2"/></linearGradient>
+      <linearGradient id="silver" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#e9eaec"/><stop offset="1" stop-color="#9a9ca1"/></linearGradient>
+      <clipPath id="now"><rect id="clip" height="180"/></clipPath></defs>
+      <g clip-path="url(#now)"><path id="other" fill="url(#silver)"/><path id="mine" fill="url(#ai)"/><g id="flow" fill="none" stroke="#fff" stroke-width="1.500"></g></g>
+      <rect id="edge" width="3" height="180" fill="#fff"/>
+      <g fill="#111"><text id="t1" x="22" y="98">Game download<tspan x="22" dy="34">full speed</tspan></text><text id="t2" x="546" y="94" text-anchor="middle">Your presentation<tspan x="546" dy="33">takes almost all of it</tspan></text><text id="t3" x="902" y="98">Game download<tspan x="902" dy="34">full speed again</tspan></text></g></svg>
+  </div>
+  <div class="files">
+    <div class="card file" id="a"><i class="ring ai"></i><p>Your presentation<span id="na"></span></p><div class="track"><b id="fa" style="background:var(--ai);background-size:514px 100%"></b></div></div>
+    <div class="card file" id="b"><p>Game download<span id="nb"></span></p><div class="track"><b id="fb"></b></div></div>
+  </div>
+  <div class="end"><span class="done" id="done"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.500l4.500 4.500L19 7"/></svg>Your presentation is here. The game is back at full speed.</span>
+    <span class="mark"><img src="../../../assets/icon/rustdm.svg" width="56" height="56" alt="">rustdm</span></div>
+</div>
+<script>
+const SAID = "I need my presentation first.\nSlow down the game download until it's here.";
+/** MB/s of the whole line, and what the other download keeps meanwhile; MB of the wanted file. */
+const LINE = 5, KEPT = .5, SIZE = 120;
+const WIDTH = 1093, HEIGHT = 180;
+/** Where on the river the wanted file starts and ends. */
+const FROM = .2, TO = .8, BEND = .055;
+/** The loop's length; six seconds is one turn of the ring, so it closes. */
+const LOOP = 12;
+/** The picture starts on the finished scene, so its first frame says it all. */
+const START = 9.9;
+/** Where something new appears: render.mjs starts a fresh, full picture there. */
+const CUTS = [0, 2.2, 2.8, 4, 5.2, 6.4, 7.5, 8.6];
+const $ = (id) => document.getElementById(id);
+const clamp = (v) => Math.min(1, Math.max(0, v));
+/** How far `t` is from `a` to `b`, gathering speed and settling. */
+const go = (t, a, b) => { const x = clamp((t - a) / (b - a)); return x * x * x * (x * (6 * x - 15) + 10); };
+/** The share of the line the wanted file has at `x` (0 to 1) along the river. */
+const share = (x) => (go(x, FROM, FROM + BEND) - go(x, TO - BEND, TO)) * (1 - KEPT / LINE);
+const steps = Array.from({ length: 221 }, (_, i) => i / 220);
+const bank = steps.map((x) => `${(x * WIDTH).toFixed(1)} ${(share(x) * HEIGHT).toFixed(1)}`).join('L');
+$('mine').setAttribute('d', `M0 0L${bank}L${WIDTH} 0z`);
+$('other').setAttribute('d', `M0 ${HEIGHT}L${bank}L${WIDTH} ${HEIGHT}z`);
+// Thin lines that follow the banks, so it reads as something that flows.
+for (const part of [.2, .4, .6, .8]) {
+  const along = (y) => `M${steps.map((x) => `${(x * WIDTH).toFixed(1)} ${y(share(x)).toFixed(1)}`).join('L')}`;
+  $('flow').innerHTML += `<path opacity=".5" d="${along((s) => s * HEIGHT * part)}"/><path opacity=".32" d="${along((s) => HEIGHT * (s + (1 - s) * part))}"/>`;
+}
+const area = (upTo) => steps.reduce((sum, x) => sum + (x <= upTo ? share(x) : 0), 0);
+const WHOLE = area(1);
+/** "5 MB/s" or "4.5 MB/s". */
+const speed = (value) => `${Number(value.toFixed(1))} MB/s`;
+const enter = (node, k, dy = 14) => { node.style.opacity = k; node.style.transform = `translateY(${(1 - k) * dy}px)`; };
+function show(seconds) {
+  const t = ((seconds % LOOP) + LOOP) % LOOP;
+  document.documentElement.style.setProperty('--turn', `${215 + t * 60}deg`);
+  // Short and even: a slow fade on black changes too little per frame, and WebP then leaves traces of it.
+  const out = 1 - clamp((t - 11.5) / .3);
+  $('said').textContent = SAID.slice(0, Math.round(clamp((t - .25) / 1.6) * SAID.length));
+  $('said').style.opacity = out;
+  if (t < 2.1) $('said').append(document.createElement('i'));
+  $('send').style.transform = `scale(${1 - .1 * Math.sin(Math.PI * clamp((t - 2) / .35))})`;
+  enter($('line'), go(t, 2.2, 2.8) * out);
+  const x = clamp((t - 2.7) / 5.9);
+  $('clip').setAttribute('width', x * WIDTH);
+  $('edge').setAttribute('x', x * WIDTH - 1.5);
+  $('edge').style.opacity = x > 0 && x < 1 ? 1 : 0;
+  $('t1').style.opacity = go(x, .14, .18); $('t2').style.opacity = go(x, .64, .7); $('t3').style.opacity = go(x, .97, 1);
+  const got = area(x) / WHOLE, mine = share(x) * LINE, here = go(x, TO - .01, TO + .03);
+  $('dot').querySelector('.spin').style.opacity = 1 - here;
+  for (const node of [$('dot').querySelector('.full'), $('dot').querySelector('.tick')]) { node.style.opacity = here; node.style.transform = `scale(${.6 + .4 * here})`; }
+  enter($('a'), go(t, 3.7, 4.1) * out);
+  enter($('b'), go(t, 2.4, 2.9) * out);
+  $('a').querySelector('.ring').style.opacity = 1 - here;
+  $('fa').style.width = `${got * 100}%`;
+  $('na').textContent = got >= .999 ? `${SIZE} MB · done` : `${Math.floor(got * 100)}% · ${speed(mine)}`;
+  $('fb').style.width = `${41 + 2 * x}%`;
+  $('nb').textContent = `${Math.floor(41 + 2 * x)}% · ${speed(LINE - mine)}`;
+  enter($('done'), go(t, 8.6, 9.1) * out);
+}
+window.LOOP = LOOP; window.START = START; window.CUTS = CUTS; window.show = show;
+if (!new URLSearchParams(location.search).has('still')) requestAnimationFrame(function play(now) { show(START + now / 1000); requestAnimationFrame(play); }); else show(START);
+</script></body></html>
