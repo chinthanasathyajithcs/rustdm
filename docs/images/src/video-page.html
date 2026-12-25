@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>The quiet valley</title>
+<!-- The right page in browser.html, with the extension's own video button and card. -->
+<style>
+@import url("theme.css");
+body { padding: 20px 24px; background: #fff; color: #1b1c1d; font: 500 14px/1.4 Inter, sans-serif; }
+video { display: block; width: 412px; height: 320px; border-radius: 10px; background: #111; object-fit: cover; }
+</style></head><body>
+<video src="scene.webm" autoplay loop muted playsinline></video>
+<script>
+// What rustdm answers for a video with three qualities, as lib/flow.js hands it to the card.
+const CHOICES = [
+  { id: '2160', label: '2160p', container: 'MP4', size_bytes: 2040109466, height: 2160 },
+  { id: '1080', label: '1080p', container: 'MP4', size_bytes: 673185792, height: 1080 },
+  { id: 'audio', label: 'Audio only', container: 'M4A', size_bytes: 23068672 },
+];
+const TITLE = 'The quiet valley', SECONDS = 1448;
+globalThis.chrome = {
+  runtime: {
+    id: 'rustdm',
+    sendMessage: () => Promise.resolve({ title: TITLE, duration_secs: SECONDS, choices: CHOICES, default: 0 }),
+    connect: () => {
+      const heard = [];
+      return {
+        onMessage: { addListener: (f) => heard.push(f) }, onDisconnect: { addListener() {} }, disconnect() {},
+        postMessage: (m) => m.type === 'open' && setTimeout(() => heard.forEach((f) => f({ type: 'view', view: { phase: 'choosing', title: TITLE, durationSecs: SECONDS, choices: CHOICES, defaultIndex: 0, others: [] } })), 30),
+      };
+    },
+  },
+  storage: { local: { get: (d) => Promise.resolve(d) }, onChanged: { addListener() {} } },
+};
+</script>
+<script src="../../../extension/content/metal.css.js"></script>
+<!-- The extension uses the system's font; the pictures use Inter, so they come out the same on every computer. -->
+<script>rdmMetal = { ...rdmMetal, css: rdmMetal.css.replace('system-ui', 'Inter') };</script>
+<script src="../../../extension/content/hover-logic.js"></script><script src="../../../extension/content/hover.js"></script>
+</body></html>

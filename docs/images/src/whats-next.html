@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>What's next</title><link rel="stylesheet" href="theme.css">
+<!-- Source of docs/images/whats-next.webp. The three drawings are sketches of plans, not screens that exist. -->
+<style>
+.b { padding: 48px 56px 40px; }
+.cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+.card { overflow: hidden; }
+.card > svg { width: 100%; height: 214px; background: radial-gradient(ellipse 70% 90% at 50% 20%, #2b2c2f, rgba(19, 20, 22, 0) 100%); }
+.words { padding: 4px 28px 28px; }
+strong { display: block; font-weight: 700; font-size: 32px; line-height: 1.16; letter-spacing: -.022em; white-space: nowrap; }
+.words p { margin: 9px 0 0; font-size: 21px; line-height: 1.38; letter-spacing: -.005em; color: var(--silver); }
+.then { margin: 28px 4px 0; text-align: center; font-size: 22px; line-height: 1.4; color: var(--detail); }
+.then b { font-weight: 600; color: var(--white); }
+</style></head><body>
+<div class="b">
+  <svg width="0" height="0" style="position:absolute"><defs>
+    <linearGradient id="m" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff"/><stop offset=".46" stop-color="#dcdde0"/><stop offset=".54" stop-color="#b7b9be"/><stop offset="1" stop-color="#f0f1f2"/></linearGradient>
+    <linearGradient id="p" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#232427"/><stop offset="1" stop-color="#0c0c0e"/></linearGradient>
+    <radialGradient id="h"><stop stop-color="#fff" stop-opacity=".3"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient></defs></svg>
+  <div class="cards">
+    <div class="card"><svg viewBox="0 0 376 214">
+      <rect x="54" y="34" width="268" height="164" rx="14" fill="url(#p)" stroke="#d2d2d3" stroke-opacity=".45" stroke-width="1.500"/>
+      <path d="M54.700 60h266.600" stroke="#d2d2d3" stroke-opacity=".25"/><g stroke="#a3a4a5" stroke-width="1.400" stroke-linecap="round" fill="none"><path d="M262 47h8M283 43h8v8h-8zM303 43l8 8M311 43l-8 8"/></g>
+      <rect x="68" y="43" width="38" height="8" rx="4" fill="#c3c5ca"/>
+      <g fill="#c3c5ca"><rect x="70" y="75" width="86" height="7" rx="3.500"/><rect x="70" y="97" width="64" height="7" rx="3.500" opacity=".65"/><rect x="70" y="119" width="76" height="7" rx="3.500" opacity=".65"/></g>
+      <g fill="#050506"><rect x="176" y="74" width="130" height="10" rx="4"/><rect x="176" y="96" width="130" height="10" rx="4"/><rect x="176" y="118" width="130" height="10" rx="4"/></g>
+      <g fill="url(#m)"><rect x="176" y="74" width="92" height="10" rx="4"/><rect x="176" y="96" width="130" height="10" rx="4"/><rect x="176" y="118" width="40" height="10" rx="4"/></g>
+      <path d="M70 143h236" stroke="#d2d2d3" stroke-opacity=".18"/>
+      <g id="map"></g></svg>
+      <div class="words"><strong>A desktop window</strong><p>Your downloads and their pieces, in a real window.</p></div></div>
+    <div class="card"><svg viewBox="0 0 376 214">
+      <g transform="translate(0 -12)"><rect x="54" y="46" width="268" height="164" rx="14" fill="#e7e8e9"/><path d="M66 74a9 9 0 0 1 9-9h66a9 9 0 0 1 9 9v13H66z" fill="#fff"/><path d="M54 87H322V196a14 14 0 0 1-14 14H68a14 14 0 0 1-14-14z" fill="#fff"/>
+      <rect x="80" y="73" width="50" height="7" rx="3.500" fill="#85888d"/><rect x="74" y="110" width="92" height="11" rx="5" fill="#262728"/><rect x="74" y="130" width="62" height="8" rx="4" fill="#b9bbc0"/>
+      <g opacity=".5"><rect x="74" y="168" width="76" height="11" rx="5" fill="#262728"/><rect x="74" y="187" width="52" height="8" rx="4" fill="#b9bbc0"/></g>
+      <rect x="208" y="104" width="100" height="38" rx="11" fill="#262728"/><text x="258" y="129" text-anchor="middle" fill="#fff" font-family="Inter" font-size="16.500" font-weight="600">Download</text>
+      <g transform="translate(190 154)"><rect width="154" height="46" rx="12" fill="url(#p)" stroke="#d2d2d3" stroke-opacity=".5" stroke-width="1.300"/><image href="../../../assets/icon/rustdm.svg" x="9" y="9" width="28" height="28"/><rect x="47" y="14" width="88" height="7" rx="3.500" fill="#fff"/><rect x="47" y="27" width="58" height="6" rx="3" fill="#a3a4a5"/></g>
+      <path d="M284 131v17l4.200-4 2.800 6.200 3-1.300-2.800-6.100h5.800z" fill="#111" stroke="#fff" stroke-width="1.500" stroke-linejoin="round"/></g></svg>
+      <div class="words"><strong>Firefox</strong><p>rustdm catches your downloads and videos there too.</p></div></div>
+    <div class="card"><svg viewBox="0 0 376 214"><circle cx="188" cy="116" r="100" fill="url(#h)"/><g id="peers"></g>
+      <rect x="152" y="80" width="72" height="72" rx="20" fill="url(#m)"/><path d="M188 97v29M176 115l12 12 12-12M172 138h32" fill="none" stroke="#111" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <div class="words"><strong>Torrents</strong><p>Magnet links and .torrent files, in the same list.</p></div></div>
+  </div>
+  <p class="then">And after that: <b>playlists and subtitles</b>, and a resume that <b>keeps half-finished pieces</b> too.</p>
+</div>
+<script>
+const SVG = 'http://www.w3.org/2000/svg';
+const add = (parent, tag, attrs) => { const node = document.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v); document.getElementById(parent).append(node); };
+// The pieces of the chosen download: whole ones, and those still missing.
+const MAP = '111011110111001110110111001101100100';
+[...MAP].forEach((bit, i) => add('map', 'rect', { x: 70 + (i % 18) * 13.200, y: 156 + Math.floor(i / 18) * 15, width: 10.800, height: 11, rx: 2, fill: bit === '1' ? '#dcdde0' : '#2e2f32' }));
+// Other people's computers, each sending a piece.
+const PEERS = [[52, 62, 9], [40, 128, 7], [72, 184, 10], [122, 40, 6], [196, 30, 8], [268, 44, 7], [326, 78, 10], [338, 146, 7], [288, 190, 9], [172, 196, 6]];
+PEERS.forEach(([x, y, r], i) => {
+  const dx = 188 - x, dy = 116 - y, far = Math.hypot(dx, dy), end = (far - 50) / far, at = .3 + (i * 7 % 5) / 11;
+  add('peers', 'path', { d: `M${x} ${y}L${x + dx * end} ${y + dy * end}`, stroke: '#acadae', 'stroke-opacity': .4, 'stroke-width': 1.300 });
+  add('peers', 'path', { d: `M${x + dx * end * at} ${y + dy * end * at}L${x + dx * end * (at + .2)} ${y + dy * end * (at + .2)}`, stroke: '#fff', 'stroke-width': 3, 'stroke-linecap': 'round' });
+  add('peers', 'circle', { cx: x, cy: y, r, fill: i % 3 ? '#c3c5ca' : '#fff' });
+});
+</script></body></html>

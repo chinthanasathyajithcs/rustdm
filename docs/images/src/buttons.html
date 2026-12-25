@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Buttons</title><link rel="stylesheet" href="theme.css">
+<!-- Source of docs/images/buttons/*.png: the links near the top of the README. -->
+<style>
+body { display: flex; gap: 20px; padding: 20px; }
+.button { display: inline-flex; align-items: center; gap: 11px; height: 52px; padding: 0 22px 0 18px; box-sizing: border-box; border-radius: 15px; font: 600 19px/1 Inter, sans-serif; letter-spacing: -.012em; white-space: nowrap; -webkit-font-smoothing: antialiased; }
+.silver { background: var(--metal); color: var(--on-silver); box-shadow: inset 0 0 0 1px rgba(17, 17, 17, .28), inset 0 2px 0 rgba(255, 255, 255, .9); }
+.dark { background: linear-gradient(180deg, #2a2b2e, #131416); color: var(--white); box-shadow: inset 0 0 0 1.5px rgba(210, 210, 211, .34); }
+</style></head><body>
+<span class="button silver" id="windows"><svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor"><path d="M2 2h9.500v9.500H2zM12.500 2H22v9.500h-9.500zM2 12.500h9.500V22H2zM12.500 12.500H22V22h-9.500z"/></svg>Download for Windows</span>
+<span class="button dark" id="linux"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.500" y="4" width="19" height="16" rx="3"/><path d="m7 9 3 3-3 3M13 15h4"/></svg>Download for Linux</span>
+<span class="button dark" id="browser"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.500"/><circle cx="12" cy="12" r="3.800"/><path d="M12 8.200h8.700M8.700 13.900 4.400 6.400M15.300 13.900 11 21.400"/></svg>Get the browser extension</span>
+</body></html>

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Your browser and your videos</title><link rel="stylesheet" href="theme.css">
+<!-- Source of docs/images/browser.webp. The two web pages are made up; the note and the video button on them are the
+     extension's own (extension/content), run in the frames below. render.mjs points at the video and presses its button. -->
+<style>
+.b { height: 590px; }
+.half { position: absolute; top: 46px; width: 552px; }
+.half .headline { font-size: 36px; line-height: 1.18; }
+.window { position: absolute; top: 112px; width: 552px; height: 480px; border-radius: 16px 16px 0 0; overflow: hidden; background: #e7e8e9; box-shadow: 0 30px 80px rgba(0,0,0,.65), 0 0 0 1px rgba(255,255,255,.18); }
+.bar { display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 14px 0 16px; color: #696a6b; font: 500 17px/1 Inter, sans-serif; }
+.url { flex: 1; height: 34px; border-radius: 17px; background: #fff; display: flex; align-items: center; padding: 0 16px; }
+.tool { position: relative; width: 28px; height: 28px; } .tool img { width: 28px; height: 28px; }
+.tool b { position: absolute; right: -7px; bottom: -6px; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 5px; background: #111; color: #fff; font: 700 11px/16px Inter, sans-serif; text-align: center; }
+iframe { border: 0; width: 460px; height: 357px; transform: scale(1.2); transform-origin: 0 0; background: #fff; }
+.arrow { position: absolute; width: 26px; height: 26px; filter: drop-shadow(0 2px 3px rgba(0,0,0,.45)); }
+</style></head><body>
+<div class="b">
+  <div class="half" style="left:72px"><h2 class="headline">Click it in your browser.<br><b>rustdm takes it from there.</b></h2>
+    <div class="window"><div class="bar"><span class="url">school.example/papers</span><span class="tool"><img src="../../../assets/icon/rustdm.svg" alt=""><b>1</b></span></div><iframe src="browser-page.html" title="A page with downloads"></iframe></div></div>
+  <div class="half" style="left:656px"><h2 class="headline">A video worth keeping?<br><b>In 4K, or only the sound.</b></h2>
+    <div class="window"><div class="bar"><span class="url">talks.example/the-quiet-valley</span><span class="tool"><img src="../../../assets/icon/rustdm.svg" alt=""></span></div><iframe src="video-page.html" title="A page with a video" id="video"></iframe></div></div>
+  <svg class="arrow" style="left:548px;top:432px" viewBox="0 0 24 24"><path d="M5 2.500v17l4.300-4.200 2.900 6.400 2.900-1.300-2.900-6.300h6z" fill="#111" stroke="#fff" stroke-width="1.400" stroke-linejoin="round"/></svg>
+  <svg class="arrow" style="left:912px;top:414px" viewBox="0 0 24 24"><path d="M5 2.500v17l4.300-4.200 2.900 6.400 2.900-1.300-2.900-6.300h6z" fill="#111" stroke="#fff" stroke-width="1.400" stroke-linejoin="round"/></svg>
+</div></body></html>

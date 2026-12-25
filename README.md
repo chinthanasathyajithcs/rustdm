@@ -1,80 +1,159 @@
 <p align="center">
-  <img src="docs/images/banner.png" width="100%" alt="rustdm: up to 16 connections, about 20 MB of memory, written in Rust. Claude, Codex, Cursor and Antigravity can handle your downloads: just paste the link.">
+  <img src="docs/images/banner.webp" width="100%" alt="rustdm: up to 16 connections, about 20 MB of memory, written in Rust. Claude, Codex, Cursor and Antigravity can handle your downloads: just paste the link.">
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/platform-Windows%20%C2%B7%20Linux-0f3a5f?style=flat-square&labelColor=081634" alt="Platform: Windows and Linux">
-  <img src="https://img.shields.io/badge/written%20in-Rust-0f3a5f?style=flat-square&labelColor=081634" alt="Written in Rust">
-  <img src="https://img.shields.io/badge/MCP-server%20built%20in-0f3a5f?style=flat-square&labelColor=081634" alt="MCP server built in">
-  <img src="https://img.shields.io/badge/license-GPL--3.0-0f3a5f?style=flat-square&labelColor=081634" alt="License: GPL-3.0">
-</p>
-
-<p align="center">
-  <a href="#what-it-does"><b>Features</b></a> ·
-  <a href="#let-your-ai-apps-download"><b>AI apps</b></a> ·
-  <a href="#install"><b>Install</b></a> ·
-  <a href="#using-it"><b>Using it</b></a> ·
-  <a href="#roadmap"><b>Roadmap</b></a> ·
-  <a href="#build-from-source"><b>Build</b></a>
+  <img src="https://img.shields.io/badge/platform-Windows%20%C2%B7%20Linux-c9cbd0?style=flat-square&labelColor=232427" alt="Platform: Windows and Linux">
+  <img src="https://img.shields.io/badge/written%20in-Rust-c9cbd0?style=flat-square&labelColor=232427" alt="Written in Rust">
+  <img src="https://img.shields.io/badge/MCP-server%20built%20in-d6bdff?style=flat-square&labelColor=232427" alt="MCP server built in">
+  <img src="https://img.shields.io/badge/license-GPL--3.0-c9cbd0?style=flat-square&labelColor=232427" alt="License: GPL-3.0">
 </p>
 
 <h3 align="center">A fast, lightweight download manager, built for you and your AI.</h3>
 
 <p align="center">
-Written in Rust, rustdm splits large files across up to 16 connections and picks up where it left off when your network drops. Its built-in MCP server is what sets it apart. Paste a link, or several, into your AI app and the downloads land in rustdm, where you can watch, pause or cancel them like any other. You decide what an AI may download, how, and where it's allowed to save.
+rustdm splits big files across up to 16 connections and picks up where it left off when your network drops. It catches your browser's downloads and saves videos in the quality you pick. And you can just ask your AI: it finds the right file, downloads it with rustdm, and checks it.
 </p>
-
-<p align="center"><sub>Free, open source, and no tracking.</sub></p>
 
 <p align="center">
-  <img src="docs/images/dashboard.png" width="92%" alt="The rustdm dashboard: a list of downloads with their progress, and the selected download's segment map and connections">
+  <a href="https://github.com/chinthanasathyajithcs/rustdm/releases"><img src="docs/images/buttons/windows.png" height="42" alt="Download for Windows"></a>&nbsp;
+  <a href="https://github.com/chinthanasathyajithcs/rustdm/releases"><img src="docs/images/buttons/linux.png" height="42" alt="Download for Linux"></a>&nbsp;
+  <a href="https://chromewebstore.google.com/detail/hdfgdanbfiphfhnblakaenlbfedipepc"><img src="docs/images/buttons/browser.png" height="42" alt="Get the browser extension"></a>
 </p>
 
-## What it does
-
-<table>
-<tr>
-<td width="50%" valign="top"><img src="docs/images/icons/fast.png" width="40"><br><b>Fast</b><br>Up to 16 connections per file. A connection that finishes takes over half of the slowest one's part, so the line stays busy to the end.</td>
-<td width="50%" valign="top"><img src="docs/images/icons/resume.png" width="40"><br><b>Picks up where it left off</b><br>After a pause, a crash, a lost network or a restart. Slow connections are reopened and busy servers retried politely.</td>
-</tr>
-<tr>
-<td valign="top"><img src="docs/images/icons/ai.png" width="40"><br><b>AI apps download for you</b><br>Claude, Codex, Cursor and Antigravity can start, watch, pause and cancel downloads through rustdm's MCP server.</td>
-<td valign="top"><img src="docs/images/icons/browser.png" width="40"><br><b>Catches browser downloads</b><br>Chrome and Edge hand downloads over with their cookies, so files behind a sign-in work. rustdm asks where to save.</td>
-</tr>
-<tr>
-<td valign="top"><img src="docs/images/icons/video.png" width="40"><br><b>Videos</b><br>A button on a playing video offers its qualities. HLS and DASH streams are joined into one file.</td>
-<td valign="top"><img src="docs/images/icons/queue.png" width="40"><br><b>A queue in the background</b><br>Downloads keep going when the window closes. Set how many run at once, cap the speed, sort files by type.</td>
-</tr>
-<tr>
-<td valign="top"><img src="docs/images/icons/tray.png" width="40"><br><b>Tray icon and notifications</b><br>See what is downloading, pause or resume everything, and get a notification when a download finishes or fails.</td>
-<td valign="top"><img src="docs/images/icons/update.png" width="40"><br><b>Stays up to date</b><br>A daily check for a new version. <code>rdm update</code> installs it and <code>rdm update --undo</code> goes back.</td>
-</tr>
-</table>
-
-## Let your AI apps download
+<p align="center"><sub>Free and open source · No account, no ads, no tracking</sub></p>
 
 <p align="center">
-  <img src="docs/images/how-ai-apps-work.png" width="100%" alt="1: ask your AI app to download 12 PDFs into a new folder called Rust course. 2: rustdm downloads them. 3: your AI app tells you all 12 are in Downloads\Rust course.">
+  <a href="#just-ask-your-ai"><b>Your AI</b></a> ·
+  <a href="#fast-and-picks-up-where-it-left-off"><b>Speed</b></a> ·
+  <a href="#from-your-browser"><b>Browser and videos</b></a> ·
+  <a href="#download-while-you-sleep"><b>While you sleep</b></a> ·
+  <a href="#install"><b>Install</b></a> ·
+  <a href="#using-it"><b>Using it</b></a> ·
+  <a href="#whats-next"><b>What's next</b></a>
 </p>
 
-Run `rdm mcp install` once (the setup can do it for you), restart your AI app, and ask it to download a link. Your AI app gets rustdm's speed and resume, and you keep control:
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/ask-your-ai-still.webp">
+    <img src="docs/images/ask-your-ai.webp" width="100%" alt="You ask your AI: I need my presentation first. Slow down the game download until it's here. Your internet of 5 MB/s makes room: the game download drops to 0.5 MB/s while your presentation takes almost all of it, and then the game gets full speed again. Your AI answers: Your presentation is here. The game is back at full speed.">
+  </picture>
+</p>
 
-- An AI app sees only the downloads it started, and never uses your browser's sign-ins.
-- It asks you first before saving anywhere outside your download folder.
-- Turn on **Ask before AI downloads** in Settings to OK every AI download yourself.
+## Just ask your AI
+
+rustdm works with Claude, Codex, Cursor and Antigravity. Say what you want in your own words:
+
+| You say | What happens |
+|---|---|
+| "I need Python on this PC." | It opens Python's download page, picks the newest one for your system, and downloads it. If the site publishes a SHA-256, the file is checked against it. |
+| "Get every part of this, and unpack it." | All the parts land in one folder and are unpacked together. If one is missing from the page, you hear which. `.rar` and `.7z` need 7-Zip on your computer. |
+| "What's behind this link?" | The file's name and size, or a video's length and qualities, before anything is downloaded. |
+| "How long till the big one is done?" | How far it is, how fast it goes, and the time left. |
+| "This link expired. Here's a new one." | The download goes on from where it stopped. |
+
+<p align="center">
+  <img src="docs/images/how-ai-apps-work.webp" width="100%" alt="1: you paste links into your AI app and say: Save these 8 lectures in a folder called Week 3. Only the sound. 2: rustdm downloads them, 5 of 8 so far. 3: your AI app tells you all 8 are in Downloads\Week 3, as sound files.">
+</p>
+
+You can close your AI app after asking. Start times, stop times and timed speed limits are kept by rustdm. Only requests like "until it's here" or "when it's done" need the app to stay open.
+
+### You stay in control
+
+- Your AI sees only the downloads it started, and never uses your browser's sign-ins.
+- It needs your OK before it saves anywhere outside your download folder.
+- Turn on **Ask before AI downloads** in Settings to OK every one yourself.
 - The **Logs** screen shows what each app did, and when.
+- A virus scan happens when you ask for it, and only reports. Nothing is moved or deleted.
 
-If Claude Desktop shows no install window, or you use another AI app, connect it by hand: the `ai-apps` folder inside the install folder has the Claude Desktop extension (`rustdm.mcpb`), a ready `mcp.json` for apps that read `mcpServers`, and the steps. The dashboard opens it under **Settings → Other AI apps**, and `rdm mcp files` says where it is.
+### Connect your AI
 
-Give your AI app a download page and rustdm lists the files on it before anything is downloaded: numbered parts grouped, a missing part named, ads and link shorteners left out, and a "Download" button page looked behind. Parts that only your browser can open (a file host's button or browser check) open there as tabs, a few at a time: you press each site's download button and rustdm catches every part into one folder. `rdm find <page>` shows the same list in a terminal.
+The Windows setup can do it for you. Or run this once, and restart your AI app:
+
+```text
+rdm mcp install
+```
+
+<details>
+<summary>Connect another AI app by hand</summary>
+<br>
+
+If Claude Desktop shows no install window, or you use another AI app, open **Settings → Other AI apps** in rustdm (or run `rdm mcp files`). The `ai-apps` folder it shows has the Claude Desktop extension (`rustdm.mcpb`), a ready `mcp.json` for apps that read `mcpServers`, and the steps.
+</details>
+
+<details>
+<summary>Pages with many parts, and files behind a button</summary>
+<br>
+
+Give your AI a download page and rustdm lists the files on it before anything is downloaded: numbered parts are grouped, a missing part is named, and ads and link shorteners are left out.
+
+Some parts open only in your browser, behind a file host's button or a browser check. They open there as tabs, a few at a time. You press each site's download button, and rustdm catches every part into one folder.
+
+`rdm find <page>` shows the same list in a terminal.
+</details>
+
+## Fast, and picks up where it left off
+
+<p align="center">
+  <img src="docs/images/speed.webp" width="100%" alt="One file, filled from up to 16 places at once: a 12 GB file as its pieces, 65% of them done, with 16 connections at work in different places.">
+</p>
+
+A connection that finishes early takes over half of what the slowest one has left. After a pause, a crash, a lost network or a restart, the download goes on from where it was. New downloads open 8 connections; you can set 1 to 16.
+
+## From your browser
+
+<p align="center">
+  <img src="docs/images/browser.webp" width="100%" alt="Left: you click a file on a web page, and a note says Downloading in rustdm. Right: rustdm's Download button on a playing video offers 2160p (4K), 1080p and audio only, with their sizes.">
+</p>
+
+The extension for Chrome, Edge, Brave and Vivaldi hands your downloads to rustdm together with your cookies for that site, so files behind a sign-in work too. On a playing video, its button shows the qualities and their sizes before you pick one.
+
+## All your downloads in one place
+
+<p align="center">
+  <img src="docs/images/dashboard.webp" width="94%" alt="The rustdm dashboard: seven downloads with their progress, size, speed and time left, and below them the selected download's pieces and its 16 connections">
+</p>
+
+The dashboard runs in a terminal window, with the keyboard or the mouse. Close it, and your downloads keep going in the background.
+
+## Download while you sleep
+
+<p align="center">
+  <img src="docs/images/while-you-sleep.webp" width="100%" alt="A 62 GB file, downloaded while you slept. 22:40: you tell your AI to start it at midnight and stop at 6, because your internet is free then. 0:00: it starts by itself. 4:06: the server is busy; it waits a little and asks again. 6:00: it stops by itself with 71% on your disk. Nothing is downloaded by day. 22:15: you say, same again tonight. 2:27: Downloaded.">
+</p>
+
+Some internet plans are cheaper or free at night. Tell your AI the hours, or set them yourself. rustdm downloads only between them, as long as the PC is on and awake:
+
+```text
+rdm schedule dl_3 --start 00:00 --pause 06:00
+```
+
+<details>
+<summary><b>Everything else it does, in one list</b></summary>
+<br>
+
+- **Queue:** set how many downloads run at once, and which come first.
+- **Speed:** cap everything together, or one download alone.
+- **Schedule:** start or pause a download by itself, at a time you set.
+- **Folders:** pick where each browser download goes, or have files sorted into Video, Music, Documents, Compressed and Programs.
+- **Network trouble:** slow connections are reopened, and busy servers are asked again politely. If the network stays away for minutes, the download stops, and **Resume** goes on from there.
+- **Videos:** the quality you pick, or only the sound. Streams that come in pieces (HLS and DASH) are joined into one file.
+- **Tray icon:** see what is downloading, pause or resume everything, and get a notification when a download finishes or fails.
+- **Browsers:** turn catching off for any site, or pause it for a while.
+- **Updates:** rustdm looks for a new version once a day. On Windows, `rdm update` installs it and `rdm update --undo` goes back.
+</details>
 
 ## Install
 
 ### Windows
 
-1. Download `rustdm-setup-<version>.exe` from the [Releases](https://github.com/chinthanasathyajithcs/rustdm/releases) page and run it. It asks whether to install for everyone on this PC (into Program Files, with one administrator prompt) or just for you (no administrator rights needed).
+1. Download `rustdm-setup-<version>.exe` from the [Releases](https://github.com/chinthanasathyajithcs/rustdm/releases) page and run it. Install it just for you (no administrator rights needed) or for everyone on this PC.
 2. Pick what it sets up: shortcuts, the connection to Chrome and Edge, the AI apps it finds, and starting rustdm in the background.
-3. To catch browser downloads, open rustdm. **Connect your browser** finds Chrome, Edge, Brave and Vivaldi, opens the [rustdm extension](https://chromewebstore.google.com/detail/hdfgdanbfiphfhnblakaenlbfedipepc) in the Chrome Web Store for you to add, and says when the browser is connected. Chrome and Edge also offer it by themselves the next time they start. The full version, with the video button on YouTube, comes with rustdm and is added by hand from the same window. It is always there under **Settings → Browsers**.
+3. To catch browser downloads, open rustdm. **Connect your browser** finds Chrome, Edge, Brave and Vivaldi, opens the [rustdm extension](https://chromewebstore.google.com/detail/hdfgdanbfiphfhnblakaenlbfedipepc) in the Chrome Web Store for you to add, and says when the browser is connected. It is always there under **Settings → Browsers**.
+
+> **The setup isn't signed yet**, so Windows may warn you before it runs: choose **More info**, then **Run anyway**. To check your copy first, compare `Get-FileHash rustdm-setup-<version>.exe` in PowerShell with the `.sha256` file beside it on the Releases page.
+
+The full version of the extension, with the video button on YouTube, comes with rustdm and is added by hand from the same **Connect your browser** window.
 
 To remove rustdm, uninstall it from Windows' **Apps** settings. It asks whether to delete your queue and settings in `%LOCALAPPDATA%\rustdm` too; the files you downloaded always stay.
 
@@ -86,13 +165,13 @@ To remove rustdm, uninstall it from Windows' **Apps** settings. It asks whether 
    sudo dnf install ./rustdm-<version>.x86_64.rpm    # Fedora
    ```
 2. The package connects rustdm to Chrome, Chromium and Edge. To catch browser downloads, open rustdm and follow **Connect your browser**, or find it later under **Settings → Browsers**.
-3. Run `rdm mcp install` to set up your AI apps.
+3. Run `rdm mcp install` to connect your AI apps.
 
-rustdm starts in the background when you log in, with a tray icon on desktops that show one (KDE, Xfce, Cinnamon, and GNOME with the AppIndicator extension). Open the dashboard from your app menu; it runs in a terminal. To remove rustdm, run `sudo apt remove rustdm` or `sudo dnf remove rustdm`; your queue and settings stay in `~/.local/state/rustdm` until you delete them.
+rustdm starts in the background when you log in, with a tray icon on desktops that show one (KDE, Xfce, Cinnamon, and GNOME with the AppIndicator extension). Open the dashboard from your app menu. To remove rustdm, run `sudo apt remove rustdm` or `sudo dnf remove rustdm`; your queue and settings stay in `~/.local/state/rustdm` until you delete them.
 
 ## Using it
 
-Double-click **rustdm** to open the dashboard. It works with the keyboard and the mouse.
+Open **rustdm** from its shortcut or your app menu.
 
 | Key | Does |
 |---|---|
@@ -107,34 +186,32 @@ Everything is also a command, for scripts:
 ```text
 rdm add https://example.com/big.iso --dir D:\ISOs
 rdm list
+rdm speed dl_3 1M
 rdm limits --max-active 2 --max-speed 5M
-rdm mcp install
-rdm update --check
+rdm find https://www.python.org/downloads/
 ```
 
 `rdm <command> --help` explains each one.
 
-**Privacy.** rustdm talks only to the servers you download from, to GitHub (a daily update check and the video helper tools), and to your browser and AI apps on your own computer. See the [extension's privacy policy](PRIVACY.md).
-
-## Roadmap
-
-| | What's coming |
-|---|---|
-| <img src="https://img.shields.io/badge/next-5eead4?style=flat-square" alt="Next"> | **First release, v0.1**: the Windows setup and the Linux packages on the Releases page |
-| <img src="https://img.shields.io/badge/next-5eead4?style=flat-square" alt="Next"> | **A desktop window** with the list, details and piece map; the terminal dashboard stays |
-| <img src="https://img.shields.io/badge/next-5eead4?style=flat-square" alt="Next"> | **Firefox** extension |
-| <img src="https://img.shields.io/badge/later-67e8f9?style=flat-square" alt="Later"> | **Torrents**: magnet links and `.torrent` files |
-| <img src="https://img.shields.io/badge/later-67e8f9?style=flat-square" alt="Later"> | **More video**: playlists and channels, subtitles and thumbnails, picking a dubbed sound track |
-| <img src="https://img.shields.io/badge/later-67e8f9?style=flat-square" alt="Later"> | **Smarter resume**: keep half-finished pieces across a pause |
-| <img src="https://img.shields.io/badge/not%20planned-3a4a5f?style=flat-square" alt="Not planned"> | DRM-protected video (Netflix, Spotify and the like), live streams, FTP |
-
 <details>
-<summary><b>More pictures</b></summary>
+<summary>A browser download that asks where to save</summary>
 <br>
 <p align="center">
-  <img src="docs/images/where-to-save.png" width="92%" alt="A browser download waits while rustdm asks where to save it">
+  <img src="docs/images/save-this-download.webp" width="86%" alt="The Save this download window: the file's name, the folder with a Browse button, a Don't ask again box, and the buttons Start, Later and Cancel">
 </p>
 </details>
+
+## Privacy
+
+rustdm talks only to the servers you download from, to GitHub (a daily update check and the video helper tools), and to your browser and AI apps on your own computer. The extension has its own [privacy policy](PRIVACY.md).
+
+## What's next
+
+<p align="center">
+  <img src="docs/images/whats-next.webp" width="100%" alt="A desktop window: your downloads and their pieces, in a real window. Firefox: rustdm catches your downloads and videos there too. Torrents: magnet links and .torrent files, in the same list. And after that: playlists and subtitles, and a resume that keeps half-finished pieces too.">
+</p>
+
+Want something else? [Tell me what you'd use it for](https://github.com/chinthanasathyajithcs/rustdm/issues/new).
 
 ## Build from source
 
@@ -145,7 +222,7 @@ cargo build --release          # rdm (the whole program) in target/release
 cargo test --features testing  # the whole test suite, against local test servers
 ```
 
-The Windows setup file is built with [Inno Setup 6](https://jrsoftware.org/isinfo.php): `iscc /DAppVersion=0.1.0 installer\rustdm.iss`. The extension's tests run with `node --test "extension/test/*.test.js"`.
+The Windows setup file is built with [Inno Setup 6](https://jrsoftware.org/isinfo.php): `iscc /DAppVersion=0.1.0 installer\rustdm.iss`. The extension's tests run with `node --test "extension/test/*.test.js"`. The pictures on this page are drawn from `docs/images/src`.
 
 ## License
 

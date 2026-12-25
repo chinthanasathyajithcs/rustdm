@@ -1,0 +1,41 @@
+/* The look of the README pictures: black and silver; colour only where the AI
+   is at work. Every picture is 1280 wide and rendered at 2x by render.mjs. */
+@import url("https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..800&family=JetBrains+Mono:wght@500;700&display=block");
+
+:root {
+  --background: #0a0b0c; --raised: #232427;
+  --white: #ffffff; --silver: #c3c5ca; --detail: #b9bbc0; --dim: #a3a4a5; --on-silver: #111111;
+  --line: rgba(255, 255, 255, .2); --line-card: rgba(210, 210, 211, .24);
+  --ai: linear-gradient(100deg, #ffbfdc, #d6bdff 36%, #b4d0ff 68%, #ffe7c2);
+  --ring: conic-gradient(from var(--turn, 215deg), #ffbfdc, #d6bdff, #b4d0ff, #fff6e6, #ffe0b8, #ffbfdc);
+  --chrome: linear-gradient(180deg, #ffffff 18%, #dddedf 44%, #8a8b8c 53%, #d2d3d4 62%, #f8f8f8 84%);
+  --metal: linear-gradient(180deg, #ffffff, #dcdde0 46%, #b7b9be 54%, #f0f1f2);
+  --silver-fill: linear-gradient(180deg, #ffffff, #c9cbd0);
+  --card: linear-gradient(180deg, rgba(28, 28, 29, .95), rgba(14, 14, 15, .95));
+  --panel: linear-gradient(180deg, #17181a, #0c0c0e);
+  --spot: radial-gradient(ellipse 70% 80% at 50% 34%, #2b2c2f, #131416 48%, #050506 82%);
+  --card-shadow: 0 27px 73px rgba(3, 3, 4, .6), inset 0 1px 0 rgba(255, 255, 255, .1);
+  --track-shadow: inset 0 2px 5px rgba(0, 0, 1, .6), 0 1px 0 rgba(255, 255, 255, .09);
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+}
+html, body { margin: 0; background: transparent; }
+.b, .b * { box-sizing: border-box; }
+.b { position: relative; width: 1280px; overflow: hidden; isolation: isolate; border-radius: 28px;
+  background: var(--spot); color: var(--white); font: 500 22px/1.3 Inter, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+.air { background:
+  radial-gradient(ellipse 34% 40% at 22% 74%, rgba(255, 150, 200, .30), transparent),
+  radial-gradient(ellipse 36% 44% at 50% 92%, rgba(176, 140, 255, .34), transparent),
+  radial-gradient(ellipse 34% 42% at 80% 70%, rgba(130, 180, 255, .28), transparent),
+  radial-gradient(ellipse 22% 26% at 66% 98%, rgba(255, 214, 160, .20), transparent), var(--background); }
+.card { background: var(--card); border: 1.5px solid var(--line-card); border-radius: 20px; box-shadow: var(--card-shadow); }
+.headline { margin: 0; font-weight: 700; font-size: 52px; line-height: 1.12; letter-spacing: -.025em; color: var(--silver); }
+.headline b { font-weight: inherit; color: var(--white); }
+.ai-text { background: var(--ai); -webkit-background-clip: text; background-clip: text; color: transparent; }
+/* The AI ring: a turning border, and the same ring blurred behind it. */
+.ai { position: relative; isolation: isolate; border-color: transparent; background: none; box-shadow: none; }
+.ai::before { content: ""; position: absolute; inset: -6px; z-index: -2; border-radius: inherit; background: var(--ring); filter: blur(19px); opacity: calc(.62 * var(--glow, 1)); }
+.ai::after { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; border: 2px solid transparent; background: var(--panel) padding-box, var(--ring) border-box; }
+.track { position: relative; height: 14px; border-radius: 6px; background: var(--background); box-shadow: var(--track-shadow); overflow: hidden; }
+.track > b { position: absolute; left: 0; top: 0; bottom: 0; border-radius: inherit; background: var(--metal); }
+.mono { font-family: var(--mono); letter-spacing: -.01em; }
+svg { display: block; }
