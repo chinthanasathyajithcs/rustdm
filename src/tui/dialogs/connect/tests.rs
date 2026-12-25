@@ -349,3 +349,64 @@ fn it_fits_small_windows_and_keeps_its_keys() {
         }
     }
 }
+
+fn finding(ok: bool, text: &str, advice: Option<&str>) -> Finding {
+    Finding {
+        ok,
+        text: text.to_string(),
+        advice: advice.map(str::to_string),
+    }
+}
+
+#[test]
+fn a_check_says_what_works_and_what_to_do() {
+    let mut d = dialog();
+    press(&mut d, KeyCode::Down);
+    let check = DialogResult::Submit(Action::Browser(BrowserRequest::Check(Browser::Edge)));
+    assert_eq!(press(&mut d, KeyCode::Char('c')), check);
+    let findings = vec![
+        finding(true, "Edge knows where rustdm is", None),
+        finding(false, "rustdm is not running", Some("Open it again.")),
+    ];
+    d.checked(Browser::Edge, findings);
+    let text = draw(&d);
+    assert!(text.contains("✓  Edge knows where rustdm is"), "{text}");
+    assert!(text.contains("✗  rustdm is not running"), "{text}");
+    assert!(text.contains("Open it again."), "{text}");
+    assert!(
+        text.contains("never heard from an extension in Edge"),
+        "{text}"
+    );
+    assert_eq!(press(&mut d, KeyCode::Char('c')), check);
+    assert_eq!(press(&mut d, KeyCode::Enter), connect(Browser::Edge));
+
+    // The extension's part is live: a click in the browser is seen here.
+    d.update(&[row(Browser::Edge, Some(NOW))], NOW);
+    let text = draw(&d);
+    assert!(
+        text.contains("from the store was last active just now"),
+        "{text}"
+    );
+    d.update(&[bundled_row(Browser::Edge, NOW)], NOW + 7200);
+    let text = draw(&d);
+    assert!(
+        text.contains("that comes with rustdm was last active 2 h ago"),
+        "{text}"
+    );
+    assert_eq!(press(&mut d, KeyCode::Esc), DialogResult::Used);
+    assert!(draw(&d).contains("Connect your browser"));
+}
+
+#[test]
+fn a_check_fits_small_windows() {
+    let mut d = dialog();
+    let long = finding(false, "rustdm is not running", Some("Open it again."));
+    d.checked(Browser::Chrome, vec![long.clone(), long]);
+    for (width, height) in [(80, 24), (60, 16), (10, 3)] {
+        let (text, app) = draw_at(&d, width, height);
+        for (rect, _) in &app.hits.dialog {
+            assert!(rect.right() <= width && rect.bottom() <= height);
+        }
+        assert!(height < 24 || text.contains("[ Esc Back ]"), "{text}");
+    }
+}

@@ -4,7 +4,7 @@
 //! stdout; stdout carries frames only.
 
 use crate::ipc::transport::IpcEndpoint;
-use crate::nmhost::origin::check_caller;
+use crate::nmhost::origin::{check_caller, BUNDLED_EXTENSION_ID};
 use crate::nmhost::relay::run_host;
 use std::time::Duration;
 
@@ -88,10 +88,16 @@ pub fn run(args: &[String]) -> Result<(), HostFailure> {
         .enable_all()
         .build()
         .map_err(|e| HostFailure::new(1, format!("cannot start: {e}")))?;
+    // The browser updates the store's extension; only rustdm's own needs to be
+    // told that its files changed.
+    let bundled = (extension == BUNDLED_EXTENSION_ID)
+        .then(crate::browsers::extension_folder)
+        .flatten();
     let result = runtime.block_on(run_host(
         &mut tokio::io::stdin(),
         &mut tokio::io::stdout(),
         &endpoint,
+        bundled.as_deref(),
     ));
     // A stdin read can still be pending in a helper thread; do not wait for it.
     runtime.shutdown_timeout(SHUTDOWN_GRACE);

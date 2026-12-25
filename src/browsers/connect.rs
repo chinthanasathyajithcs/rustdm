@@ -14,13 +14,13 @@ const PACKAGED_RDM: &str = "/usr/bin/rdm";
 /// Whether `browser` already knows the rdm at `exe` from the Linux package,
 /// so nothing is written in the user's own folder.
 #[cfg(unix)]
-fn known_from_package(browser: Browser, exe: &Path) -> bool {
+pub(super) fn known_from_package(browser: Browser, exe: &Path) -> bool {
     exe == Path::new(PACKAGED_RDM)
         && matches!(browser, Browser::Chrome | Browser::Edge | Browser::Chromium)
 }
 
 #[cfg(not(unix))]
-fn known_from_package(_browser: Browser, _exe: &Path) -> bool {
+pub(super) fn known_from_package(_browser: Browser, _exe: &Path) -> bool {
     false
 }
 

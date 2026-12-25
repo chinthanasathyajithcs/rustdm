@@ -1,7 +1,7 @@
 //! The dashboard's side of connecting a browser: what it knows about each
 //! one, when "Connect your browser" opens by itself, and what its keys do.
 
-use crate::browsers::{self, connect, find, seen, store, Browser};
+use crate::browsers::{self, check, connect, find, seen, store, Browser};
 use crate::tools::release::now_unix;
 use crate::tui::action::{Action, BrowserRequest};
 use crate::tui::copy::copy_text;
@@ -95,6 +95,13 @@ impl App {
         Some(Action::Browser(request))
     }
 
+    /// `c` on a browser in Settings: open the window on its check.
+    pub fn check_from_settings(&mut self, browser: Browser) -> Action {
+        let dialog = self.connect_dialog(now_unix());
+        self.dialogs.push(Dialog::Connect(Box::new(dialog)));
+        Action::Browser(BrowserRequest::Check(browser))
+    }
+
     /// Do what the window asked for.
     pub fn carry_out(&mut self, request: BrowserRequest) {
         match request {
@@ -110,6 +117,12 @@ impl App {
                     .and_then(|_| self.start_connecting(browser, None));
                 if let Some(d) = self.connect_window() {
                     d.started(browser, Way::ByHand, now_unix(), result);
+                }
+            }
+            BrowserRequest::Check(browser) => {
+                let findings = check::check(browser);
+                if let Some(d) = self.connect_window() {
+                    d.checked(browser, findings);
                 }
             }
             BrowserRequest::Copy { text, what } => {
