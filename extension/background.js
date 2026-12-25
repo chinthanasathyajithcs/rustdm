@@ -1,6 +1,7 @@
 // Browser event wiring: the only Chrome-specific file. The decisions live in lib/.
 
 import { buildDownloadMessage, buildMenuMessage, dedupeCookies, isWebUrl } from './lib/contract.js';
+import { createHello } from './lib/hello.js';
 import { describeError, request } from './lib/native.js';
 import { pageKey, recordFor, wantFor, withRecord, withoutTab } from './lib/parts.js';
 import { recordPost, shouldTakeOver } from './lib/takeover.js';
@@ -10,12 +11,24 @@ import { PAGE_MENU_ID, installVideo } from './video.js';
 const ALL_URLS = { origins: ['<all_urls>'] };
 const MENU_ID = 'rustdm-download-link';
 const BADGE_MS = 4000;
+// A worker that just woke has an event to handle first.
+const HELLO_AFTER_MS = 3000;
 const OK_SHOWN_AT = 'okBadgeShownAt';
 const OK = '#4d4d4d';
 const RED = '#cf222e';
 
 const recentPosts = new Map();
 let nextMessageId = 1;
+// Downloads being handed over now; the extension doesn't reload meanwhile.
+let handing = 0;
+async function whileHanding(work) {
+  handing += 1;
+  try {
+    await work;
+  } finally {
+    handing -= 1;
+  }
+}
 
 const send = (host, message) => chrome.runtime.sendNativeMessage(host, message);
 
@@ -152,7 +165,9 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (message?.type !== 'open_parts' || sender?.id !== chrome.runtime.id) return false;
   if (typeof message.list !== 'string') return false;
-  openParts(message.list).then(respond, (error) =>
+  const opening = openParts(message.list);
+  void whileHanding(opening).catch(() => {});
+  opening.then(respond, (error) =>
     respond({ ok: false, error: { kind: 'internal', message: String(error?.message ?? error) } }),
   );
   return true;
@@ -208,7 +223,7 @@ async function handleDownload(item, suggest) {
 }
 
 chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
-  void handleDownload(item, suggest);
+  void whileHanding(handleDownload(item, suggest));
   return true; // suggest() is called later, once the decision is made
 });
 
@@ -250,10 +265,10 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   // The manifest keeps the extension out of private windows ("not_allowed");
   // this is the second lock, in case that ever changes.
   if (tab?.incognito) return;
-  if (info.menuItemId === PAGE_MENU_ID) void video.menuPage(info, tab);
+  if (info.menuItemId === PAGE_MENU_ID) void whileHanding(video.menuPage(info, tab));
   else if (info.menuItemId !== MENU_ID) return;
-  else if (isBlobMedia(info)) void video.menuBlob(info, tab);
-  else void handleMenuClick(info);
+  else if (isBlobMedia(info)) void whileHanding(video.menuBlob(info, tab));
+  else void whileHanding(handleMenuClick(info));
 });
 
 // Learn which pages were POSTed, so a form download is left to the browser.
@@ -285,11 +300,22 @@ chrome.permissions.onAdded.addListener(() => void watchPosts());
 // Let rustdm know this browser has the extension: its dashboard shows which
 // browsers are connected, and waits for this while one is being added. With
 // rustdm missing nobody needs to hear; the panel says it when it is opened.
-const sayHello = () => void request({ type: 'ping', id: messageId() }, { send });
-chrome.runtime.onStartup.addListener(sayHello);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const hello = createHello({
+  ping: () => request({ type: 'ping', id: messageId() }, { send }),
+  local: chrome.storage.local,
+  session: chrome.storage.session,
+  now: Date.now,
+  wait: sleep,
+  busy: () => handing > 0 || video.busy(),
+  reload: () => chrome.runtime.reload(),
+});
+const quietly = (work) => void work.catch(() => {});
+chrome.runtime.onStartup.addListener(() => quietly(hello.started()));
+setTimeout(() => quietly(hello.due()), HELLO_AFTER_MS);
 
 chrome.runtime.onInstalled.addListener((details) => {
-  sayHello();
+  quietly(hello.loaded());
   chrome.contextMenus.create({
     id: MENU_ID,
     title: 'Download with rustdm',

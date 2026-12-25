@@ -1,6 +1,7 @@
 //! The host's main loop: read a request frame, ask `rdmd`, write a reply frame.
 //! Only the requests in `HostRequest` reach the daemon; only `add` may start it.
 
+use crate::browsers::files::fingerprint;
 use crate::daemon::launch::{daemon_exe_path, spawn_detached};
 use crate::ipc::client::{connect_or_spawn, ClientError, DaemonClient};
 use crate::ipc::protocol::{
@@ -17,6 +18,7 @@ use crate::request_context::RequestContext;
 use crate::video::VideoChoice;
 use serde_json::{json, Map, Value};
 use std::io;
+use std::path::Path;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -45,20 +47,20 @@ fn require_local(endpoint: IpcEndpoint) -> Result<IpcEndpoint, String> {
 }
 
 /// Serve requests until the browser closes the input. Starts `rdmd` from the
-/// folder this program is in when an `add` finds none running.
+/// folder this program is in when an `add` finds none running. `bundled` is
+/// the extension's folder when the caller is the one that comes with rustdm.
 pub async fn run_host<R, W>(
     reader: &mut R,
     writer: &mut W,
     endpoint: &IpcEndpoint,
+    bundled: Option<&Path>,
 ) -> io::Result<()>
 where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
-    run_host_with(reader, writer, endpoint, || {
-        spawn_detached(&daemon_exe_path()?, endpoint)
-    })
-    .await
+    let spawn = || spawn_detached(&daemon_exe_path()?, endpoint);
+    serve(reader, writer, endpoint, spawn, REQUEST_TIMEOUT, bundled).await
 }
 
 /// `run_host` with the way to start the daemon supplied by the caller.
@@ -89,10 +91,26 @@ where
     W: AsyncWrite + Unpin,
     S: Fn() -> io::Result<()>,
 {
+    serve(reader, writer, endpoint, spawn, request_timeout, None).await
+}
+
+async fn serve<R, W, S>(
+    reader: &mut R,
+    writer: &mut W,
+    endpoint: &IpcEndpoint,
+    spawn: S,
+    request_timeout: Duration,
+    bundled: Option<&Path>,
+) -> io::Result<()>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+    S: Fn() -> io::Result<()>,
+{
     loop {
         let reply = match read_frame(reader).await {
             Ok(None) => return Ok(()),
-            Ok(Some(bytes)) => answer(&bytes, endpoint, &spawn, request_timeout).await,
+            Ok(Some(bytes)) => answer(&bytes, endpoint, &spawn, request_timeout, bundled).await,
             Err(FrameError::TooLarge(len)) => {
                 // The oversized body is still unread, so the stream cannot be
                 // trusted past this point: say so and stop.
@@ -128,6 +146,7 @@ async fn answer<S: Fn() -> io::Result<()>>(
     endpoint: &IpcEndpoint,
     spawn: &S,
     request_timeout: Duration,
+    bundled: Option<&Path>,
 ) -> HostReply {
     let request = match HostRequest::parse(bytes) {
         Ok(request) => request,
@@ -137,7 +156,7 @@ async fn answer<S: Fn() -> io::Result<()>>(
     };
     let id = request.id();
     let limit = time_limit(&request, request_timeout);
-    match tokio::time::timeout(limit, handle(request, endpoint, spawn)).await {
+    match tokio::time::timeout(limit, handle(request, endpoint, spawn, bundled)).await {
         Ok(reply) => reply,
         // Giving up does not undo an `add` the daemon is already acting on: it
         // may still finish after this reply, and the browser then fetches the
@@ -167,9 +186,10 @@ async fn handle<S: Fn() -> io::Result<()>>(
     request: HostRequest,
     endpoint: &IpcEndpoint,
     spawn: &S,
+    bundled: Option<&Path>,
 ) -> HostReply {
     match request {
-        HostRequest::Ping { id } => ping(id, endpoint).await,
+        HostRequest::Ping { id } => ping(id, endpoint, bundled).await,
         HostRequest::Add {
             id,
             url,
@@ -213,20 +233,24 @@ async fn handle<S: Fn() -> io::Result<()>>(
     }
 }
 
-/// Report the host and daemon versions. Never starts the daemon.
-async fn ping(id: u64, endpoint: &IpcEndpoint) -> HostReply {
+/// Report the host and daemon versions, and to the extension that comes with
+/// rustdm which files it has on disk. Never starts the daemon.
+async fn ping(id: u64, endpoint: &IpcEndpoint, bundled: Option<&Path>) -> HostReply {
     let version = match DaemonClient::connect(endpoint).await {
         Ok(mut client) => client.ping().await.ok().map(|ping| ping.version),
         Err(_) => None,
     };
-    HostReply::success(
-        id,
-        json!({
-            "host_version": crate::VERSION,
-            "protocol": PROTOCOL_VERSION,
-            "daemon": { "running": version.is_some(), "version": version },
-        }),
-    )
+    let mut result = json!({
+        "host_version": crate::VERSION,
+        "protocol": PROTOCOL_VERSION,
+        "daemon": { "running": version.is_some(), "version": version },
+    });
+    match bundled.map(fingerprint) {
+        Some(Ok(files)) => result["extension_files"] = json!(files),
+        Some(Err(e)) => tracing::warn!("couldn't read the extension's files: {e}"),
+        None => {}
+    }
+    HostReply::success(id, result)
 }
 
 async fn add<S: Fn() -> io::Result<()>>(
@@ -546,6 +570,23 @@ mod tests {
         assert_eq!(reply["ok"], true);
         assert_eq!(reply["result"]["protocol"], PROTOCOL_VERSION);
         assert_eq!(reply["result"]["daemon"]["running"], false);
+        assert!(reply["result"].get("extension_files").is_none());
+    }
+
+    #[tokio::test]
+    async fn the_bundled_extension_hears_which_files_are_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("manifest.json"), "{}").unwrap();
+        let endpoint = IpcEndpoint::test_endpoint("relay_files");
+        let reply = ping(1, &endpoint, Some(dir.path())).await;
+        let result = reply.result.unwrap();
+        assert_eq!(
+            result["extension_files"],
+            json!(fingerprint(dir.path()).unwrap())
+        );
+        // Files that can't be read are no reason to refuse.
+        let gone = ping(2, &endpoint, Some(&dir.path().join("gone"))).await;
+        assert!(gone.result.unwrap().get("extension_files").is_none());
     }
 
     #[tokio::test]

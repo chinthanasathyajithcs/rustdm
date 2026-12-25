@@ -499,10 +499,19 @@ export function installVideo(deps) {
     });
   }
 
-  chrome.runtime.onConnect.addListener(onCardConnect);
+  let openCards = 0;
+  chrome.runtime.onConnect.addListener((port) => {
+    if (port.name === CARD_PORT) {
+      openCards += 1;
+      port.onDisconnect.addListener(() => {
+        openCards -= 1;
+      });
+    }
+    onCardConnect(port);
+  });
 
   const syncPageMenu = () => enabled.then(showPageMenu);
-  return { caughtFor, menuPage, menuBlob, syncPageMenu };
+  return { caughtFor, menuPage, menuBlob, syncPageMenu, busy: () => openCards > 0 };
 }
 
 // A native session opened by the first request; `close` and `onLost` before

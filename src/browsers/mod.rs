@@ -2,7 +2,9 @@
 //! have talked to rustdm, and where the extension's files are.
 
 pub mod caller;
+pub mod check;
 pub mod connect;
+pub mod files;
 pub mod find;
 pub mod seen;
 pub mod store;

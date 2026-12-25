@@ -859,3 +859,15 @@ async fn the_panel_sees_and_pauses_only_the_browsers_downloads_and_asks_for_a_pa
     client.shutdown().await.unwrap();
     let _ = daemon.wait().await;
 }
+
+/// "Check connection" starts rdm the way a browser does.
+#[test]
+fn a_check_gets_an_answer_from_the_real_program() {
+    let exe = Path::new(env!("CARGO_BIN_EXE_rdm"));
+    let ask = |id: &str| rustdm::browsers::check::ask(exe, id, REPLY_TIMEOUT);
+    let reply = ask(ALLOWED_EXTENSION_IDS[1]).unwrap();
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(reply["result"]["host_version"], rustdm::VERSION);
+    // An extension rustdm doesn't know gets no answer, not a hang.
+    assert!(ask(&"a".repeat(32)).is_err());
+}

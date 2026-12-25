@@ -3,6 +3,7 @@
 //! the extension is there.
 
 use super::{dialog_area, draw_box, put, render_buttons, DialogResult, DialogTarget};
+use crate::browsers::check::Finding;
 use crate::browsers::{store, Browser};
 use crate::tools::display::age_text;
 use crate::tui::action::{Action, BrowserRequest};
@@ -40,7 +41,7 @@ pub enum Way {
 }
 
 /// What the window shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Page {
     /// The browsers; `done` is the one that was just connected.
     Browsers { done: Option<Browser> },
@@ -49,6 +50,11 @@ enum Page {
         browser: Browser,
         way: Way,
         since: u64,
+    },
+    /// What a check of one browser found.
+    Checked {
+        browser: Browser,
+        findings: Vec<Finding>,
     },
 }
 
@@ -156,6 +162,15 @@ impl ConnectDialog {
         });
     }
 
+    /// `browser` was checked: show what was found.
+    pub fn checked(&mut self, browser: Browser, findings: Vec<Finding>) {
+        if let Some(i) = self.rows.iter().position(|r| r.browser == browser) {
+            self.selected = i;
+        }
+        self.page = Page::Checked { browser, findings };
+        self.note = None;
+    }
+
     /// The address or the folder was put on the clipboard, or why not.
     pub fn copied(&mut self, result: Result<&'static str, String>) {
         self.note = Some(match result {
@@ -204,9 +219,22 @@ impl ConnectDialog {
                     .rows
                     .get(self.selected)
                     .map(BrowserRow::connect_request),
+                KeyCode::Char('c') => self.selected_browser().map(BrowserRequest::Check),
                 KeyCode::Char('n') if self.can_stop_offering(done) => {
                     Some(BrowserRequest::StopOffering)
                 }
+                _ => None,
+            },
+            Page::Checked { browser, .. } => match key.code {
+                KeyCode::Esc => {
+                    self.page = Page::Browsers { done: None };
+                    None
+                }
+                KeyCode::Char('c') => Some(BrowserRequest::Check(browser)),
+                KeyCode::Enter => self
+                    .rows
+                    .get(self.selected)
+                    .map(BrowserRow::connect_request),
                 _ => None,
             },
             Page::Steps { browser, way, .. } => match (key.code, way) {
@@ -263,6 +291,10 @@ impl ConnectDialog {
     pub fn render(&self, frame: &mut Frame, area: Rect) -> Vec<(Rect, DialogTarget)> {
         match self.page {
             Page::Browsers { done } => self.render_browsers(frame, area, done),
+            Page::Checked {
+                browser,
+                ref findings,
+            } => self.render_check(frame, area, browser, findings),
             Page::Steps {
                 browser,
                 way: Way::Store,
@@ -341,6 +373,9 @@ impl ConnectDialog {
         let mut buttons: Vec<(&str, KeyCode, Style)> = Vec::new();
         if let Some(label) = &connect {
             buttons.push((label, KeyCode::Enter, theme::BUTTON_ADD));
+        }
+        if !self.rows.is_empty() {
+            buttons.push(("[ c Check ]", KeyCode::Char('c'), theme::BUTTON));
         }
         buttons.push((leave, KeyCode::Esc, theme::BUTTON));
         if self.can_stop_offering(done) {
@@ -502,6 +537,7 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
     chars.chunks(width).map(|c| c.iter().collect()).collect()
 }
 
+mod check_page;
 mod store_steps;
 #[cfg(test)]
 mod tests;

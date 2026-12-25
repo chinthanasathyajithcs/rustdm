@@ -455,6 +455,10 @@ fn on_key(app: &mut App, key: &KeyEvent) -> Option<Action> {
             let browser = app.settings.selected.browser()?;
             return app.connect_from_settings(browser);
         }
+        KeyCode::Char('c') if app.settings.selected.browser().is_some() => {
+            let browser = app.settings.selected.browser()?;
+            return Some(app.check_from_settings(browser));
+        }
         KeyCode::Enter => start_editing(app),
         KeyCode::Char(c @ ('i' | 'u' | 'x')) if app.settings.selected.claude().is_some() => {
             let which = app.settings.selected.claude()?;
@@ -658,7 +662,7 @@ fn render_field_block(
     }
     if selected && field.browser().is_some() {
         let indent = Span::raw(" ".repeat((INDENT + LABEL_WIDTH) as usize));
-        let hint = Span::styled("Enter Connect it", theme::DIM);
+        let hint = Span::styled("Enter Connect it · c Check the connection", theme::DIM);
         put_line(frame, rows, Line::from(vec![indent, hint]));
     }
     if selected && field == SettingsField::Rustdm {
