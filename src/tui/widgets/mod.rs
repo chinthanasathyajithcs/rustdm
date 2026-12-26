@@ -2,6 +2,7 @@
 
 pub mod inspector;
 pub mod lanes;
+pub mod logo;
 pub mod segment_map;
 pub mod speed_graph;
 pub mod table;

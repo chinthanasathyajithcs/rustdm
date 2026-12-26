@@ -10,13 +10,17 @@ use crate::tui::action::{Action, BrowserRequest};
 use crate::tui::browsers::BrowserRow;
 use crate::tui::console_text::shown;
 use crate::tui::theme;
+use crate::tui::widgets::logo;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-const CONTENT_WIDTH: u16 = 76;
+/// As wide as the logo.
+const CONTENT_WIDTH: u16 = 81;
+/// Empty columns kept beside the text, both sides together.
+const MARGIN: u16 = 4;
 const NAME_WIDTH: usize = 18;
 /// Columns before the text under a row.
 const TEXT_INDENT: usize = 8;
@@ -24,11 +28,8 @@ const TEXT_INDENT: usize = 8;
 const ANSWER_LINES: usize = 4;
 /// Rows kept for the buttons and the empty line above them.
 const BUTTON_ROWS: u16 = 2;
-const WORDMARK: [&str; 3] = [
-    "█▀▄ █ █ █▀▀ ▀█▀ █▀▄ █▄ ▄█",
-    "█▀▄ █ █ ▀▀█  █  █ █ █ ▀ █",
-    "▀ ▀ ▀▀▀ ▀▀▀  ▀  ▀▀  ▀   ▀",
-];
+/// The logo and the empty lines under it.
+const LOGO_ROWS: u16 = logo::ROWS + 2;
 const SETTINGS_NOTE: &str = "You can change all of this at any time in Settings (s).";
 
 /// Something rustdm can be connected to.
@@ -227,7 +228,7 @@ impl WelcomeDialog {
 
     pub fn render(&self, frame: &mut Frame, area: Rect) -> Vec<(Rect, DialogTarget)> {
         let inner = draw_box(frame, area, "Welcome");
-        let width = CONTENT_WIDTH.min(inner.width);
+        let width = CONTENT_WIDTH.min(inner.width.saturating_sub(MARGIN));
         let x = inner.x + (inner.width - width) / 2;
         let room = inner.height.saturating_sub(BUTTON_ROWS);
         let roomy = self.lines(usize::from(width), true);
@@ -237,7 +238,14 @@ impl WelcomeDialog {
             self.lines(usize::from(width), false)
         };
         let used = (lines.len() as u16).min(room);
-        let top = (room - used) / 2;
+        let mut top = (room - used) / 2;
+        // The logo goes above the text, where there is room for both.
+        if used + LOGO_ROWS <= room {
+            let above = Rect::new(x, inner.y + top - LOGO_ROWS / 2, width, logo::ROWS);
+            if logo::render_logo(frame, above) {
+                top += LOGO_ROWS - LOGO_ROWS / 2;
+            }
+        }
         let mut hits = Vec::new();
         for ((line, row), y) in lines.into_iter().zip(top..room) {
             let rect = Rect::new(x, inner.y + y, width, 1);
@@ -277,15 +285,11 @@ impl WelcomeDialog {
         }
     }
 
-    /// The page from top to bottom; `roomy` has the big name and more air.
+    /// The page's text from top to bottom; `roomy` has empty lines between.
     fn lines(&self, width: usize, roomy: bool) -> Vec<PageLine> {
         let text = |text: &str, style| (Line::from(Span::styled(text.to_string(), style)), None);
         let empty = || (Line::default(), None);
         let mut lines = Vec::new();
-        if roomy {
-            lines.extend(WORDMARK.map(|row| text(row, theme::ACCENT)));
-            lines.push(empty());
-        }
         let intro = match self.step {
             Step::Choose => "Welcome to rustdm. Choose what to connect it to:",
             Step::Connecting => "Connecting your AI apps. This can take a few seconds.",
