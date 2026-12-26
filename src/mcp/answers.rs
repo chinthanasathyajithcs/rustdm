@@ -281,7 +281,7 @@ pub fn check_text(check: &LinkCheck) -> String {
         LinkKind::Unreachable => match check.http_status {
             Some(401 | 403) => SIGN_IN_HINT.to_string(),
             _ => format!(
-                "rustdm can't reach this link ({}). Ask the user for a direct download link.",
+                "rustdm can't reach this link ({}). A link from a search result may be old: call find_files on the site's own page for the current one, or ask the user for a direct download link.",
                 check.error.clone().unwrap_or_default()
             ),
         },

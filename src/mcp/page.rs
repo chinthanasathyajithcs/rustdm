@@ -3,8 +3,9 @@
 
 use super::answers::{at_most, count_text, failure_text, size_text};
 use super::link::McpFailure;
-use super::tools::{answer, RustdmServer};
+use super::tools::{answer_with, RustdmServer};
 use crate::find::github::Release;
+use crate::find::judge::is_picture;
 use crate::find::page::BROWSER_STEPS;
 use crate::find::{parts, FileSet, FoundFile, FoundFiles, HostPage, Skipped};
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -12,8 +13,9 @@ use rmcp::schemars::{self, JsonSchema};
 use serde::Deserialize;
 use serde_json::json;
 
-const NEXT_STEP: &str = "Show the user this list and ask which to download, offering the suggested ones (sets of parts, and the newest files for this computer). Then call download with those links (every part of a set) and `subfolder` set to the page's title.";
-const HOST_PAGE_HINT: &str = "These open a page only the user's browser can use (a file host's wait or button, or a check for a real browser), so rustdm can't fetch them; the user opens them in the browser, where the rustdm extension catches the download:";
+const NEXT_STEP: &str = "If the user already said what they want and one of these is it, download that and say which one it is. If not, show the user this list and ask which to download, offering the suggested ones (sets of parts, and the newest files for this computer). To download, call download with those links (every part of a set); for several, set `subfolder` to the page's title.";
+const ONLY_PICTURES: &str = "The page links to no other files than these pictures. If the user wanted something else, tell them it isn't on this page.";
+const HOST_PAGE_HINT: &str = "These open a page only the user's browser can use (a file host's wait or button, or a check for a real browser), so rustdm can't fetch them; the user opens them in the browser, where the rustdm extension catches the download";
 const BROWSER_NEXT: &str = "rustdm can't fetch these itself. Show the user the list; if they want the files, call open_in_browser with this page (and the set's name): rustdm opens the pages in their browser as tabs a few at a time, they press each site's download button, and the rustdm extension catches every part into one folder.";
 const CHECKED_HINT: &str = "Files with a published SHA-256 are checked when they finish if you pass it: call download with that one link and its `sha256`.";
 const NO_FILES_IN_RELEASE: &str = "This release has no files of its own (GitHub's source code archives aside). Tell the user, and offer the project page.";
@@ -37,7 +39,7 @@ impl RustdmServer {
             .call("page.find_files", Some(json!({ "url": page, "ai": true })))
             .await;
         match found {
-            Ok(found) => answer(page_text(&found), json!(found)),
+            Ok(found) => answer_with(page_text(&found), next_text(&found), json!(found)),
             Err(f) => CallToolResult::error(vec![ContentBlock::text(page_failure_text(&f))]),
         }
     }
@@ -57,7 +59,7 @@ fn page_failure_text(failure: &McpFailure) -> String {
 /// What the page holds, then what to do next.
 pub fn page_text(found: &FoundFiles) -> String {
     let title = found.title.as_deref().unwrap_or("Untitled page");
-    let count = found.sets.iter().map(|s| s.files.len()).sum::<usize>() + found.files.len();
+    let count = file_count(found);
     let mut lines = vec![format!("\"{title}\": {}.", count_text(count, "file"))];
     lines.extend(found.release.as_ref().map(release_line));
     for set in &found.sets {
@@ -84,8 +86,33 @@ pub fn page_text(found: &FoundFiles) -> String {
         lines.extend(host_page_lines(&found.host_pages));
     }
     lines.extend(skipped_text(&found.skipped));
+    lines.extend(next_lines(found));
+    lines.join("\n")
+}
+
+fn file_count(found: &FoundFiles) -> usize {
+    found.sets.iter().map(|s| s.files.len()).sum::<usize>() + found.files.len()
+}
+
+/// What to do next, for an app that gives the AI the fields only.
+fn next_text(found: &FoundFiles) -> String {
+    let mut lines = Vec::new();
+    if !found.host_pages.is_empty() && file_count(found) > 0 {
+        lines.push(format!("`host_pages`: {HOST_PAGE_HINT}."));
+    }
+    lines.extend(next_lines(found));
+    lines.join("\n")
+}
+
+fn next_lines(found: &FoundFiles) -> Vec<String> {
+    let count = file_count(found);
+    let mut lines = Vec::new();
     if found.more_in_browser && count > 0 {
         lines.push(MORE_IN_BROWSER.to_string());
+    }
+    let pictures = found.files.iter().filter(|f| is_picture(&f.name)).count();
+    if count > 0 && pictures == count {
+        lines.push(ONLY_PICTURES.to_string());
     }
     let next = match (count, &found.release) {
         (0, Some(_)) => NO_FILES_IN_RELEASE,
@@ -98,7 +125,7 @@ pub fn page_text(found: &FoundFiles) -> String {
     if checked {
         lines.push(CHECKED_HINT.to_string());
     }
-    lines.join("\n")
+    lines
 }
 
 /// "Newest release of BurntSushi/ripgrep: 14.1.1 ("ripgrep 14.1.1"), published 2024-09-08."
@@ -153,7 +180,7 @@ fn missing_text(missing: &[u32]) -> String {
 /// The pages for the browser, numbered parts grouped into sets.
 fn host_page_lines(pages: &[HostPage]) -> Vec<String> {
     let grouped = parts::group(pages.to_vec(), |p| p.name.as_str());
-    let mut lines = vec![HOST_PAGE_HINT.to_string()];
+    let mut lines = vec![format!("{HOST_PAGE_HINT}:")];
     for set in grouped.sets {
         lines.push(format!(
             "Set {}: {}, each on a page for the browser{}.",
@@ -452,6 +479,34 @@ mod tests {
         let text = page_text(&found);
         assert!(!text.contains(MORE_IN_BROWSER), "said once: {text}");
         assert!(text.ends_with(NOTHING_FOUND), "{text}");
+    }
+
+    #[test]
+    fn a_page_of_pictures_says_so_and_what_to_do_when_the_file_is_not_there() {
+        let mut found = page(
+            Vec::new(),
+            vec![file("a.JPG", Some(5)), file("b.tif", None)],
+        );
+        let text = page_text(&found);
+        assert!(text.contains(ONLY_PICTURES), "{text}");
+        assert!(text.ends_with(NEXT_STEP), "{text}");
+        found.files.push(file("tool.zip", Some(5)));
+        assert!(!page_text(&found).contains(ONLY_PICTURES));
+    }
+
+    #[test]
+    fn what_to_do_next_is_said_without_the_list() {
+        let mut found = page(Vec::new(), vec![file("tool.zip", Some(5))]);
+        found.host_pages.push(HostPage {
+            name: "g.part1.rar".to_string(),
+            url: "https://host.example/g".to_string(),
+            link_text: String::new(),
+        });
+        let next = next_text(&found);
+        assert!(next.contains(HOST_PAGE_HINT), "{next}");
+        assert!(next.ends_with(NEXT_STEP), "{next}");
+        assert!(!next.contains("tool.zip"), "{next}");
+        assert!(page_text(&found).ends_with(NEXT_STEP));
     }
 
     #[test]

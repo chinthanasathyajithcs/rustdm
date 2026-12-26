@@ -7,7 +7,7 @@
 //! files before torrents, and stable versions before test ones.
 //! Every file gets a short reason either way, so the user sees why.
 
-use super::judge::is_usual_download;
+use super::judge::{is_picture, is_usual_download};
 use super::names::{
     arch_name, arch_of, is_archive, is_test_version, never, os_name, os_of, release_key, shape,
     without_arch, Computer, Version,
@@ -273,7 +273,8 @@ impl Marks {
         });
     }
 
-    /// One format of each release: the installer, else the smallest.
+    /// One format of each release: the installer, else the smallest. Of a
+    /// picture's sizes, the biggest.
     fn keep_one_format(&mut self) {
         self.rule_out(|marks, i| {
             let key = release_key(&marks.names[i].lower);
@@ -282,9 +283,17 @@ impl Marks {
                 .filter(|&j| release_key(&marks.names[j].lower) == key)
                 .min_by_key(|&j| {
                     let name = &marks.names[j];
-                    (format_rank(&name.lower), name.size_bytes, j)
+                    let size = match is_picture(&name.lower) {
+                        true => name.size_bytes.map(|bytes| u64::MAX - bytes),
+                        false => name.size_bytes,
+                    };
+                    (format_rank(&name.lower), size, j)
                 })?;
-            (best != i).then(|| format!("same as {} in another format", marks.names[best].shown))
+            let shown = &marks.names[best].shown;
+            (best != i).then(|| match is_picture(&marks.names[i].lower) {
+                true => format!("a smaller {shown}, or another format"),
+                false => format!("same as {shown} in another format"),
+            })
         });
     }
 
@@ -405,6 +414,22 @@ mod tests {
         assert_eq!(
             reason(&list, "7z2606-x64.msi"),
             "same as 7z2606-x64.exe in another format"
+        );
+    }
+
+    #[test]
+    fn of_a_pictures_sizes_the_biggest_is_suggested() {
+        let mut list = files(&[
+            ("field.jpg", 3_000),
+            ("field.jpg", 40_000),
+            ("field.jpg", 9_000),
+        ]);
+        suggest(&mut list, WIN64);
+        let marked: Vec<_> = list.iter().map(|f| f.suggested).collect();
+        assert_eq!(marked, [false, true, false]);
+        assert_eq!(
+            list[2].why.as_deref(),
+            Some("a smaller field.jpg, or another format")
         );
     }
 

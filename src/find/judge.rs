@@ -41,6 +41,12 @@ const FILE_ENDINGS: &[&str] = &[
     "torrent", "srt",
 ];
 
+/// Endings of pictures. A page's pictures are listed only when it links to no
+/// other files: beside a real download they are its screenshots.
+const PICTURE_ENDINGS: &[&str] = &[
+    "jpg", "jpeg", "png", "webp", "gif", "tif", "tiff", "bmp", "svg", "psd", "heic", "avif",
+];
+
 /// Ad networks seen on download pages; a host ending in one is an ad.
 const AD_HOSTS: &[&str] = &[
     "doubleclick.net",
@@ -161,6 +167,12 @@ pub fn file_name_in_fragment(url: &Url) -> Option<String> {
 /// Whether a file of this name is of a kind people download by itself.
 pub(super) fn is_usual_download(name: &str) -> bool {
     name_ending(name).is_some()
+}
+
+/// Whether a file of this name is a picture.
+pub fn is_picture(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(_, ending)| PICTURE_ENDINGS.contains(&ending.to_ascii_lowercase().as_str()))
 }
 
 /// The ending of `name` when it is a known file ending or a numbered piece.

@@ -179,3 +179,67 @@ async fn a_hidden_link_is_found_without_its_words() {
     assert_eq!(found.host_pages[0].name, "b.rar");
     assert_eq!(found.host_pages[0].link_text, "");
 }
+
+fn picture(len: u64) -> Route {
+    Route::ok(pattern_bytes(len)).with_header("Content-Type", "image/jpeg")
+}
+
+const PHOTO: &str = r#"<title>Deep field</title>
+    <nav><a href="/logo.png">Home</a></nav>
+    <p><a href="/screen/field.jpg">Screen size</a> <a href="/large/field.jpg">Large JPEG</a>
+    <a href="/gone/field.tif">Original</a> <a href="/wiki/File:field.jpg">About it</a></p>"#;
+
+async fn photo_site(page: &str) -> TestServer {
+    TestServer::start_routes(vec![
+        ("/page".to_string(), html(page)),
+        ("/logo.png".to_string(), picture(10)),
+        ("/large/field.jpg".to_string(), picture(4000)),
+        ("/screen/field.jpg".to_string(), picture(900)),
+        ("/tool.zip".to_string(), Route::ok(pattern_bytes(50))),
+    ])
+    .await
+}
+
+#[tokio::test]
+async fn a_page_with_no_other_files_gives_the_pictures_it_links_to() {
+    let server = photo_site(PHOTO).await;
+    let found = find_files(&build_client(), &server.url().join("/page").unwrap())
+        .await
+        .unwrap();
+    let got: Vec<_> = found
+        .files
+        .iter()
+        .map(|f| (f.name.as_str(), f.size_bytes, f.link_text.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("field.jpg", Some(900), "Screen size"),
+            ("field.jpg", Some(4000), "Large JPEG"),
+        ]
+    );
+    // The biggest of a picture's sizes is the one suggested.
+    let suggested: Vec<_> = found.files.iter().map(|f| f.suggested).collect();
+    assert_eq!(suggested, [false, true]);
+    assert_eq!(found.skipped.unreachable, 1, "the dead one");
+    assert_eq!(
+        found.skipped.pages, 2,
+        "the menu's picture and the wiki's page"
+    );
+}
+
+#[tokio::test]
+async fn pictures_beside_a_real_file_stay_left_out() {
+    let page = format!(r#"{PHOTO}<a href="/tool.zip">Get it</a>"#);
+    let server = photo_site(&page).await;
+    let found = find_files(&build_client(), &server.url().join("/page").unwrap())
+        .await
+        .unwrap();
+    let names: Vec<_> = found.files.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["tool.zip"]);
+    assert_eq!(
+        found.skipped.pages, 5,
+        "three pictures, the menu's and the wiki's page"
+    );
+    assert_eq!(found.skipped.unreachable, 0, "pictures are not checked");
+}

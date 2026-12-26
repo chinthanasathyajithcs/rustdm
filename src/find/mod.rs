@@ -20,7 +20,7 @@ mod sums;
 use crate::probe::Probe;
 use crate::template::{pick_name, sanitize_component};
 pub use deeper::MAX_MIDDLE_PAGES;
-use judge::{judge_link, SkipReason, Verdict};
+use judge::{is_picture, judge_link, SkipReason, Verdict};
 use links::{page_links, PageLink, PageLinks};
 use names::Computer;
 use page::fetch_page;
@@ -229,6 +229,9 @@ pub async fn find_in_links(
     let mut skipped = Skipped::default();
     let mut sums = sums::lists_among(&links);
     sums.retain(|list| !local(list));
+    let (pictures, links): (Vec<_>, Vec<_>) = links
+        .into_iter()
+        .partition(|link| is_plain_picture(link) && !local(&link.url));
     let candidates = worth_checking(links, &local, &mut skipped, me);
     let checked_urls: HashSet<Url> = candidates.iter().map(|(l, _)| l.url.clone()).collect();
 
@@ -276,6 +279,11 @@ pub async fn find_in_links(
     } else {
         skipped.pages += in_menu.len();
     }
+    if files.is_empty() && host_pages.is_empty() {
+        add_pictures(client, pictures, &mut files, &mut skipped).await;
+    } else {
+        skipped.pages += pictures.len();
+    }
     let grouped = parts::group(files, |file| file.name.as_str());
     let mut singles = grouped.singles;
     suggest::suggest(&mut singles, me);
@@ -293,6 +301,42 @@ pub async fn find_in_links(
         skipped,
         release: None,
         more_in_browser,
+    }
+}
+
+/// A picture in the page's text that nothing else marks as a download.
+fn is_plain_picture(link: &PageLink) -> bool {
+    let name = link
+        .url
+        .path_segments()
+        .and_then(|mut parts| parts.next_back());
+    !link.in_menu
+        // A wiki's `File:photo.jpg` is a page about the picture.
+        && name.is_some_and(|name| is_picture(name) && !name.contains(':'))
+        && matches!(verdict(link), Verdict::Skip(SkipReason::Page))
+}
+
+/// Check the page's pictures and add those that are there to `files`.
+async fn add_pictures(
+    client: &reqwest::Client,
+    mut pictures: Vec<PageLink>,
+    files: &mut Vec<FoundFile>,
+    skipped: &mut Skipped,
+) {
+    skipped.not_checked += pictures.len().saturating_sub(MAX_CHECKS);
+    pictures.truncate(MAX_CHECKS);
+    let candidates = pictures.into_iter().map(|link| (link, true)).collect();
+    for (link, _, answer) in check_all(client, candidates).await {
+        match answer {
+            // A page around the picture, or a check only a browser passes.
+            Answer::Got(found) if found.is_web_page_type() || found.is_unwanted_web_page() => {
+                skipped.not_files += 1;
+            }
+            Answer::BrowserCheck | Answer::Unreachable => skipped.unreachable += 1,
+            Answer::AtHome => skipped.local += 1,
+            Answer::Busy => skipped.busy += 1,
+            Answer::Got(found) => add_or_mirror(files, found_file(&link, &found)),
+        }
     }
 }
 
