@@ -334,8 +334,12 @@ pub fn run_setup(setup: &Path) -> std::io::Result<()> {
 /// Show the newest release in the user's browser, for systems where its
 /// package is installed by hand.
 pub fn open_release_page() -> std::io::Result<()> {
-    let page = format!("https://github.com/{REPO}/releases/latest");
-    crate::tui::open_folder::spawn_detached("xdg-open".into(), vec![page.into()])
+    crate::tui::open_folder::spawn_detached("xdg-open".into(), vec![release_page().into()])
+}
+
+/// The page with the newest release's files.
+pub fn release_page() -> String {
+    format!("https://github.com/{REPO}/releases/latest")
 }
 
 /// Run `rdm update` (or `rdm update --undo`) in a console window of its

@@ -61,6 +61,12 @@ pub async fn run(
     if !newer.notes.is_empty() {
         write(out, format!("What's new:\n{}", whats_new(&newer)));
     }
+    if !cfg!(windows) {
+        // Installed with the system's package manager, so updated with it.
+        let page = super::release_page();
+        write(out, format!("Install its package from {page}"));
+        return Ok(());
+    }
     if command == UpdateCommand::Check {
         write(out, "Run `rdm update` to install it.".to_string());
         return Ok(());

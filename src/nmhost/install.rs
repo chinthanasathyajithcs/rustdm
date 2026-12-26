@@ -74,6 +74,9 @@ pub fn host_exe_path() -> io::Result<PathBuf> {
 
 /// One line for `rdm browser status`. `expected_host` is where the host program is now.
 pub fn describe(entry: &BrowserEntry, expected_host: &Path) -> String {
+    if !entry.registered && packaged(entry.browser, expected_host) {
+        return format!("{}: registered by the package", entry.browser);
+    }
     if !entry.registered {
         return format!("{}: not registered", entry.browser);
     }
@@ -91,6 +94,16 @@ pub fn describe(entry: &BrowserEntry, expected_host: &Path) -> String {
             entry.browser
         ),
     }
+}
+
+/// Whether the Linux package told `browser` about the rdm at `host`.
+fn packaged(browser: &str, host: &Path) -> bool {
+    let short = browser.trim_start_matches("Google ");
+    let short = short.trim_start_matches("Microsoft ");
+    crate::browsers::Browser::ALL
+        .into_iter()
+        .filter(|b| b.name() == short)
+        .any(|b| crate::browsers::connect::known_from_package(b, host))
 }
 
 /// Register `host_exe` with every supported browser found. Safe to repeat.
@@ -332,6 +345,25 @@ mod tests {
         let packaged: Value =
             serde_json::from_str(include_str!("../../packaging/linux/rustdm.nmhost.json")).unwrap();
         assert_eq!(packaged, manifest_value(Path::new("/usr/bin/rdm")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn status_knows_what_the_package_registered() {
+        let entry = |browser| BrowserEntry {
+            browser,
+            location: String::new(),
+            registered: false,
+            host_path: None,
+        };
+        let line = |browser, host| describe(&entry(browser), Path::new(host));
+        for browser in ["Google Chrome", "Microsoft Edge", "Chromium"] {
+            let told = line(browser, "/usr/bin/rdm");
+            assert_eq!(told, format!("{browser}: registered by the package"));
+        }
+        assert_eq!(line("Brave", "/usr/bin/rdm"), "Brave: not registered");
+        let own = line("Google Chrome", "/home/me/rdm");
+        assert_eq!(own, "Google Chrome: not registered");
     }
 
     #[test]

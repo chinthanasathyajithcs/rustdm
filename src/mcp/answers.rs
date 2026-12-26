@@ -253,7 +253,7 @@ pub fn unpack_text(state: &UnpackState) -> String {
         }
         UnpackState::Needs7Zip => format!(
             "unpacking .7z, .rar and parts needs 7-Zip: ask the user to install it from {}, then call unpack again",
-            crate::unpack::seven::SEVEN_ZIP_PAGE
+            crate::unpack::seven::SEVEN_ZIP_FROM
         ),
         UnpackState::Failed { error } => format!("unpack failed: {error}"),
     }
@@ -459,7 +459,7 @@ mod after_tests {
     #[test]
     fn what_to_do_next_is_said_for_each_unpack_and_scan_result() {
         assert!(unpack_text(&UnpackState::NeedsPassword).contains("ask the user"));
-        assert!(unpack_text(&UnpackState::Needs7Zip).contains("https://www.7-zip.org/"));
+        assert!(unpack_text(&UnpackState::Needs7Zip).contains(crate::unpack::seven::SEVEN_ZIP_FROM));
         assert_eq!(
             unpack_text(&UnpackState::Running { percent: Some(42) }),
             "unpacking (42%)"

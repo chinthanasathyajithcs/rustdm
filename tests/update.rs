@@ -132,6 +132,17 @@ async fn rdm_update_check_says_what_is_new_and_installs_nothing() {
     assert!(text.contains("  Faster downloads."), "{text}");
     assert!(!data.path().join("updates").exists());
 
+    // Elsewhere the system's package is updated, never the Windows setup.
+    if !cfg!(windows) {
+        let mut out = Vec::new();
+        run(UpdateCommand::Update, data.path(), &sources, &mut out)
+            .await
+            .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("Install its package from https://"), "{text}");
+        assert!(!data.path().join("updates").exists());
+    }
+
     let mut out = Vec::new();
     let err = run(UpdateCommand::Undo, data.path(), &sources, &mut out)
         .await
