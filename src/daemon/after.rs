@@ -3,6 +3,7 @@
 //! download as it goes; the file itself is never changed.
 
 use super::core::DaemonCore;
+use super::duplicates::id_number;
 use super::task::TaskRecord;
 use crate::disk::available_space;
 use crate::ipc::protocol::{
@@ -11,6 +12,7 @@ use crate::ipc::protocol::{
 };
 use crate::scan::Verdict;
 use crate::unpack::{archive_of, Archive, UnpackError};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU8;
 use std::sync::{Arc, Mutex};
@@ -53,18 +55,45 @@ impl DaemonCore {
                 DownloadStatus::Completed | DownloadStatus::Failed | DownloadStatus::Cancelled
             )
         };
-        archive.is_none_or(|a| !self.parts_of(&a).iter().any(to_come))
+        archive.is_none_or(|a| !self.parts_of(&a, task).iter().any(to_come))
     }
 
-    /// The downloads `archive` is made of: one, or every part of a set.
-    fn parts_of(&self, archive: &Archive) -> Vec<Arc<Mutex<TaskRecord>>> {
+    /// The downloads `archive` is made of: one, or every part of a set. The
+    /// list may hold several of one file, such as a failed one and the one
+    /// that replaced it. `asked` counts, else the one that has the file, else
+    /// one still to come, and of equal ones the newest.
+    fn parts_of(
+        &self,
+        archive: &Archive,
+        asked: &Arc<Mutex<TaskRecord>>,
+    ) -> Vec<Arc<Mutex<TaskRecord>>> {
         let all: Vec<_> = {
             let state = self.state.lock().unwrap();
             state.downloads.values().cloned().collect()
         };
-        all.into_iter()
-            .filter(|t| archive_of(&t.lock().unwrap().saved_as()).as_ref() == Some(archive))
-            .collect()
+        let mut parts = HashMap::new();
+        for task in all {
+            let (file, status, number) = {
+                let t = task.lock().unwrap();
+                (t.saved_as(), t.status, id_number(&t.id))
+            };
+            if archive_of(&file).as_ref() != Some(archive) {
+                continue;
+            }
+            let use_of_it = match status {
+                DownloadStatus::Completed if file.is_file() => 2,
+                DownloadStatus::Completed | DownloadStatus::Failed | DownloadStatus::Cancelled => 0,
+                _ => 1,
+            };
+            let rank = (Arc::ptr_eq(&task, asked), use_of_it, number);
+            match parts.get(&file) {
+                Some((better, _)) if *better > rank => {}
+                _ => {
+                    parts.insert(file, (rank, task));
+                }
+            }
+        }
+        parts.into_values().map(|(_, task)| task).collect()
     }
 
     /// `done` has just finished: unpack it if that was asked for, or if every
@@ -84,7 +113,7 @@ impl DaemonCore {
             archive
         };
         let Some(archive) = archive else { return };
-        let parts = self.parts_of(&archive);
+        let parts = self.parts_of(&archive, done);
         let (mut asked, mut size, mut password) = (false, 0, None);
         for part in &parts {
             let t = part.lock().unwrap();
@@ -142,6 +171,7 @@ impl DaemonCore {
             let percent = Arc::new(AtomicU8::new(u8::MAX));
             t.unpack = Some(UnpackState::Running { percent: None });
             t.unpack_percent = Some(Arc::clone(&percent));
+            t.unpack_when_done = false;
             (archive, percent)
         };
         self.persist();
@@ -151,18 +181,30 @@ impl DaemonCore {
         let started = run_apart("rustdm-unpack", move || {
             let task = job_task;
             let result = crate::unpack::unpack(&archive, password.as_deref(), &percent);
+            // The rest of the set may only be added later: then it is tried
+            // again when the next part is finished.
+            let wait_for_more = matches!(result, Err(UnpackError::MissingPart(_)));
             let state = match result {
-                Ok(done) => UnpackState::Done {
-                    folder: done.folder,
-                    files: done.files,
-                },
+                Ok(done) => {
+                    if let Err(e) = crate::zone_mark::pass_on(archive.path(), &done.folder) {
+                        tracing::warn!("couldn't mark every unpacked file: {e}");
+                    }
+                    UnpackState::Done {
+                        folder: done.folder,
+                        files: done.files,
+                    }
+                }
                 Err(UnpackError::NeedsPassword) => UnpackState::NeedsPassword,
                 Err(UnpackError::Needs7Zip) => UnpackState::Needs7Zip,
-                Err(UnpackError::Failed(error)) => UnpackState::Failed { error },
+                Err(UnpackError::Failed(error) | UnpackError::MissingPart(error)) => {
+                    UnpackState::Failed { error }
+                }
             };
             core.finish(&task, |t| {
                 t.unpack = Some(state);
                 t.unpack_percent = None;
+                t.unpack_when_done = wait_for_more;
+                t.unpack_password = password.filter(|_| wait_for_more);
             });
         });
         if let Err(error) = started {

@@ -38,7 +38,7 @@ pub fn already_have(state: &DaemonState, url: &str) -> Option<Found> {
 }
 
 /// 7 for `dl_7`: later downloads have bigger numbers.
-fn id_number(id: &str) -> u64 {
+pub(super) fn id_number(id: &str) -> u64 {
     id.rsplit('_')
         .next()
         .and_then(|n| n.parse().ok())

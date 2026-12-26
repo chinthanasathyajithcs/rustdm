@@ -226,7 +226,11 @@ pub fn status_line(d: &DownloadSummary) -> String {
         }
     }
     if d.unpack_when_done {
-        parts.push("rustdm unpacks it by itself once it is finished".to_string());
+        let when = match d.status {
+            DownloadStatus::Completed => "every part is here",
+            _ => "it is finished",
+        };
+        parts.push(format!("rustdm unpacks it by itself once {when}"));
     }
     if d.status != DownloadStatus::Completed {
         parts.extend(super::timing::schedule_words(d));
