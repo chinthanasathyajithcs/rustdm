@@ -139,7 +139,7 @@ rdm schedule dl_3 --start 00:00 --pause 06:00
 - **Speed:** cap everything together, or one download alone.
 - **Schedule:** start or pause a download by itself, at a time you set.
 - **Folders:** pick where each browser download goes, or have files sorted into Video, Music, Documents, Compressed and Programs.
-- **Network trouble:** slow connections are reopened, and busy servers are asked again politely. If the network stays away for minutes, the download stops, and **Resume** goes on from there.
+- **Network trouble:** slow connections are reopened, and busy servers are asked again politely. If your internet goes away, downloads wait for it and go on by themselves when it is back.
 - **Videos:** the quality you pick, or only the sound. Streams that come in pieces (HLS and DASH) are joined into one file.
 - **Tray icon:** see what is downloading, pause or resume everything, and get a notification when a download finishes or fails.
 - **Browsers:** turn catching off for any site, or pause it for a while.
@@ -206,7 +206,7 @@ rdm find https://www.python.org/downloads/
 
 ## Privacy
 
-rustdm talks only to the servers you download from, to GitHub (a daily update check and the video helper tools), and to your browser and AI apps on your own computer. The extension has its own [privacy policy](PRIVACY.md).
+rustdm talks only to the servers you download from, to GitHub (a daily update check, the video helper tools, and a look whether your internet is there when a download has network trouble), and to your browser and AI apps on your own computer. The extension has its own [privacy policy](PRIVACY.md).
 
 ## What's next
 

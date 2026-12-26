@@ -11,6 +11,7 @@ pub mod fair_share;
 mod file_check;
 pub mod folder_check;
 mod hover_lookup;
+pub mod internet;
 pub mod launch;
 mod link_check;
 pub mod log;
