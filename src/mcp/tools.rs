@@ -345,7 +345,7 @@ impl RustdmServer {
     }
 
     #[tool(
-        description = "Unpack your finished download into a new folder beside it, named after the archive. .zip works always; .7z, .rar and sets of parts (.part1.rar, .7z.001) need 7-Zip on the user's computer. For a set, give any part's id once every part has finished. The archive is kept and nothing is overwritten. If it needs a password, ask the user for it. It runs in the background: call wait to know when it is done."
+        description = "Unpack your download into a new folder beside it, named after the archive. Call it right away, also when the download is still running: rustdm then unpacks it by itself once it is finished, even if this app is closed. .zip works always; .7z, .rar and sets of parts (.part1.rar, .7z.001) need 7-Zip on the user's computer. For a set, give any part's id: rustdm waits for every part. The archive is kept and nothing is overwritten. If it needs a password, ask the user for it. It runs in the background: call wait to know when it is done."
     )]
     async fn unpack(
         &self,

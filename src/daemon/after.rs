@@ -4,11 +4,13 @@
 
 use super::core::DaemonCore;
 use super::task::TaskRecord;
+use crate::disk::available_space;
 use crate::ipc::protocol::{
-    ControlParams, DownloadStatus, DownloadSummary, RpcError, ScanState, UnpackParams, UnpackState,
+    AddedBy, ControlParams, DownloadStatus, DownloadSummary, RpcError, ScanState, UnpackParams,
+    UnpackState,
 };
 use crate::scan::Verdict;
-use crate::unpack::{archive_of, UnpackError};
+use crate::unpack::{archive_of, Archive, UnpackError};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU8;
 use std::sync::{Arc, Mutex};
@@ -18,19 +20,125 @@ const UNPACK_KINDS: &str =
     "rustdm unpacks .zip, .7z, .rar and numbered parts (.part1.rar, .7z.001)";
 
 impl DaemonCore {
-    /// `download.unpack`: start unpacking a finished download.
+    /// `download.unpack`: start unpacking a finished download. One that isn't
+    /// finished, or whose set isn't, is unpacked by itself once it is.
     pub fn unpack_by(&self, p: UnpackParams) -> Result<DownloadSummary, RpcError> {
         let task = self.get_task(&p.id)?;
+        let summary = if self.may_unpack_now(&task) {
+            self.start_unpack(&task, p.password)?
+        } else {
+            plan_unpack(&mut task.lock().unwrap(), p.password, p.by)?;
+            // It may have finished just now.
+            self.unpack_if_wanted(&task);
+            self.persist();
+            let planned = task.lock().unwrap().to_summary();
+            planned
+        };
+        self.note_after(p.by, p.ai_app.as_deref(), true, &summary);
+        Ok(summary)
+    }
+
+    /// `task` is finished, and no other part of its set is still to come.
+    fn may_unpack_now(&self, task: &Arc<Mutex<TaskRecord>>) -> bool {
+        let archive = {
+            let t = task.lock().unwrap();
+            if t.status != DownloadStatus::Completed {
+                return false;
+            }
+            archive_of(&t.saved_as())
+        };
+        let to_come = |part: &Arc<Mutex<TaskRecord>>| {
+            !matches!(
+                part.lock().unwrap().status,
+                DownloadStatus::Completed | DownloadStatus::Failed | DownloadStatus::Cancelled
+            )
+        };
+        archive.is_none_or(|a| !self.parts_of(&a).iter().any(to_come))
+    }
+
+    /// The downloads `archive` is made of: one, or every part of a set.
+    fn parts_of(&self, archive: &Archive) -> Vec<Arc<Mutex<TaskRecord>>> {
+        let all: Vec<_> = {
+            let state = self.state.lock().unwrap();
+            state.downloads.values().cloned().collect()
+        };
+        all.into_iter()
+            .filter(|t| archive_of(&t.lock().unwrap().saved_as()).as_ref() == Some(archive))
+            .collect()
+    }
+
+    /// `done` has just finished: unpack it if that was asked for, or if every
+    /// archive is. A set is unpacked once, when its last part is here.
+    pub(super) fn unpack_if_wanted(&self, done: &Arc<Mutex<TaskRecord>>) {
+        let every = self.get_defaults().unpack_finished;
+        let archive = {
+            let mut t = done.lock().unwrap();
+            if t.status != DownloadStatus::Completed {
+                return;
+            }
+            let archive = archive_of(&t.saved_as());
+            if archive.is_none() && std::mem::take(&mut t.unpack_when_done) {
+                let error = not_an_archive(&t.filename);
+                t.unpack = Some(UnpackState::Failed { error });
+            }
+            archive
+        };
+        let Some(archive) = archive else { return };
+        let parts = self.parts_of(&archive);
+        let (mut asked, mut size, mut password) = (false, 0, None);
+        for part in &parts {
+            let t = part.lock().unwrap();
+            if t.status != DownloadStatus::Completed {
+                return;
+            }
+            asked |= t.unpack_when_done;
+            size += t.total_bytes.unwrap_or(0);
+            password = password.or_else(|| t.unpack_password.clone());
+        }
+        let first = parts
+            .iter()
+            .find(|t| t.lock().unwrap().saved_as() == archive.path())
+            .unwrap_or(done);
+        // Two parts can finish at the same moment: the other has seen to it.
+        let is_done = match &first.lock().unwrap().unpack {
+            Some(UnpackState::Done { folder, .. }) => folder.is_dir(),
+            _ => false,
+        };
+        if !asked && (!every || is_done || !archive.path().is_file()) {
+            return;
+        }
+        for part in &parts {
+            let mut t = part.lock().unwrap();
+            t.unpack_when_done = false;
+            t.unpack_password = None;
+        }
+        if available_space(archive.path()).is_ok_and(|free| free < size) {
+            let error = "there isn't enough free space for its files".to_string();
+            first.lock().unwrap().unpack = Some(UnpackState::Failed { error });
+            return;
+        }
+        if let Err(e) = self.start_unpack(first, password) {
+            tracing::warn!(
+                "couldn't unpack {}: {}",
+                archive.path().display(),
+                e.message
+            );
+        }
+    }
+
+    fn start_unpack(
+        &self,
+        task: &Arc<Mutex<TaskRecord>>,
+        password: Option<String>,
+    ) -> Result<DownloadSummary, RpcError> {
         let (archive, percent) = {
             let mut t = task.lock().unwrap();
             let file = finished_file(&t)?;
             if matches!(t.unpack, Some(UnpackState::Running { .. })) {
-                return Err(RpcError::operation_in_progress(&p.id, "unpack"));
+                return Err(RpcError::operation_in_progress(&t.id, "unpack"));
             }
-            let name = t.filename.clone();
-            let archive = archive_of(&file).ok_or_else(|| {
-                RpcError::invalid_params(format!("{name} isn't an archive: {UNPACK_KINDS}"))
-            })?;
+            let archive = archive_of(&file)
+                .ok_or_else(|| RpcError::invalid_params(not_an_archive(&t.filename)))?;
             let percent = Arc::new(AtomicU8::new(u8::MAX));
             t.unpack = Some(UnpackState::Running { percent: None });
             t.unpack_percent = Some(Arc::clone(&percent));
@@ -38,12 +146,11 @@ impl DaemonCore {
         };
         self.persist();
         let summary = task.lock().unwrap().to_summary();
-        self.note_after(p.by, p.ai_app.as_deref(), true, &summary);
         let core = self.clone();
-        let job_task = Arc::clone(&task);
+        let job_task = Arc::clone(task);
         let started = run_apart("rustdm-unpack", move || {
             let task = job_task;
-            let result = crate::unpack::unpack(&archive, p.password.as_deref(), &percent);
+            let result = crate::unpack::unpack(&archive, password.as_deref(), &percent);
             let state = match result {
                 Ok(done) => UnpackState::Done {
                     folder: done.folder,
@@ -59,7 +166,7 @@ impl DaemonCore {
             });
         });
         if let Err(error) = started {
-            self.finish(&task, |t| {
+            self.finish(task, |t| {
                 t.unpack = Some(UnpackState::Failed { error });
                 t.unpack_percent = None;
             });
@@ -123,6 +230,41 @@ fn scan(targets: &[PathBuf]) -> ScanState {
         },
         Verdict::NoScanner(hint) => ScanState::NoScanner { hint },
         Verdict::Failed(error) => ScanState::Failed { error },
+    }
+}
+
+fn not_an_archive(name: &str) -> String {
+    format!("{name} isn't an archive: {UNPACK_KINDS}")
+}
+
+/// Unpack `t` once it is finished. Asked again by the user, it is not.
+fn plan_unpack(
+    t: &mut TaskRecord,
+    password: Option<String>,
+    by: Option<AddedBy>,
+) -> Result<(), RpcError> {
+    if t.status == DownloadStatus::Cancelled {
+        return Err(RpcError::invalid_params(format!(
+            "{}: {NOT_FINISHED}",
+            t.filename
+        )));
+    }
+    // Before the engine has picked a name, a link's may say nothing.
+    let other_file = t.output.as_deref().is_some_and(|f| archive_of(f).is_none());
+    if t.video.is_some() || other_file {
+        return Err(RpcError::invalid_params(not_an_archive(&t.filename)));
+    }
+    t.unpack_when_done = by == Some(AddedBy::Ai) || !t.unpack_when_done;
+    t.unpack_password = password.filter(|_| t.unpack_when_done);
+    Ok(())
+}
+
+impl TaskRecord {
+    /// Where its file is, or will be as far as is known.
+    fn saved_as(&self) -> PathBuf {
+        self.output
+            .clone()
+            .unwrap_or_else(|| self.directory.join(&self.filename))
     }
 }
 

@@ -991,6 +991,9 @@ pub struct SavedDefaults {
     /// download. `None` means on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep_awake: Option<bool>,
+    /// Every finished archive is unpacked. `None` means off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unpack_finished: Option<bool>,
 }
 
 fn yes() -> bool {
@@ -1023,6 +1026,9 @@ pub struct DownloadDefaults {
     /// download.
     #[serde(default = "yes")]
     pub keep_awake: bool,
+    /// Every finished archive is unpacked into a new folder beside it.
+    #[serde(default)]
+    pub unpack_finished: bool,
 }
 
 /// Fields left out keep their current value.
@@ -1046,6 +1052,8 @@ pub struct SetDefaultsParams {
     pub sort_by_type: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep_awake: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unpack_finished: Option<bool>,
 }
 
 /// `download.place`: where a browser download that waits for its folder goes,
@@ -1153,6 +1161,9 @@ pub struct DownloadSummary {
     /// Unpacking the finished file, once asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unpack: Option<UnpackState>,
+    /// It will be unpacked once it is finished: asked for before it was.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unpack_when_done: bool,
     /// The virus scan of the finished file, once asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scan: Option<ScanState>,
@@ -1208,6 +1219,8 @@ pub enum ScanState {
 }
 
 /// `download.unpack`: unpack a finished download into a new folder beside it.
+/// One that isn't finished is unpacked once it is; asked again by the user, it
+/// is not.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnpackParams {
     pub id: String,

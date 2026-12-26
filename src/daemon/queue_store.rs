@@ -95,6 +95,9 @@ pub struct SavedDownload {
     /// Unpacking the finished file. Missing from older queue files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unpack: Option<crate::ipc::protocol::UnpackState>,
+    /// It will be unpacked once it is finished. Missing from older queue files.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unpack_when_done: bool,
     /// The virus scan of the finished file. Missing from older queue files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scan: Option<crate::ipc::protocol::ScanState>,

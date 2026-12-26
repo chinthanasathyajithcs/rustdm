@@ -513,6 +513,7 @@ async fn run(cli: Cli) -> CliResult {
                 ask_before_ai_downloads: None,
                 ai_slows_any_download: None,
                 keep_awake: None,
+                unpack_finished: None,
                 ask_where_to_save,
                 sort_by_type,
             };
@@ -1091,6 +1092,7 @@ mod tests {
                 ask_before_ai_downloads: false,
                 ai_slows_any_download: true,
                 keep_awake: true,
+                unpack_finished: false,
                 ask_where_to_save: true,
                 sort_by_type: false,
             }),

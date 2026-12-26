@@ -146,6 +146,10 @@ pub struct TaskRecord {
     pub unpack: Option<UnpackState>,
     /// How far a running unpack is (255 until known). Not saved.
     pub unpack_percent: Option<Arc<AtomicU8>>,
+    /// Unpack it once it is finished: asked for before it was.
+    pub unpack_when_done: bool,
+    /// The password given with that wish. Not saved: it would be readable.
+    pub unpack_password: Option<String>,
     /// The virus scan of the finished file, once asked for.
     pub scan: Option<ScanState>,
     /// When it starts or pauses by itself, and a speed cap that ends (N1d).
@@ -244,6 +248,8 @@ impl TaskRecord {
             signed_in: false,
             unpack: None,
             unpack_percent: None,
+            unpack_when_done: false,
+            unpack_password: None,
             scan: None,
             schedule: Schedule::default(),
         }
@@ -278,6 +284,7 @@ impl TaskRecord {
         rec.size_hint = saved.size_hint;
         rec.signed_in = saved.signed_in || saved.has_cookies;
         (rec.unpack, rec.scan) = after_restart(saved.unpack, saved.scan);
+        rec.unpack_when_done = saved.unpack_when_done;
         rec.schedule = saved.schedule.unwrap_or_default();
         rec.video = saved.video;
         (rec.quality, rec.quality_text) = read_saved_quality(&rec.id, saved.quality);
@@ -321,6 +328,7 @@ impl TaskRecord {
             size_hint: self.size_hint,
             signed_in: self.signed_in,
             unpack: self.unpack.clone(),
+            unpack_when_done: self.unpack_when_done,
             scan: self.scan.clone(),
             schedule: self.schedule.if_set(),
         }
@@ -440,6 +448,7 @@ impl TaskRecord {
             ai_app: self.ai_app.clone(),
             request: self.request.clone(),
             unpack: self.unpack_now(),
+            unpack_when_done: self.unpack_when_done,
             scan: self.scan.clone(),
             schedule: self.schedule.if_set(),
         }

@@ -2146,7 +2146,38 @@ async fn unpack_puts_a_finished_zip_in_a_new_folder_and_wait_follows_it() {
 }
 
 #[tokio::test]
-async fn unpack_says_what_is_not_an_archive_or_not_finished_or_not_yours() {
+async fn unpack_is_remembered_for_a_download_that_is_still_running() {
+    let w = world().await;
+    let s = TestServer::start(
+        zip_bytes(),
+        rustdm::testing::Mode::Throttle { bytes_per_sec: 200 },
+    )
+    .await;
+    download(&w, json!({ "links": [at(&s, "/tool.zip")] })).await;
+    let reply = call(&w.claude, "unpack", json!({ "id": "dl_1" })).await;
+    assert!(
+        reply
+            .text
+            .contains("unpacks it by itself once it is finished"),
+        "{}",
+        reply.text
+    );
+    assert_eq!(reply.data["unpack_when_done"], true);
+    // Asked twice, it still does.
+    let reply = call(&w.claude, "unpack", json!({ "id": "dl_1" })).await;
+    assert_eq!(reply.data["unpack_when_done"], true);
+    wait_done(&w.core, "dl_1").await;
+    let reply = call(
+        &w.claude,
+        "wait",
+        json!({ "ids": ["dl_1"], "max_seconds": 10 }),
+    )
+    .await;
+    assert!(reply.text.contains("unpacked: 2 files"), "{}", reply.text);
+}
+
+#[tokio::test]
+async fn unpack_says_what_is_not_an_archive_or_not_yours() {
     let w = world().await;
     let s = archives().await;
     download(&w, json!({ "links": [at(&s, "/a.bin")] })).await;
