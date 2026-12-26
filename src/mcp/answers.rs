@@ -6,7 +6,7 @@ use crate::ipc::protocol::{
     ChecksumState, DownloadStatus, DownloadSummary, FolderListing, Found, LinkCheck, LinkKind,
     LookUpResult, ScanState, UnpackState, WaitReason,
 };
-use crate::tui::format::{format_bytes, format_eta, format_speed};
+use crate::tui::format::{format_bytes, format_eta, format_speed, format_speed_cap};
 use serde::Serialize;
 use std::path::PathBuf;
 
@@ -117,6 +117,49 @@ pub fn view(d: &DownloadSummary) -> DownloadView {
         virus_scan: d.scan.clone(),
         schedule: d.schedule,
     }
+}
+
+/// One of the user's own downloads: never its link, folder or error.
+#[derive(Debug, Clone, Serialize)]
+pub struct UsersView {
+    pub id: String,
+    pub name: String,
+    pub state: DownloadStatus,
+    pub size_bytes: Option<u64>,
+    pub percent: Option<u8>,
+    pub speed_bps: u64,
+    /// The speed cap it has; 0 means none.
+    pub max_bytes_per_sec: u64,
+}
+
+pub fn users_view(d: &DownloadSummary) -> UsersView {
+    UsersView {
+        id: d.id.clone(),
+        name: d.filename.clone(),
+        state: d.status,
+        size_bytes: d.total_bytes,
+        percent: percent(d),
+        speed_bps: d.speed_bps,
+        max_bytes_per_sec: d.max_bytes_per_sec,
+    }
+}
+
+/// "dl_4 · game.iso · 42% of 5.8 GiB · 12.0 MiB/s · capped at 500.0 KiB/s".
+pub fn users_line(d: &DownloadSummary) -> String {
+    let size = size_text(d.total_bytes);
+    let mut parts = vec![d.id.clone(), d.filename.clone()];
+    parts.push(match percent(d) {
+        Some(p) => format!("{p}% of {size}"),
+        None => size,
+    });
+    if d.speed_bps > 0 {
+        parts.push(format_speed(d.speed_bps));
+    }
+    parts.push(match d.max_bytes_per_sec {
+        0 => "no speed cap".to_string(),
+        bps => format!("capped at {}", format_speed_cap(bps)),
+    });
+    parts.join(" · ")
 }
 
 fn percent(d: &DownloadSummary) -> Option<u8> {

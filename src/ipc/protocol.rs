@@ -978,6 +978,9 @@ pub struct SavedDefaults {
     /// Ask-me: every AI download waits for the user's OK. `None` means off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask_before_ai_downloads: Option<bool>,
+    /// An AI app may cap the speed of the user's own downloads. `None` means on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_slows_any_download: Option<bool>,
     /// A browser download waits for the user to pick its folder. `None` means on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask_where_to_save: Option<bool>,
@@ -1002,6 +1005,9 @@ pub struct DownloadDefaults {
     /// Ask-me: every AI download waits for the user's OK.
     #[serde(default)]
     pub ask_before_ai_downloads: bool,
+    /// An AI app may cap the speed of the user's own downloads, nothing else.
+    #[serde(default = "yes")]
+    pub ai_slows_any_download: bool,
     /// A browser download waits for the user to pick its folder.
     #[serde(default = "yes")]
     pub ask_where_to_save: bool,
@@ -1024,6 +1030,8 @@ pub struct SetDefaultsParams {
     pub show_claude_downloads: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask_before_ai_downloads: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_slows_any_download: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask_where_to_save: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

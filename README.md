@@ -62,7 +62,8 @@ You can close your AI app after asking. Start times, stop times and timed speed 
 
 ### You stay in control
 
-- Your AI sees only the downloads it started, and never uses your browser's sign-ins.
+- Your AI controls only the downloads it started, and never uses your browser's sign-ins.
+- When you ask, it can also slow down your other downloads. It can't pause, cancel or open them. To stop this, turn off **AI can slow any download** in Settings.
 - It needs your OK before it saves anywhere outside your download folder.
 - Turn on **Ask before AI downloads** in Settings to OK every one yourself.
 - The **Logs** screen shows what each app did, and when.

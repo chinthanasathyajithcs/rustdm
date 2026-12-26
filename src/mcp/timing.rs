@@ -33,7 +33,8 @@ pub struct ScheduleToolParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SpeedParams {
-    /// Your downloads, such as ["dl_3"]. Leave out with `all`.
+    /// Downloads such as ["dl_3"]: yours, or the user's own that `list` shows.
+    /// Leave out with `all`.
     #[serde(default)]
     pub ids: Option<Vec<String>>,
     /// Cap every rustdm download together, the user's own too. Only when the
@@ -152,7 +153,7 @@ impl RustdmServer {
             (true, None) => self.cap_all(bytes_per_sec, for_secs).await,
             (false, Some(ids)) if !ids.is_empty() => {
                 self.each_id(&ids, |id| async move {
-                    self.ai_download(&id).await?;
+                    self.slowable_download(&id).await?;
                     let params = json!({
                         "id": id, "max_bytes_per_sec": bytes_per_sec, "for_secs": for_secs,
                         "by": "ai", "ai_app": self.app_name(),

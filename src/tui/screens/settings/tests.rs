@@ -65,6 +65,7 @@ fn settings_app() -> App {
             max_bytes_per_sec: 0,
             show_claude_downloads: true,
             ask_before_ai_downloads: false,
+            ai_slows_any_download: true,
             ask_where_to_save: true,
             sort_by_type: false,
         }),
@@ -221,6 +222,7 @@ fn enter_edits_and_saves_one_field() {
             max_bytes_per_sec: None,
             show_claude_downloads: None,
             ask_before_ai_downloads: None,
+            ai_slows_any_download: None,
             ..Default::default()
         }))
     );
@@ -510,6 +512,21 @@ fn the_ask_me_row_follows_show_claude_downloads_in_order() {
     assert_eq!(
         at(SettingsField::AskBeforeAiDownloads),
         at(SettingsField::ShowClaudeDownloads) + 1
+    );
+}
+
+#[test]
+fn enter_turns_off_slowing_any_download() {
+    let mut app = settings_app();
+    app.settings.selected = SettingsField::AiSlowsAnyDownload;
+    let text = draw(&mut app);
+    assert!(text.contains("AI can slow any download"), "{text}");
+    assert_eq!(
+        send(&mut app, key(KeyCode::Enter)),
+        Some(Action::SetDefaults(SetDefaultsParams {
+            ai_slows_any_download: Some(false),
+            ..SetDefaultsParams::default()
+        }))
     );
 }
 

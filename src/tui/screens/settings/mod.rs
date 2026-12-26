@@ -65,6 +65,8 @@ pub enum SettingsField {
     ShowClaudeDownloads,
     /// Ask-me: every AI download waits for the user's OK; Enter turns it on or off.
     AskBeforeAiDownloads,
+    /// An AI app may slow the user's own downloads; Enter turns it on or off.
+    AiSlowsAnyDownload,
     /// Whether each AI app is set up to use rustdm; these rows take `i`, `u` and `x`.
     ClaudeDesktop,
     ClaudeCode,
@@ -97,7 +99,7 @@ const GROUPS: [(&str, Group); 5] = [
 ];
 
 impl SettingsField {
-    pub const ALL: [SettingsField; 24] = [
+    pub const ALL: [SettingsField; 25] = [
         SettingsField::MaxActive,
         SettingsField::TotalSpeed,
         SettingsField::Folder,
@@ -116,6 +118,7 @@ impl SettingsField {
         SettingsField::Deno,
         SettingsField::ShowClaudeDownloads,
         SettingsField::AskBeforeAiDownloads,
+        SettingsField::AiSlowsAnyDownload,
         SettingsField::ClaudeDesktop,
         SettingsField::ClaudeCode,
         SettingsField::Codex,
@@ -144,6 +147,7 @@ impl SettingsField {
             SettingsField::Deno => "deno",
             SettingsField::ShowClaudeDownloads => "Show Claude's downloads",
             SettingsField::AskBeforeAiDownloads => "Ask before AI downloads",
+            SettingsField::AiSlowsAnyDownload => "AI can slow any download",
             SettingsField::ClaudeDesktop => "Claude Desktop",
             SettingsField::ClaudeCode => "Claude Code",
             SettingsField::Codex => "Codex",
@@ -172,6 +176,7 @@ impl SettingsField {
             | SettingsField::SortByType
             | SettingsField::ShowClaudeDownloads
             | SettingsField::AskBeforeAiDownloads
+            | SettingsField::AiSlowsAnyDownload
             | SettingsField::ClaudeDesktop
             | SettingsField::ClaudeCode
             | SettingsField::Codex
@@ -200,6 +205,7 @@ impl SettingsField {
             | SettingsField::Deno => Group::Tools,
             SettingsField::ShowClaudeDownloads
             | SettingsField::AskBeforeAiDownloads
+            | SettingsField::AiSlowsAnyDownload
             | SettingsField::ClaudeDesktop
             | SettingsField::ClaudeCode
             | SettingsField::Codex
@@ -261,6 +267,7 @@ impl SettingsField {
             self,
             SettingsField::ShowClaudeDownloads
                 | SettingsField::AskBeforeAiDownloads
+                | SettingsField::AiSlowsAnyDownload
                 | SettingsField::AskWhereToSave
                 | SettingsField::SortByType
         )
@@ -337,6 +344,7 @@ fn current_value(app: &App, field: SettingsField) -> Option<String> {
         SettingsField::Rustdm => Some(rustdm_value(app)),
         SettingsField::ShowClaudeDownloads => defaults.map(|d| on_off(d.show_claude_downloads)),
         SettingsField::AskBeforeAiDownloads => defaults.map(|d| on_off(d.ask_before_ai_downloads)),
+        SettingsField::AiSlowsAnyDownload => defaults.map(|d| on_off(d.ai_slows_any_download)),
         SettingsField::AskWhereToSave => defaults.map(|d| on_off(d.ask_where_to_save)),
         SettingsField::SortByType => defaults.map(|d| on_off(d.sort_by_type)),
         SettingsField::ClaudeDesktop
@@ -382,6 +390,10 @@ fn toggle_switch(app: &mut App) -> Option<Action> {
         },
         SettingsField::AskBeforeAiDownloads => SetDefaultsParams {
             ask_before_ai_downloads: Some(!defaults.ask_before_ai_downloads),
+            ..Default::default()
+        },
+        SettingsField::AiSlowsAnyDownload => SetDefaultsParams {
+            ai_slows_any_download: Some(!defaults.ai_slows_any_download),
             ..Default::default()
         },
         SettingsField::AskWhereToSave => SetDefaultsParams {
@@ -555,6 +567,7 @@ fn parse_field(field: SettingsField, text: &str) -> Result<Action, String> {
         }
         SettingsField::ShowClaudeDownloads
         | SettingsField::AskBeforeAiDownloads
+        | SettingsField::AiSlowsAnyDownload
         | SettingsField::ClaudeDesktop
         | SettingsField::ClaudeCode
         | SettingsField::Codex
@@ -684,6 +697,7 @@ fn render_field_block(
         let indent = Span::raw(" ".repeat((INDENT + LABEL_WIDTH) as usize));
         let what = match field {
             SettingsField::AskBeforeAiDownloads => "every AI download waits for your OK",
+            SettingsField::AiSlowsAnyDownload => "only the speed, never pause or cancel",
             SettingsField::AskWhereToSave => "browser downloads wait for you to pick a folder",
             SettingsField::SortByType => "Video, Music, Documents, Compressed, Programs",
             _ => "opens rdm when Claude downloads",
