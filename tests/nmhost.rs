@@ -177,7 +177,14 @@ async fn the_host_notes_which_browser_started_it() {
     let env = Env::new();
     let chrome = env.dir.path().join("google").join("chrome");
     std::fs::create_dir_all(chrome.parent().unwrap()).unwrap();
-    std::fs::copy("/bin/sh", &chrome).unwrap();
+    // `cp`, not `fs::copy`: a program this process still had open for writing
+    // while another test forks can't be started ("Text file busy").
+    let copied = std::process::Command::new("cp")
+        .arg("/bin/sh")
+        .arg(&chrome)
+        .status()
+        .unwrap();
+    assert!(copied.success());
     let mut command = Command::new(&chrome);
     command
         .args(["-c", r#""$0" "$1"; exit $?"#])
