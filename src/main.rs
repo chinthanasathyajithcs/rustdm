@@ -512,6 +512,7 @@ async fn run(cli: Cli) -> CliResult {
                 show_claude_downloads,
                 ask_before_ai_downloads: None,
                 ai_slows_any_download: None,
+                keep_awake: None,
                 ask_where_to_save,
                 sort_by_type,
             };
@@ -1089,6 +1090,7 @@ mod tests {
                 show_claude_downloads: true,
                 ask_before_ai_downloads: false,
                 ai_slows_any_download: true,
+                keep_awake: true,
                 ask_where_to_save: true,
                 sort_by_type: false,
             }),

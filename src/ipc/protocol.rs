@@ -987,6 +987,10 @@ pub struct SavedDefaults {
     /// New downloads go into a folder for their type. `None` means off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sort_by_type: Option<bool>,
+    /// The computer doesn't fall asleep by itself while there is something to
+    /// download. `None` means on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_awake: Option<bool>,
 }
 
 fn yes() -> bool {
@@ -1015,6 +1019,10 @@ pub struct DownloadDefaults {
     /// type, such as `Video`, inside the download folder.
     #[serde(default)]
     pub sort_by_type: bool,
+    /// The computer doesn't fall asleep by itself while there is something to
+    /// download.
+    #[serde(default = "yes")]
+    pub keep_awake: bool,
 }
 
 /// Fields left out keep their current value.
@@ -1036,6 +1044,8 @@ pub struct SetDefaultsParams {
     pub ask_where_to_save: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sort_by_type: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_awake: Option<bool>,
 }
 
 /// `download.place`: where a browser download that waits for its folder goes,

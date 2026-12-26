@@ -66,6 +66,7 @@ fn settings_app() -> App {
             show_claude_downloads: true,
             ask_before_ai_downloads: false,
             ai_slows_any_download: true,
+            keep_awake: true,
             ask_where_to_save: true,
             sort_by_type: false,
         }),
@@ -99,7 +100,7 @@ fn the_screen_shows_both_groups_with_their_values() {
 #[test]
 fn u_and_b_dispatch_tool_actions_and_enter_is_ignored_on_tools() {
     let mut app = settings_app();
-    for _ in 0..8 {
+    for _ in 0..9 {
         send(&mut app, key(KeyCode::Down));
     }
     assert_eq!(app.settings.selected, SettingsField::YtDlp);
@@ -167,7 +168,7 @@ fn tool_row_shows_version_previous_state_and_failure_note() {
         },
     ];
 
-    for _ in 0..10 {
+    for _ in 0..11 {
         send(&mut app, key(KeyCode::Down));
     }
     assert_eq!(app.settings.selected, SettingsField::Deno);
@@ -223,6 +224,7 @@ fn enter_edits_and_saves_one_field() {
             show_claude_downloads: None,
             ask_before_ai_downloads: None,
             ai_slows_any_download: None,
+            keep_awake: None,
             ..Default::default()
         }))
     );
@@ -516,6 +518,21 @@ fn the_ask_me_row_follows_show_claude_downloads_in_order() {
 }
 
 #[test]
+fn enter_turns_off_keeping_the_pc_awake() {
+    let mut app = settings_app();
+    app.settings.selected = SettingsField::KeepAwake;
+    let text = draw(&mut app);
+    assert!(text.contains("Keep the PC awake"), "{text}");
+    assert_eq!(
+        send(&mut app, key(KeyCode::Enter)),
+        Some(Action::SetDefaults(SetDefaultsParams {
+            keep_awake: Some(false),
+            ..SetDefaultsParams::default()
+        }))
+    );
+}
+
+#[test]
 fn enter_turns_off_slowing_any_download() {
     let mut app = settings_app();
     app.settings.selected = SettingsField::AiSlowsAnyDownload;
@@ -546,12 +563,13 @@ fn every_ai_app_has_a_row_and_an_app_not_installed_takes_no_keys() {
     app.settings.selected = SettingsField::Codex;
     let text = draw(&mut app);
     assert!(text.contains("AI apps"), "{text}");
-    assert!(text.contains("Not on this computer"), "{text}");
     assert_eq!(
         send(&mut app, key(KeyCode::Char('i'))),
         Some(Action::Claude(AiApp::Codex, ClaudeOp::SetUp))
     );
     app.settings.selected = SettingsField::Cursor;
+    let text = draw(&mut app);
+    assert!(text.contains("Not on this computer"), "{text}");
     assert_eq!(send(&mut app, key(KeyCode::Char('i'))), None);
 }
 
@@ -646,7 +664,7 @@ fn with_browsers(found: &[(Browser, Option<u64>)]) -> App {
 #[test]
 fn each_browser_found_has_a_row_and_enter_connects_it() {
     let mut app = with_browsers(&[(Browser::Chrome, Some(now_unix())), (Browser::Edge, None)]);
-    app.settings.selected = SettingsField::SortByType;
+    app.settings.selected = SettingsField::KeepAwake;
     send(&mut app, key(KeyCode::Down));
     assert_eq!(app.settings.selected, SettingsField::Chrome);
     let text = draw(&mut app);
@@ -672,7 +690,7 @@ fn each_browser_found_has_a_row_and_enter_connects_it() {
 fn without_browsers_their_group_is_not_there() {
     let mut app = with_browsers(&[]);
     assert!(!draw(&mut app).contains("Browsers"));
-    app.settings.selected = SettingsField::SortByType;
+    app.settings.selected = SettingsField::KeepAwake;
     send(&mut app, key(KeyCode::Down));
     assert_eq!(app.settings.selected, SettingsField::Rustdm);
 }

@@ -2,6 +2,7 @@ pub mod activity;
 mod activity_notes;
 mod after;
 pub mod ai_rules;
+mod awake;
 mod cloud_links;
 pub mod core;
 pub mod defaults;

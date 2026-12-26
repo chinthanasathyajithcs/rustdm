@@ -547,9 +547,9 @@ async fn settings_screen_polls_tools_and_u_requests_an_update() {
     events.send(key(KeyCode::Char('s'))).await.unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
 
-    // Down to yt-dlp: eight rows, and one for each browser on this computer.
+    // Down to yt-dlp: nine rows, and one for each browser on this computer.
     let browsers = rustdm::browsers::find::installed().len();
-    for _ in 0..8 + browsers {
+    for _ in 0..9 + browsers {
         events.send(key(KeyCode::Down)).await.unwrap();
     }
     // Press 'u' to update tool

@@ -125,7 +125,7 @@ The dashboard runs in a terminal window, with the keyboard or the mouse. Close i
   <img src="docs/images/while-you-sleep.webp" width="100%" alt="A 62 GB file, downloaded while you slept. 22:40: you tell your AI to start it at midnight and stop at 6, because your internet is free then. 0:00: it starts by itself. 4:06: the server is busy; it waits a little and asks again. 6:00: it stops by itself with 71% on your disk. Nothing is downloaded by day. 22:15: you say, same again tonight. 2:27: Downloaded.">
 </p>
 
-Some internet plans are cheaper or free at night. Tell your AI the hours, or set them yourself. rustdm downloads only between them, as long as the PC is on and awake:
+Some internet plans are cheaper or free at night. Tell your AI the hours, or set them yourself. rustdm downloads only between them. Leave the PC on and plugged in: it won't fall asleep by itself while something is downloading, or due to start within 12 hours. Pressing Sleep or closing the lid still puts it to sleep.
 
 ```text
 rdm schedule dl_3 --start 00:00 --pause 06:00
@@ -151,7 +151,7 @@ rdm schedule dl_3 --start 00:00 --pause 06:00
 ### Windows
 
 1. Download `rustdm-setup-<version>.exe` from the [Releases](https://github.com/chinthanasathyajithcs/rustdm/releases) page and run it. Install it just for you (no administrator rights needed) or for everyone on this PC.
-2. Pick what it sets up: shortcuts, the connection to Chrome and Edge, the AI apps it finds, and starting rustdm in the background.
+2. Pick what it sets up: shortcuts, the connection to Chrome and Edge, the AI apps it finds, and starting rustdm in the background, now and each time you log in.
 3. To catch browser downloads, open rustdm. **Connect your browser** finds Chrome, Edge, Brave and Vivaldi, opens the [rustdm extension](https://chromewebstore.google.com/detail/hdfgdanbfiphfhnblakaenlbfedipepc) in the Chrome Web Store for you to add, and says when the browser is connected. It is always there under **Settings → Browsers**.
 
 > **The setup isn't signed yet**, so Windows may warn you before it runs: choose **More info**, then **Run anyway**. To check your copy first, compare `Get-FileHash rustdm-setup-<version>.exe` in PowerShell with the `.sha256` file beside it on the Releases page.
