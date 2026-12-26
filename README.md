@@ -154,6 +154,7 @@ rdm schedule dl_3 --start 00:00 --pause 06:00
 1. Download `rustdm-setup-<version>.exe` from the [Releases](https://github.com/chinthanasathyajithcs/rustdm/releases) page and run it. Install it just for you (no administrator rights needed) or for everyone on this PC.
 2. Pick what it sets up: shortcuts, the `rdm` command, and starting rustdm in the background, now and each time you log in.
 3. Open rustdm. The first time, it asks which browsers and AI apps to connect. For a browser, it opens the [rustdm extension](https://chromewebstore.google.com/detail/hdfgdanbfiphfhnblakaenlbfedipepc) in the Chrome Web Store for you to add, and says when the browser is connected. You can change all of this later in **Settings**.
+4. A short guide then shows you around. Press `?` and then `g` to see it again.
 
 > **The setup isn't signed yet**, so Windows may warn you before it runs: choose **More info**, then **Run anyway**. To check your copy first, compare `Get-FileHash rustdm-setup-<version>.exe` in PowerShell with the `.sha256` file beside it on the Releases page.
 

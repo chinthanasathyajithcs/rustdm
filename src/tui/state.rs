@@ -243,6 +243,8 @@ pub struct App {
     pub update_later: Option<String>,
     /// The welcome page was answered (see `prefs`).
     pub welcomed: bool,
+    /// The guide was closed once (see `prefs`).
+    pub guided: bool,
     /// Every notice shown, oldest first, up to `NOTICE_HISTORY`.
     pub history: VecDeque<Notice>,
     pub hits: HitMap,
@@ -292,6 +294,7 @@ impl Default for App {
             newer_rustdm: None,
             update_later: None,
             welcomed: false,
+            guided: false,
             history: VecDeque::new(),
             hits: HitMap::default(),
             details_rows: crate::tui::screens::downloads::DETAILS_HEIGHT,
@@ -316,6 +319,7 @@ impl App {
             browsers_not_offered: saved.browsers_not_offered,
             update_later: saved.update_later,
             welcomed: saved.welcomed,
+            guided: saved.guided,
             ..Self::default()
         }
     }
@@ -328,6 +332,7 @@ impl App {
             browsers_not_offered: self.browsers_not_offered,
             update_later: self.update_later.clone(),
             welcomed: self.welcomed,
+            guided: self.guided,
         }
     }
 
@@ -352,6 +357,7 @@ impl App {
                 self.save_prefs("choice");
             }
             Some(Dialog::Welcome(page)) => self.welcome_closed(&page),
+            Some(Dialog::Guide(_)) => self.guide_closed(),
             _ => {}
         }
     }

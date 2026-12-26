@@ -29,6 +29,9 @@ pub struct DashboardPrefs {
     /// The welcome page was shown and answered.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub welcomed: bool,
+    /// The guide was shown and closed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub guided: bool,
 }
 
 /// The saved prefs; a missing or unreadable file means the defaults.
@@ -103,6 +106,7 @@ mod tests {
             browsers_not_offered: true,
             update_later: Some("9.0.0".to_string()),
             welcomed: true,
+            guided: true,
         };
         save(&path, &prefs).unwrap();
         assert_eq!(load(&path), prefs);

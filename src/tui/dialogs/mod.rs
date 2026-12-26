@@ -5,6 +5,7 @@ pub mod add;
 pub mod confirm;
 pub mod connect;
 pub mod files;
+pub mod guide;
 pub mod quality;
 pub mod save;
 pub mod speed;
@@ -19,6 +20,7 @@ use add::AddDialog;
 use confirm::ConfirmDialog;
 use connect::ConnectDialog;
 use files::FilesDialog;
+use guide::GuideDialog;
 use quality::QualityDialog;
 use ratatui::crossterm::event::{Event, KeyCode};
 use ratatui::layout::Rect;
@@ -70,6 +72,7 @@ pub enum Dialog {
     Update(UpdateDialog),
     // Boxed: it holds the lists of browsers and AI apps.
     Welcome(Box<WelcomeDialog>),
+    Guide(GuideDialog),
 }
 
 impl Dialog {
@@ -84,6 +87,7 @@ impl Dialog {
             Dialog::Save(d) => d.handle_event(event),
             Dialog::Update(d) => d.handle_event(event),
             Dialog::Welcome(d) => d.handle_event(event),
+            Dialog::Guide(d) => d.handle_event(event),
         }
     }
 
@@ -98,6 +102,7 @@ impl Dialog {
             Dialog::Save(d) => d.click(target),
             Dialog::Update(d) => d.click(target),
             Dialog::Welcome(d) => d.click(target),
+            Dialog::Guide(d) => d.click(target),
         }
     }
 
@@ -113,6 +118,7 @@ impl Dialog {
             Dialog::Save(d) => d.render(frame, area),
             Dialog::Update(d) => d.render(frame, area),
             Dialog::Welcome(d) => d.render(frame, area),
+            Dialog::Guide(d) => d.render(frame, area),
         }
     }
 
@@ -128,7 +134,7 @@ impl Dialog {
             Dialog::Save(d) => d.set_error(err),
             Dialog::Update(d) => d.set_error(err),
             // Each app's answer is shown on its own row.
-            Dialog::Welcome(_) => {}
+            Dialog::Welcome(_) | Dialog::Guide(_) => {}
         }
     }
 
@@ -144,6 +150,7 @@ impl Dialog {
             Dialog::Save(d) => d.is_pending(),
             Dialog::Update(d) => d.is_pending(),
             Dialog::Welcome(d) => d.is_pending(),
+            Dialog::Guide(_) => false,
         }
     }
 }

@@ -117,6 +117,10 @@ fn handle_key(app: &mut App, key: &KeyEvent) -> Option<Action> {
             app.help_open = !app.help_open;
             None
         }
+        KeyCode::Char('g') if app.help_open => {
+            app.open_guide();
+            None
+        }
         KeyCode::Esc if app.help_open => {
             app.help_open = false;
             None
@@ -178,7 +182,10 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     if !app.dialogs.is_empty() {
         // Dim what is behind, then draw the stack bottom to top.
         frame.buffer_mut().set_style(area, theme::BEHIND_DIALOG);
-        for dialog in &app.dialogs {
+        for dialog in &mut app.dialogs {
+            if let Dialog::Guide(guide) = dialog {
+                guide.look_at(&app.hits, area);
+            }
             app.hits.dialog = dialog.render(frame, area);
         }
     }

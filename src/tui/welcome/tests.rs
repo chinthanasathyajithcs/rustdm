@@ -52,6 +52,10 @@ fn draw(app: &mut App, width: u16, height: u16) -> String {
     screen_text(&terminal)
 }
 
+fn shows_guide(app: &App) -> bool {
+    matches!(app.dialogs.as_slice(), [Dialog::Guide(_)])
+}
+
 fn has(text: &str, parts: &[&str]) {
     for part in parts {
         assert!(text.contains(part), "{part:?} in\n{text}");
@@ -134,7 +138,7 @@ fn ai_apps_are_set_up_first_and_then_the_browsers_one_by_one() {
     assert_eq!(press(&mut app, KeyCode::Enter), open(Browser::Edge));
     has(&draw(&mut app, 120, 30), &["[ Enter Open rustdm ]"]);
     assert_eq!(press(&mut app, KeyCode::Enter), None);
-    assert!(app.dialogs.is_empty());
+    assert!(shows_guide(&app), "the guide comes next");
     assert!(!app.browsers_not_offered, "Edge isn't connected yet");
 }
 
@@ -143,7 +147,7 @@ fn not_now_is_remembered_for_the_browsers_too() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = started(dir.path());
     assert_eq!(press(&mut app, KeyCode::Esc), None);
-    assert!(app.dialogs.is_empty());
+    assert!(shows_guide(&app), "the guide comes next");
 
     let mut again = started(dir.path());
     again.offer_browsers(1);
@@ -176,7 +180,7 @@ fn what_is_connected_already_is_shown_and_not_asked_about() {
     has(&text, &["● Connected", "[ ] Edge", "[ Enter Open rustdm ]"]);
     assert!(!text.contains("[x]"), "{text}");
     assert_eq!(press(&mut app, KeyCode::Enter), None);
-    assert!(app.dialogs.is_empty());
+    assert!(shows_guide(&app), "the guide comes next");
 }
 
 #[test]
@@ -193,4 +197,25 @@ fn a_click_ticks_a_row() {
     });
     assert_eq!(handle_event(&mut app, &click), None);
     has(&draw(&mut app, 120, 30), &["[x] Edge"]);
+}
+
+#[test]
+fn the_guide_follows_the_welcome_page_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = started(dir.path());
+    app.offer_guide();
+    assert_eq!(app.dialogs.len(), 1, "the welcome page comes first");
+    press(&mut app, KeyCode::Esc);
+    assert!(shows_guide(&app));
+
+    // Closed with the window's own X: it is there again the next time.
+    let mut again = started(dir.path());
+    again.offer_guide();
+    assert!(shows_guide(&again));
+    press(&mut again, KeyCode::Esc);
+    assert!(again.dialogs.is_empty());
+
+    let mut third = started(dir.path());
+    third.offer_guide();
+    assert!(third.dialogs.is_empty());
 }

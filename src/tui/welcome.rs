@@ -1,11 +1,12 @@
-//! The dashboard's side of the welcome page: when it opens by itself, and
-//! what it does with the browsers and AI apps the user picked.
+//! The dashboard's side of the welcome page and the guide after it: when they
+//! open by themselves, and what happens with the user's choices.
 
 use crate::mcp::install::{AiApp, PlaceState};
+use crate::tui::dialogs::guide::GuideDialog;
 use crate::tui::dialogs::welcome::WelcomeDialog;
 use crate::tui::dialogs::Dialog;
 use crate::tui::screens::settings::claude_state;
-use crate::tui::state::App;
+use crate::tui::state::{App, Screen};
 
 impl App {
     /// Open the welcome page the first time this user opens the dashboard.
@@ -34,6 +35,30 @@ impl App {
         self.welcomed = true;
         self.browsers_not_offered |= !page.chose_a_browser();
         self.save_prefs("choice");
+        self.offer_guide();
+    }
+
+    /// Show the guide to a user who hasn't closed it yet, after the welcome
+    /// page.
+    pub fn offer_guide(&mut self) {
+        let wanted = self.welcomed && !self.guided && self.prefs_path.is_some();
+        if wanted && self.dialogs.is_empty() {
+            self.open_guide();
+        }
+    }
+
+    /// The guide points at the Downloads screen, so that is shown under it.
+    pub fn open_guide(&mut self) {
+        self.screen = Screen::Downloads;
+        self.help_open = false;
+        self.dialogs.push(Dialog::Guide(GuideDialog::default()));
+    }
+
+    pub fn guide_closed(&mut self) {
+        if !self.guided {
+            self.guided = true;
+            self.save_prefs("choice");
+        }
     }
 
     /// Show on the page what is connected now.

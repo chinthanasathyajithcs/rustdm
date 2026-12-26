@@ -62,6 +62,7 @@ pub async fn run_app<B: Backend>(
 
     app.find_browsers(&data_dir);
     app.offer_welcome();
+    app.offer_guide();
     app.offer_update();
     app.offer_browsers(crate::tools::release::now_unix());
     if !app.dialogs.is_empty() {
