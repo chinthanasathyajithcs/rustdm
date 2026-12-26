@@ -58,10 +58,26 @@ pub enum Error {
         required: u64,
         available: u64,
     },
-    #[error(transparent)]
+    #[error("{}", http_message(.0))]
     Http(#[from] reqwest::Error),
     #[error(transparent)]
     Io(#[from] std::io::Error),
+}
+
+/// What went wrong on the way to the server, in the user's words. The link is
+/// left out: the download shows it already, and it may hold a token.
+fn http_message(e: &reqwest::Error) -> &'static str {
+    if e.is_timeout() {
+        "the server doesn't answer"
+    } else if e.is_connect() {
+        "can't reach the server"
+    } else if e.is_redirect() {
+        "the link leads around in a circle"
+    } else if e.is_builder() {
+        "this link can't be opened"
+    } else {
+        "the connection to the server was lost"
+    }
 }
 
 /// Statuses that mean this link will not work as it is: stop at once, no retry.
@@ -131,6 +147,16 @@ mod tests {
             Error::CheckFailed("access denied".to_string()).to_string(),
             "Couldn't check the file: access denied."
         );
+    }
+
+    #[tokio::test]
+    async fn network_trouble_is_told_in_plain_words_without_the_link() {
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let link = "http://127.0.0.1:1/file.zip?token=secret";
+        let e = Error::from(client.get(link).send().await.unwrap_err());
+        assert_eq!(e.to_string(), "can't reach the server");
+        let e = Error::from(client.get("not a link").send().await.unwrap_err());
+        assert_eq!(e.to_string(), "this link can't be opened");
     }
 
     #[test]

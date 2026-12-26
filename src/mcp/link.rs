@@ -87,7 +87,7 @@ impl DaemonLink {
             }
         }
         Err(McpFailure::Refused(
-            "rdmd closed the connection".to_string(),
+            "rustdm closed the connection".to_string(),
         ))
     }
 

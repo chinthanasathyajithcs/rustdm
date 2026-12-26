@@ -125,7 +125,7 @@ The dashboard runs in a terminal window, with the keyboard or the mouse. Close i
   <img src="docs/images/while-you-sleep.webp" width="100%" alt="A 62 GB file, downloaded while you slept. 22:40: you tell your AI to start it at midnight and stop at 6, because your internet is free then. 0:00: it starts by itself. 4:06: the server is busy; it waits a little and asks again. 6:00: it stops by itself with 71% on your disk. Nothing is downloaded by day. 22:15: you say, same again tonight. 2:27: Downloaded.">
 </p>
 
-Some internet plans are cheaper or free at night. Tell your AI the hours, or set them yourself. rustdm downloads only between them. Leave the PC on and plugged in: it won't fall asleep by itself while something is downloading, or due to start within 12 hours. Pressing Sleep or closing the lid still puts it to sleep.
+Some internet plans are cheaper or free at night. Tell your AI the hours, or set them yourself. rustdm downloads only between them. Leave the PC on and plugged in: it won't fall asleep by itself while something is downloading, or due to start within 12 hours. Only when the internet has been gone for 30 minutes may it sleep. Pressing Sleep or closing the lid still puts it to sleep.
 
 ```text
 rdm schedule dl_3 --start 00:00 --pause 06:00

@@ -149,12 +149,9 @@ impl RpcError {
         )
     }
 
+    /// `detail` is shown to the user as it is; the code says what kind it is.
     pub fn invalid_params(detail: impl Into<String>) -> Self {
-        Self::new(
-            CODE_INVALID_PARAMS,
-            format!("Invalid params: {}", detail.into()),
-            None,
-        )
+        Self::new(CODE_INVALID_PARAMS, detail.into(), None)
     }
 
     pub fn internal_error(detail: impl Into<String>) -> Self {

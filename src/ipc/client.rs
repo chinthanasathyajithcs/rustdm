@@ -19,19 +19,19 @@ const SPAWN_AGAIN_AFTER: Duration = Duration::from_secs(2);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
-    #[error("rdmd is not running")]
+    #[error("rustdm is not running")]
     NotRunning,
     #[error("{}", .0.message)]
     Rpc(RpcError),
-    #[error("rdmd closed the connection")]
+    #[error("rustdm closed the connection")]
     ConnectionClosed,
-    #[error("failed to start rdmd: {0}")]
+    #[error("couldn't start rustdm: {0}")]
     Spawn(io::Error),
-    #[error("rdmd is still not answering after {0:?}; try again in a moment")]
+    #[error("rustdm is still not answering after {0:?}; try again in a moment")]
     SpawnTimeout(Duration),
-    #[error("rdmd stopped while starting ({0}); run `rdm daemon run` in a terminal to see why")]
+    #[error("rustdm stopped while starting ({0}); run `rdm daemon run` in a terminal to see why")]
     SpawnExited(ExitStatus),
-    #[error("unexpected reply from rdmd: {0}")]
+    #[error("unexpected reply from rustdm: {0}")]
     Decode(#[from] serde_json::Error),
     #[error(transparent)]
     Transport(#[from] IpcTransportError),

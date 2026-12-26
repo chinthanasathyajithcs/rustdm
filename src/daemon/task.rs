@@ -562,7 +562,7 @@ impl TaskRecord {
                 }
                 self.output = Some(path);
                 self.total_bytes = Some(self.downloaded_bytes);
-                self.eta_secs = Some(0);
+                self.eta_secs = None;
                 self.error_message = None;
                 self.retries = 0;
                 self.offline_since = None;

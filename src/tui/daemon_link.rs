@@ -144,7 +144,10 @@ pub(crate) async fn refresh(
         }
         Err(e) => {
             app.connected = false;
-            app.notify(format!("Lost connection to rdmd ({e}); retrying"), true);
+            app.notify(
+                format!("Lost the connection to rustdm ({e}); trying again"),
+                true,
+            );
             *client = None;
         }
     }
@@ -268,7 +271,7 @@ pub(crate) async fn perform(
         }
         Action::StopDaemon => {
             conn.shutdown().await?;
-            return Ok(message("rdmd stopped".to_string()));
+            return Ok(message("rustdm stopped".to_string()));
         }
         Action::Unpack(id) => {
             let s = conn.unpack(id).await?;

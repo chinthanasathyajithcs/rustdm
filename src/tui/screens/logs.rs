@@ -73,7 +73,7 @@ pub fn read_tail(path: &Path, max_bytes: u64) -> io::Result<Vec<String>> {
 pub fn reload(app: &mut App) {
     let Some(path) = app.log_path.clone() else {
         app.logs.lines.clear();
-        app.logs.error = Some("This rdmd doesn't report where its log is".into());
+        app.logs.error = Some("This rustdm doesn't report where its log is".into());
         return;
     };
     match read_tail(&path, LOG_TAIL_BYTES) {
@@ -347,7 +347,7 @@ mod tests {
             ..App::default()
         };
         reload(&mut app);
-        assert!(draw(&mut app, 100, 30).contains("This rdmd doesn't report where its log is"));
+        assert!(draw(&mut app, 100, 30).contains("This rustdm doesn't report where its log is"));
     }
 
     #[test]
@@ -357,7 +357,7 @@ mod tests {
         numbered_log(&path, 100);
         let mut app = logs_app(&path);
         app.notify("Added dl_1 (queued)", false);
-        app.notify("rdmd is not running", true);
+        app.notify("rustdm is not running", true);
         reload(&mut app);
         let text = draw(&mut app, 100, 30);
         assert!(text.contains("line 0000100 of the daemon log"), "{text}");
@@ -366,7 +366,7 @@ mod tests {
             "only the newest fit:\n{text}"
         );
         let added = text.find("Added dl_1 (queued)").expect("first notice");
-        let failed = text.find("rdmd is not running").expect("second notice");
+        let failed = text.find("rustdm is not running").expect("second notice");
         assert!(added < failed, "newest notice last:\n{text}");
     }
 

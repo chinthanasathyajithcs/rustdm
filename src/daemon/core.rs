@@ -192,7 +192,8 @@ fn refuse_unless_open(state: &DaemonState, url: &str) -> Result<(), RpcError> {
 pub(super) fn validate_speed(bytes_per_sec: u64) -> Result<(), RpcError> {
     if bytes_per_sec != 0 && bytes_per_sec < MIN_BYTES_PER_SEC {
         return Err(RpcError::invalid_params(format!(
-            "max_bytes_per_sec must be 0 (unlimited) or at least {MIN_BYTES_PER_SEC}"
+            "The speed cap must be at least {}K, or off",
+            MIN_BYTES_PER_SEC / 1024
         )));
     }
     Ok(())
@@ -953,7 +954,7 @@ impl DaemonCore {
         if let Some(n) = params.max_active {
             if !(1..=MAX_ACTIVE_LIMIT).contains(&n) {
                 return Err(RpcError::invalid_params(format!(
-                    "max_active must be between 1 and {MAX_ACTIVE_LIMIT}"
+                    "Downloads at once must be between 1 and {MAX_ACTIVE_LIMIT}"
                 )));
             }
         }
