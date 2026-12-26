@@ -154,7 +154,7 @@ impl SettingsField {
             SettingsField::YtDlp => "yt-dlp",
             SettingsField::Ffmpeg => "ffmpeg",
             SettingsField::Deno => "deno",
-            SettingsField::ShowClaudeDownloads => "Show Claude's downloads",
+            SettingsField::ShowClaudeDownloads => "Show AI downloads",
             SettingsField::AskBeforeAiDownloads => "Ask before AI downloads",
             SettingsField::AiSlowsAnyDownload => "AI can slow any download",
             SettingsField::ClaudeDesktop => "Claude Desktop",
@@ -396,7 +396,7 @@ fn on_off(on: bool) -> String {
     if on { "On" } else { "Off" }.to_string()
 }
 
-/// Enter on "Show Claude's downloads": save the other way round.
+/// Enter on "Show AI downloads": save the other way round.
 /// Enter on a switch row: save it the other way round.
 fn toggle_switch(app: &mut App) -> Option<Action> {
     let defaults = app.defaults.as_ref()?;
@@ -728,7 +728,7 @@ fn render_field_block(
             SettingsField::SortByType => "Video, Music, Documents, Compressed, Programs",
             SettingsField::UnpackFinished => "archives, into a new folder beside them",
             SettingsField::KeepAwake => "for downloads running or due in 12 hours",
-            _ => "opens rdm when Claude downloads",
+            _ => "opens rustdm when an AI app adds a download",
         };
         let hint = Span::styled(format!("Enter Turn on or off · {what}"), theme::DIM);
         put_line(frame, rows, Line::from(vec![indent, hint]));

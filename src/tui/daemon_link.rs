@@ -181,7 +181,7 @@ pub(crate) async fn perform(
         let (which, op) = (*which, *op);
         let text = tokio::task::spawn_blocking(move || claude_setup(which, op))
             .await
-            .unwrap_or_else(|e| format!("Couldn't set Claude up: {e}"));
+            .unwrap_or_else(|e| format!("Couldn't set {} up: {e}", which.name()));
         return Ok(message(text));
     }
     let Some(conn) = client.as_mut() else {
