@@ -56,12 +56,12 @@ CloseApplications=force
 RestartApplications=no
 
 [Tasks]
-Name: "startmenu"; Description: "Add rustdm to the Start menu"
-Name: "desktop"; Description: "Put rustdm on the Desktop"
-Name: "browser"; Description: "Connect Chrome and Edge (they offer the rustdm extension when they next start)"
-Name: "aiapps"; Description: "Connect the AI apps on this computer (Claude, Codex, Cursor, Antigravity)"
-Name: "autostart"; Description: "Start rustdm in the background when you log in, so planned downloads go on after a restart"
-Name: "startnow"; Description: "Start rustdm in the background (its icon sits by the clock)"
+Name: "startmenu"; Description: "Create a Start menu shortcut"; GroupDescription: "Shortcuts:"
+Name: "desktop"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"
+Name: "browser"; Description: "Set up browser integration (Google Chrome and Microsoft Edge)"; GroupDescription: "Integration:"
+Name: "aiapps"; Description: "Set up AI application integration (Claude, Codex, Cursor and Antigravity)"; GroupDescription: "Integration:"
+Name: "autostart"; Description: "Start rustdm automatically when you sign in to Windows"; GroupDescription: "Startup:"
+Name: "startnow"; Description: "Start rustdm in the background after installation"; GroupDescription: "Startup:"
 
 [Files]
 ; rdm.exe is the whole program: the dashboard, the daemon (`rdm daemon run`),
@@ -106,10 +106,10 @@ Filename: "{sys}\conhost.exe"; Parameters: """{app}\rdm.exe"" mcp install"; Work
 ; Never as an administrator: when the setup was started as one, rustdm is
 ; left for the user to open (see RunsAsUser).
 Filename: "{app}\rdm.exe"; Parameters: "daemon start"; Flags: runhidden nowait runasoriginaluser; Tasks: startnow; Check: RunsAsUser
-Filename: "{sys}\conhost.exe"; Parameters: """{app}\rdm.exe"""; WorkingDir: "{app}"; Description: "Open rustdm now"; Flags: postinstall nowait skipifsilent runasoriginaluser; Check: RunsAsUser
+Filename: "{sys}\conhost.exe"; Parameters: """{app}\rdm.exe"""; WorkingDir: "{app}"; Description: "Launch rustdm"; Flags: postinstall nowait skipifsilent runasoriginaluser; Check: RunsAsUser
 
 ; For an app rustdm doesn't know, or one that could not be set up.
-Filename: "{win}\explorer.exe"; Parameters: """{app}\ai-apps"""; Description: "Show the files that connect other AI apps"; Flags: postinstall nowait skipifsilent unchecked runasoriginaluser; Check: RunsAsUser
+Filename: "{win}\explorer.exe"; Parameters: """{app}\ai-apps"""; Description: "View the connection files for other AI applications"; Flags: postinstall nowait skipifsilent unchecked runasoriginaluser; Check: RunsAsUser
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\ai-apps"
@@ -210,8 +210,8 @@ begin
   if (CurUninstallStep = usPostUninstall) and not UninstallSilent then begin
     DataDir := ExpandConstant('{localappdata}\rustdm');
     if DirExists(DataDir) and
-       (MsgBox('Also delete your rustdm settings and download list?' #13#10 +
-               'Files you downloaded are kept either way.' #13#10#13#10 + DataDir,
+       (MsgBox('Do you also want to remove the rustdm settings and download list?' #13#10 +
+               'Your downloaded files will not be removed.' #13#10#13#10 + DataDir,
                mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES) then
       DelTree(DataDir, True, True, True);
   end;
