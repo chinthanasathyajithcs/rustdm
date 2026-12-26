@@ -174,6 +174,31 @@ async fn check_link_describes_a_file_with_its_size() {
 }
 
 #[tokio::test]
+async fn what_an_answer_says_is_in_its_fields_too() {
+    let w = world().await;
+    let s = TestServer::start_routes(vec![("/post".to_string(), page_route("<p>Hello</p>"))]).await;
+    let page = call(&w.claude, "check_link", json!({ "link": at(&s, "/post") })).await;
+    assert!(page.text.contains("Call find_files"), "{}", page.text);
+    assert_eq!(page.data["message"], page.text);
+    let none = call(&w.claude, "list", json!({})).await;
+    assert_eq!(none.data["message"], none.text);
+}
+
+#[tokio::test]
+async fn a_dead_link_is_not_added_and_the_ai_hears_where_to_look() {
+    let w = world().await;
+    let s = TestServer::start_routes(Vec::new()).await;
+    let link = at(&s, "/old/song.mp3");
+    let reply = call(&w.claude, "download", json!({ "links": [link] })).await;
+    let said = reply.data["results"][0]["message"].as_str().unwrap();
+    assert!(said.starts_with("not added: "), "{said}");
+    assert!(said.contains("404"), "{said}");
+    assert!(said.contains("may be old"), "{said}");
+    assert!(said.contains("find_files"), "{said}");
+    assert!(w.core.list_downloads().is_empty());
+}
+
+#[tokio::test]
 async fn status_of_a_download_the_user_added_says_not_found() {
     let w = world().await;
     let id = add(
@@ -261,14 +286,14 @@ async fn a_daemon_that_cannot_start_gives_the_start_hint() {
     assert!(
         reply
             .text
-            .starts_with("rustdm's background service couldn't start ("),
+            .starts_with("rustdm's background service doesn't answer ("),
         "{}",
         reply.text
     );
     assert!(
         reply
             .text
-            .ends_with("Ask the user to run `rdm daemon start`."),
+            .ends_with("ask the user to run `rdm daemon start`."),
         "{}",
         reply.text
     );
@@ -1870,6 +1895,11 @@ async fn find_files_lists_a_pages_parts_and_adds_nothing() {
         reply.text
     );
     assert_eq!(reply.data["sets"][0]["missing"], json!([3]));
+    // Claude Code gives the AI only the fields: what to do next is there too,
+    // without the list again.
+    let next = reply.data["message"].as_str().unwrap();
+    assert!(next.contains("call download with"), "{next}");
+    assert!(!next.contains("tool.7z.001"), "{next}");
     assert!(w.core.list_downloads().is_empty(), "nothing is added");
 }
 

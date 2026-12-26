@@ -4,7 +4,8 @@
 
 use crate::daemon::log::open_log_file;
 use crate::daemon::queue_store::{default_data_dir, DATA_DIR_ENV};
-use crate::daemon::service::{run_daemon, DEFAULT_SETTLE_TIMEOUT};
+use crate::daemon::service::{run_daemon, ServiceError, DEFAULT_SETTLE_TIMEOUT};
+use crate::ipc::client::EXIT_ALREADY_RUNNING;
 use crate::ipc::transport::IpcEndpoint;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -17,9 +18,24 @@ pub fn data_dir_or_default(data_dir: Option<PathBuf>) -> PathBuf {
         .unwrap_or_else(default_data_dir)
 }
 
+/// Why `rdm daemon run` ended without being asked to.
+#[derive(Debug, thiserror::Error)]
+#[error("the daemon stopped: {0}")]
+pub struct Stopped(#[from] ServiceError);
+
+impl Stopped {
+    /// Tells the program that started the daemon whether another one runs.
+    pub fn exit_code(&self) -> u8 {
+        match self.0 {
+            ServiceError::AlreadyRunning(_) => EXIT_ALREADY_RUNNING,
+            _ => 1,
+        }
+    }
+}
+
 /// Run the daemon at `endpoint` until a stop request or a signal. Sets up
 /// logging itself (stderr and `rdmd.log`), so the caller must not.
-pub async fn run(endpoint: IpcEndpoint, data_dir: PathBuf) -> Result<(), String> {
+pub async fn run(endpoint: IpcEndpoint, data_dir: PathBuf) -> Result<(), Stopped> {
     init_logging(&data_dir);
     crate::tray::start_beside_daemon(&endpoint);
     // The daily update check, for the usual daemon only (never a test's).
@@ -37,7 +53,7 @@ pub async fn run(endpoint: IpcEndpoint, data_dir: PathBuf) -> Result<(), String>
         DEFAULT_SETTLE_TIMEOUT,
     )
     .await
-    .map_err(|e| format!("the daemon stopped: {e}"))
+    .map_err(Stopped)
 }
 
 /// Log to stderr and to `<data_dir>/rdmd.log`. When `rdm` starts the daemon in

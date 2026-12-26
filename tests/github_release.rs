@@ -259,6 +259,7 @@ async fn a_project_without_releases_says_so() {
     let core = core_for(&server);
     let why = find(&core, &server, "/me/empty").await.unwrap_err();
     assert!(why.contains("has no releases on GitHub"), "{why}");
+    assert!(why.contains("raw.githubusercontent.com"), "{why}");
     let why = find(&core, &server, "/me/nothing/releases")
         .await
         .unwrap_err();

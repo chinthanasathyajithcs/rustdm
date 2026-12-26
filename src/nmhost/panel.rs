@@ -14,6 +14,7 @@ use crate::ipc::protocol::{
 use crate::ipc::transport::IpcEndpoint;
 use serde_json::{json, Value};
 use std::io;
+use std::process::Child;
 
 /// The most downloads the panel lists.
 pub const MAX_LISTED: usize = 20;
@@ -196,7 +197,7 @@ pub async fn open(id: u64, endpoint: &IpcEndpoint) -> HostReply {
 
 /// `find_files`: rdmd keeps the page for the dashboard, which then lists its
 /// files. Starts rdmd if needed: the user asked for it.
-pub async fn find_files<S: Fn() -> io::Result<()>>(
+pub async fn find_files<S: Fn() -> io::Result<Option<Child>>>(
     id: u64,
     url: &str,
     seen: Option<SeenPage>,

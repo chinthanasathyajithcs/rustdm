@@ -4,10 +4,18 @@ use crate::ipc::transport::{IpcConnection, IpcEndpoint, IpcTransportError};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::io;
+use std::process::{Child, ExitStatus};
 use std::time::{Duration, Instant};
 
 /// How often `connect_or_spawn` retries while a freshly spawned daemon starts up.
 const SPAWN_POLL_INTERVAL: Duration = Duration::from_millis(50);
+/// How long to wait for a daemon that is starting. On a busy computer (an
+/// update, a virus scan, just turned on) that can take many seconds.
+pub const START_WAIT: Duration = Duration::from_secs(30);
+/// The exit code of `rdm daemon run` when another daemon has its lock.
+pub const EXIT_ALREADY_RUNNING: u8 = 3;
+/// How long after that to start one again: the other may have been stopping.
+const SPAWN_AGAIN_AFTER: Duration = Duration::from_secs(2);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
@@ -19,8 +27,10 @@ pub enum ClientError {
     ConnectionClosed,
     #[error("failed to start rdmd: {0}")]
     Spawn(io::Error),
-    #[error("rdmd did not start listening within {0:?}; run `rdmd` in a terminal to see why")]
+    #[error("rdmd is still not answering after {0:?}; try again in a moment")]
     SpawnTimeout(Duration),
+    #[error("rdmd stopped while starting ({0}); run `rdm daemon run` in a terminal to see why")]
+    SpawnExited(ExitStatus),
     #[error("unexpected reply from rdmd: {0}")]
     Decode(#[from] serde_json::Error),
     #[error(transparent)]
@@ -327,28 +337,51 @@ fn id_param(id: &str) -> Result<Value, serde_json::Error> {
     serde_json::to_value(DownloadIdParam { id: id.to_string() })
 }
 
-/// Connect to the daemon, calling `spawn` to start it when nothing is listening yet.
+/// Connect to the daemon, calling `spawn` to start it when nothing is listening
+/// yet. Waits up to `timeout` for a slow start, but not for a process that has
+/// stopped. `spawn` gives no process when the daemon runs inside this one.
 pub async fn connect_or_spawn<F>(
     endpoint: &IpcEndpoint,
     spawn: F,
     timeout: Duration,
 ) -> Result<DaemonClient, ClientError>
 where
-    F: FnOnce() -> io::Result<()>,
+    F: Fn() -> io::Result<Option<Child>>,
 {
     match DaemonClient::connect(endpoint).await {
         Err(ClientError::NotRunning) => {}
         other => return other,
     }
 
-    spawn().map_err(ClientError::Spawn)?;
+    let mut started = spawn().map_err(ClientError::Spawn)?;
+    let mut spawn_again_at = None;
     let deadline = Instant::now() + timeout;
     loop {
         tokio::time::sleep(SPAWN_POLL_INTERVAL).await;
         match DaemonClient::connect(endpoint).await {
-            Err(ClientError::NotRunning) if Instant::now() < deadline => continue,
-            Err(ClientError::NotRunning) => return Err(ClientError::SpawnTimeout(timeout)),
+            Err(ClientError::NotRunning) => {}
             other => return other,
         }
+        let now = Instant::now();
+        if now >= deadline {
+            return Err(ClientError::SpawnTimeout(timeout));
+        }
+        if let Some(status) = exit_of(&mut started) {
+            if status.code() != Some(EXIT_ALREADY_RUNNING.into()) {
+                return Err(ClientError::SpawnExited(status));
+            }
+            // Another daemon has the lock: it is starting, or about to stop.
+            started = None;
+            spawn_again_at = Some(now + SPAWN_AGAIN_AFTER);
+        }
+        if spawn_again_at.is_some_and(|at| now >= at) {
+            started = spawn().map_err(ClientError::Spawn)?;
+            spawn_again_at = None;
+        }
     }
+}
+
+/// How `started` ended, once it has.
+fn exit_of(started: &mut Option<Child>) -> Option<ExitStatus> {
+    started.as_mut()?.try_wait().ok().flatten()
 }

@@ -1,5 +1,5 @@
 use rustdm::daemon::DaemonServer;
-use rustdm::ipc::client::{connect_or_spawn, ClientError, DaemonClient};
+use rustdm::ipc::client::{connect_or_spawn, ClientError, DaemonClient, EXIT_ALREADY_RUNNING};
 use rustdm::ipc::protocol::{AddDownloadParams, DownloadStatus, CODE_DOWNLOAD_NOT_FOUND};
 use rustdm::ipc::transport::IpcEndpoint;
 use rustdm::testing::{pattern_bytes, Mode, TestServer};
@@ -111,11 +111,12 @@ async fn connect_or_spawn_starts_the_daemon_when_missing() {
     let mut client = connect_or_spawn(
         &endpoint,
         move || {
+            let spawn_endpoint = spawn_endpoint.clone();
             tokio::spawn(async move {
                 let server = DaemonServer::bind(&spawn_endpoint).await.unwrap();
                 server.run().await.unwrap();
             });
-            Ok(())
+            Ok(None)
         },
         Duration::from_secs(5),
     )
@@ -137,7 +138,7 @@ async fn connect_or_spawn_reuses_a_running_daemon() {
         &endpoint,
         move || {
             spawned_flag.store(true, Ordering::SeqCst);
-            Ok(())
+            Ok(None)
         },
         Duration::from_secs(5),
     )
@@ -154,11 +155,85 @@ async fn connect_or_spawn_reuses_a_running_daemon() {
 #[tokio::test]
 async fn connect_or_spawn_times_out_when_the_daemon_never_listens() {
     let endpoint = next_test_endpoint();
-    let result = connect_or_spawn(&endpoint, || Ok(()), Duration::from_millis(300)).await;
+    let result = connect_or_spawn(&endpoint, || Ok(None), Duration::from_millis(300)).await;
     match result {
         Err(ClientError::SpawnTimeout(_)) => {}
         other => panic!("expected SpawnTimeout, got {:?}", other.map(|_| ())),
     }
+}
+
+/// A program that ends at once with exit code `code`.
+fn ends_with(code: u8) -> std::io::Result<Option<std::process::Child>> {
+    let mut command = if cfg!(windows) {
+        let mut command = std::process::Command::new("cmd");
+        command.args(["/C", &format!("exit {code}")]);
+        command
+    } else {
+        let mut command = std::process::Command::new("sh");
+        command.args(["-c", &format!("exit {code}")]);
+        command
+    };
+    command.spawn().map(Some)
+}
+
+#[tokio::test]
+async fn connect_or_spawn_does_not_wait_for_a_daemon_that_has_stopped() {
+    let endpoint = next_test_endpoint();
+    let started = std::time::Instant::now();
+    let result = connect_or_spawn(&endpoint, || ends_with(1), Duration::from_secs(60)).await;
+    match result.map(|_| ()) {
+        Err(e @ ClientError::SpawnExited(_)) => {
+            assert!(e.to_string().contains("rdm daemon run"), "{e}")
+        }
+        other => panic!("expected SpawnExited, got {other:?}"),
+    }
+    assert!(started.elapsed() < Duration::from_secs(20));
+}
+
+#[tokio::test]
+async fn connect_or_spawn_waits_for_the_daemon_another_program_is_starting() {
+    let endpoint = next_test_endpoint();
+    let other = endpoint.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        let server = DaemonServer::bind(&other).await.unwrap();
+        server.run().await.unwrap();
+    });
+    // The one started here stops: the other has the lock.
+    let mut client = connect_or_spawn(
+        &endpoint,
+        || ends_with(EXIT_ALREADY_RUNNING),
+        Duration::from_secs(30),
+    )
+    .await
+    .expect("the other daemon answers");
+    client.shutdown().await.expect("shutdown");
+}
+
+#[tokio::test]
+async fn connect_or_spawn_starts_one_again_when_the_other_was_stopping() {
+    let endpoint = next_test_endpoint();
+    let again = endpoint.clone();
+    let starts = AtomicUsize::new(0);
+    let mut client = connect_or_spawn(
+        &endpoint,
+        || {
+            if starts.fetch_add(1, Ordering::SeqCst) == 0 {
+                return ends_with(EXIT_ALREADY_RUNNING);
+            }
+            let again = again.clone();
+            tokio::spawn(async move {
+                let server = DaemonServer::bind(&again).await.unwrap();
+                server.run().await.unwrap();
+            });
+            Ok(None)
+        },
+        Duration::from_secs(30),
+    )
+    .await
+    .expect("the second start answers");
+    assert_eq!(starts.load(Ordering::SeqCst), 2);
+    client.shutdown().await.expect("shutdown");
 }
 
 #[tokio::test]

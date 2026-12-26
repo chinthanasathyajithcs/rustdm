@@ -2,7 +2,7 @@
 //! not running), checks rdmd is the same version, and reconnects once after
 //! rdmd restarts.
 
-use crate::ipc::client::{connect_or_spawn, ClientError, DaemonClient};
+use crate::ipc::client::{connect_or_spawn, ClientError, DaemonClient, START_WAIT};
 use crate::ipc::protocol::{
     Found, CODE_ALREADY_DOWNLOADED, CODE_DOWNLOAD_NOT_FOUND, CODE_DUPLICATE_DOWNLOAD,
 };
@@ -10,14 +10,11 @@ use crate::ipc::transport::IpcEndpoint;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::io;
+use std::process::Child;
 use std::sync::Arc;
-use std::time::Duration;
-
-/// How long to wait for an rdmd this program started to begin listening.
-const SPAWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Starts rdmd; in tests, whatever the test needs.
-pub type Spawn = Arc<dyn Fn() -> io::Result<()> + Send + Sync>;
+pub type Spawn = Arc<dyn Fn() -> io::Result<Option<Child>> + Send + Sync>;
 
 /// Why a request to rdmd did not get an answer Claude can use.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,7 +93,7 @@ impl DaemonLink {
 
     async fn connect(&self) -> Result<DaemonClient, McpFailure> {
         let spawn = Arc::clone(&self.spawn);
-        let mut client = connect_or_spawn(&self.endpoint, move || spawn(), SPAWN_TIMEOUT)
+        let mut client = connect_or_spawn(&self.endpoint, move || spawn(), START_WAIT)
             .await
             .map_err(|e| McpFailure::NotStarted(e.to_string()))?;
         let ping = client.ping().await.map_err(failure)?;

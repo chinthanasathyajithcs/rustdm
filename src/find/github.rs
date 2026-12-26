@@ -224,7 +224,12 @@ async fn newest(client: &reqwest::Client, base: &str, t: &Target) -> Result<Pick
             (release, Vec::new())
         }
         (None, Ok(mut list)) if !list.is_empty() => (list.remove(0), list),
-        (None, Ok(_)) => return Err(format!("{}/{} has no releases on GitHub", t.owner, t.repo)),
+        (None, Ok(_)) => {
+            return Err(format!(
+                "{}/{} has no releases on GitHub. A file in the project itself is downloaded by its raw link, which starts with https://raw.githubusercontent.com/{0}/{1}/",
+                t.owner, t.repo
+            ))
+        }
         (None, Err(e)) if e == NOT_FOUND => {
             return Err(format!(
                 "{}/{} isn't a GitHub project rustdm can see",

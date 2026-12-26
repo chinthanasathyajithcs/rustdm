@@ -15,7 +15,7 @@ use crate::ipc::protocol::{
 use crate::limiter::RateLimiter;
 use crate::request_context::RequestContext;
 use crate::state::{part_path, state_path};
-use crate::template::native_path;
+use crate::template::{native_path, sanitize_component};
 use crate::tools::Tool;
 use crate::video::{Quality, VideoPlan};
 use std::path::PathBuf;
@@ -700,9 +700,9 @@ fn placeholder_name(url: &str) -> String {
     url::Url::parse(url)
         .ok()
         .and_then(|u| {
-            u.path_segments()?
-                .rfind(|s| !s.is_empty())
-                .map(|s| s.to_string())
+            let last = u.path_segments()?.rfind(|s| !s.is_empty())?;
+            let name = percent_encoding::percent_decode_str(last).decode_utf8_lossy();
+            Some(sanitize_component(&name)).filter(|name| !name.is_empty())
         })
         .unwrap_or_else(|| "download".to_string())
 }
@@ -909,6 +909,11 @@ mod tests {
     fn placeholder_name_comes_from_the_url() {
         assert_eq!(record(DownloadStatus::Queued).filename, "ubuntu.iso");
         assert_eq!(placeholder_name("http://example.com/"), "download");
+        assert_eq!(
+            placeholder_name("http://example.com/Dream%202%20%28slow%29.mp3"),
+            "Dream 2 (slow).mp3"
+        );
+        assert!(!placeholder_name("http://example.com/a%2Fb%0A.zip").contains(['/', '\n']));
     }
 
     #[test]

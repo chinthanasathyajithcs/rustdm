@@ -7,7 +7,7 @@ use rustdm::dirs::default_downloads_dir;
 use rustdm::engine::{
     build_client, download, resume_with_options, DownloadRequest, Outcome, PauseReason, Progress,
 };
-use rustdm::ipc::client::{connect_or_spawn, ClientError, DaemonClient};
+use rustdm::ipc::client::{connect_or_spawn, ClientError, DaemonClient, START_WAIT};
 use rustdm::ipc::protocol::{
     AddDownloadParams, DaemonLimits, DownloadDefaults, DownloadSummary, QueuePosition,
     SetDefaultsParams, SetLimitsParams, ToolName,
@@ -32,7 +32,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// How long `rdm` waits for a daemon it started to begin listening.
-const SPAWN_TIMEOUT: Duration = Duration::from_secs(5);
 /// How often `rdm daemon stop` checks whether the daemon has exited.
 const STOP_POLL_INTERVAL: Duration = Duration::from_millis(100);
 /// Time `rdm daemon stop` allows on top of the daemon's own settle timeout.
@@ -368,7 +367,8 @@ fn finish(result: CliResult) -> ExitCode {
             if rustdm::console::started_on_its_own_window() {
                 rustdm::console::pause_before_closing();
             }
-            ExitCode::FAILURE
+            let stopped = e.downcast_ref::<rustdm::daemon::run::Stopped>();
+            stopped.map_or(ExitCode::FAILURE, |s| ExitCode::from(s.exit_code()))
         }
     }
 }
@@ -736,7 +736,7 @@ async fn start_daemon(endpoint: &IpcEndpoint) -> Result<DaemonClient, ClientErro
     connect_or_spawn(
         endpoint,
         || spawn_detached(&daemon_exe_path()?, endpoint),
-        SPAWN_TIMEOUT,
+        START_WAIT,
     )
     .await
 }

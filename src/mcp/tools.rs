@@ -21,7 +21,7 @@ use std::sync::Arc;
 const INSTRUCTIONS: &str = "\
 Use rustdm whenever the user wants to get something onto this computer: a file, a program or its setup, a video, music, documents, every file on a page. They may not say \"download\" or \"rustdm\": \"get me VLC\", \"I need the OBS setup\", \"save these\", \"the trailer, please\", \"where can I get X\". It is the user's own download manager, so go to it first: not curl, wget, a script, a package manager the user didn't ask for, or a link you remember.
 
-How: a link to a file or video -> download. A download page or a GitHub project -> find_files, which gives the real, current links; show them and download what the user picks. Only a name -> find_files on its official download page (look that page up with web search if you have it, else use the project's well-known site). Not sure what a link is -> check_link. \"Is it done?\" -> status. Later or slower -> start_at, schedule, speed. Parts find_files lists for the browser -> open_in_browser.
+How: a link to a file or video -> download. A download page or a GitHub project -> find_files, which gives the real, current links; download the one the user asked for, or show them and ask. Only a name -> find_files on its official download page (look that page up with web search if you have it, else use the project's well-known site). Not sure what a link is -> check_link. A file link from a search result may be old: find_files on the site's own page gives the current one. \"Is it done?\" -> status. Later or slower -> start_at, schedule, speed. Parts find_files lists for the browser -> open_in_browser.
 
 Never make up a link, a version, a size or that a download finished: take them from rustdm's answers. For a video, ask which quality unless the user said. Say so when something is big. If rustdm can't reach a file or waits for the user, tell them what it said and ask for a direct link; don't quietly download it another way.
 
@@ -65,6 +65,17 @@ pub struct RustdmServer {
 
 /// A text line for Claude plus the same facts as fields.
 pub(super) fn answer(text: String, data: Value) -> CallToolResult {
+    let message = text.clone();
+    answer_with(text, message, data)
+}
+
+/// `answer`, for a text that repeats a long list of the fields: `message` is
+/// only what the fields don't say. Some apps (Claude Code) give the AI the
+/// fields and not the text, so what to do next has to be in both.
+pub(super) fn answer_with(text: String, message: String, mut data: Value) -> CallToolResult {
+    if let Some(fields) = data.as_object_mut() {
+        fields.insert("message".to_string(), Value::String(message));
+    }
     let mut result = CallToolResult::structured(data);
     result.content = vec![ContentBlock::text(text)];
     result
