@@ -1,0 +1,12 @@
+#!/bin/sh
+# Runs after the .rpm's files are gone, and is told 0 when it was removed and
+# not updated. An .rpm made by cargo-generate-rpm names its files but not their
+# folders, so the empty ones go here (dpkg does this by itself).
+if [ "$1" = 0 ]; then
+    cd /usr/share || exit 0
+    for folder in rustdm/extension/content rustdm/extension/icons rustdm/extension/lib \
+        rustdm/extension rustdm licenses/rustdm; do
+        rmdir "$folder" 2> /dev/null || true
+    done
+fi
+exit 0

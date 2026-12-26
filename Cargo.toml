@@ -144,6 +144,7 @@ assets = [
 ]
 
 pre_uninstall_script = "packaging/linux/prerm"
+post_uninstall_script = "packaging/linux/rpm-postun"
 
 [package.metadata.generate-rpm.recommends]
 libnotify = "*"

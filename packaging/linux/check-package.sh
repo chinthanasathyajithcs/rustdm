@@ -23,7 +23,8 @@ until "$copy" daemon status | grep "is not running"; do
     fi
     sleep 1
 done
-for left in /usr/bin/rdm /usr/share/rustdm /usr/share/applications/rustdm.desktop; do
+for left in /usr/bin/rdm /usr/share/rustdm /usr/share/licenses/rustdm \
+    /usr/share/applications/rustdm.desktop; do
     if [ -e "$left" ]; then
         echo "$left was left behind" >&2
         exit 1
