@@ -31,7 +31,7 @@ pub struct Outcome {
 
 /// Why an action failed. `code` is the daemon's error code when it sent one;
 /// `not_added` lists the URLs an Add could not add.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ActionError {
     pub message: String,
     pub code: Option<i32>,
@@ -263,11 +263,20 @@ pub(crate) async fn perform(
             )));
         }
         Action::UpdateRustdm(undo) => {
-            let text = match crate::update::open_window(*undo) {
-                Ok(()) => "rustdm's update runs in its own window".to_string(),
-                Err(e) => format!("Couldn't start the update: {e}"),
+            let (started, text) = if cfg!(windows) || *undo {
+                let started = crate::update::open_window(*undo);
+                (started, "rustdm's update runs in its own window")
+            } else {
+                let started = crate::update::open_release_page();
+                (started, "The download page opens in your browser")
             };
-            return Ok(message(text));
+            return match started {
+                Ok(()) => Ok(message(text.to_string())),
+                Err(e) => Err(ActionError {
+                    message: format!("Couldn't start the update: {e}"),
+                    ..Default::default()
+                }),
+            };
         }
         Action::StopDaemon => {
             conn.shutdown().await?;

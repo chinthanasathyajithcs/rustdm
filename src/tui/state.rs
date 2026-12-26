@@ -239,6 +239,8 @@ pub struct App {
     pub browsers_not_offered: bool,
     /// A newer rustdm, as rdmd's daily check last found.
     pub newer_rustdm: Option<crate::update::Release>,
+    /// The version "Later" was said to (see `prefs`).
+    pub update_later: Option<String>,
     /// Every notice shown, oldest first, up to `NOTICE_HISTORY`.
     pub history: VecDeque<Notice>,
     pub hits: HitMap,
@@ -286,6 +288,7 @@ impl Default for App {
             extension_folder: None,
             browsers_not_offered: false,
             newer_rustdm: None,
+            update_later: None,
             history: VecDeque::new(),
             hits: HitMap::default(),
             details_rows: crate::tui::screens::downloads::DETAILS_HEIGHT,
@@ -308,6 +311,7 @@ impl App {
             prefs_path: Some(path.to_path_buf()),
             window: saved.window,
             browsers_not_offered: saved.browsers_not_offered,
+            update_later: saved.update_later,
             ..Self::default()
         }
     }
@@ -318,6 +322,28 @@ impl App {
             details_rows: Some(self.details_rows),
             window: self.window,
             browsers_not_offered: self.browsers_not_offered,
+            update_later: self.update_later.clone(),
+        }
+    }
+
+    /// Open "Update available" if a newer rustdm is out and "Later" wasn't
+    /// said to it.
+    pub fn offer_update(&mut self) {
+        let Some(newer) = &self.newer_rustdm else {
+            return;
+        };
+        let said_later = self.update_later.as_ref() == Some(&newer.version);
+        if !said_later && self.prefs_path.is_some() && self.dialogs.is_empty() {
+            let dialog = crate::tui::dialogs::update::UpdateDialog::new(newer);
+            self.dialogs.push(Dialog::Update(dialog));
+        }
+    }
+
+    /// The top dialog was closed without doing anything.
+    pub fn close_dialog(&mut self) {
+        if let Some(Dialog::Update(d)) = self.dialogs.pop() {
+            self.update_later = Some(d.version().to_string());
+            self.save_prefs("choice");
         }
     }
 

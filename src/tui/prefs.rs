@@ -10,7 +10,7 @@ use std::path::Path;
 /// The file name, inside rustdm's data folder.
 pub const FILE_NAME: &str = "dashboard.json";
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DashboardPrefs {
     /// Rows of the details panel, borders included; `None` means the default.
     #[serde(default)]
@@ -23,6 +23,9 @@ pub struct DashboardPrefs {
     /// by itself.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub browsers_not_offered: bool,
+    /// The newer rustdm the user answered "Later" to: it isn't offered again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_later: Option<String>,
 }
 
 /// The saved prefs; a missing or unreadable file means the defaults.
@@ -95,6 +98,7 @@ mod tests {
                 maximized: true,
             }),
             browsers_not_offered: true,
+            update_later: Some("9.0.0".to_string()),
         };
         save(&path, &prefs).unwrap();
         assert_eq!(load(&path), prefs);

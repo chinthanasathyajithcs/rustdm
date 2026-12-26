@@ -24,6 +24,10 @@
 #ifndef BinDir
   #define BinDir "..\target\release"
 #endif
+; Where Windows keeps this user's PATH. A test build passes a key of its own.
+#ifndef UserEnvironment
+  #define UserEnvironment "Environment"
+#endif
 
 [Setup]
 AppId={{{#AppGuid}}
@@ -54,12 +58,15 @@ ArchitecturesInstallIn64BitMode=x64compatible
 ; Dashboards and `rdm mcp` still running are closed before files are replaced.
 CloseApplications=force
 RestartApplications=no
+; Windows is told that the PATH may have changed (see SetOnPath).
+ChangesEnvironment=yes
 
 [Tasks]
 Name: "startmenu"; Description: "Create a Start menu shortcut"; GroupDescription: "Shortcuts:"
 Name: "desktop"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"
 Name: "browser"; Description: "Set up browser integration (Google Chrome and Microsoft Edge)"; GroupDescription: "Integration:"
 Name: "aiapps"; Description: "Set up AI application integration (Claude, Codex, Cursor and Antigravity)"; GroupDescription: "Integration:"
+Name: "path"; Description: "Make the rdm command available in PowerShell and Command Prompt"; GroupDescription: "Integration:"
 Name: "autostart"; Description: "Start rustdm automatically when you sign in to Windows"; GroupDescription: "Startup:"
 Name: "startnow"; Description: "Start rustdm in the background after installation"; GroupDescription: "Startup:"
 
@@ -191,6 +198,63 @@ begin
   end;
 end;
 
+// Put rustdm's folder on the PATH, so `rdm` works in any terminal, or take it
+// off again: everyone's PATH, or this user's for a "just for me" install. The
+// other entries stay as they are, and a PATH that can't be read is left alone.
+procedure SetOnPath(Wanted: Boolean);
+var
+  Root, At: Integer;
+  Key, Path, Dir, Rest, Entry, Others: String;
+  IsFirst, Found: Boolean;
+begin
+  if IsAdminInstallMode then begin
+    Root := HKLM;
+    Key := 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment';
+  end else begin
+    Root := HKCU;
+    Key := '{#UserEnvironment}';
+  end;
+  Path := '';
+  if (not RegQueryStringValue(Root, Key, 'Path', Path)) and RegValueExists(Root, Key, 'Path') then
+    exit;
+  Dir := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
+  Others := '';
+  IsFirst := True;
+  Found := False;
+  Rest := Path + ';';
+  while Rest <> '' do begin
+    At := Pos(';', Rest);
+    Entry := Copy(Rest, 1, At - 1);
+    Delete(Rest, 1, At);
+    if CompareText(RemoveBackslashUnlessRoot(Entry), Dir) = 0 then
+      Found := True
+    else begin
+      if not IsFirst then
+        Others := Others + ';';
+      Others := Others + Entry;
+      IsFirst := False;
+    end;
+  end;
+  if Wanted = Found then
+    exit;
+  if not Wanted then
+    Path := Others
+  else begin
+    if (Path <> '') and (Path[Length(Path)] <> ';') then
+      Path := Path + ';';
+    Path := Path + Dir;
+  end;
+  // As an expandable value: entries such as %USERPROFILE%\bin need that.
+  if not RegWriteExpandStringValue(Root, Key, 'Path', Path) then
+    Log('The PATH could not be changed.');
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    SetOnPath(WizardIsTaskSelected('path'));
+end;
+
 // Before files are replaced.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
@@ -205,8 +269,10 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   DataDir: String;
 begin
-  if CurUninstallStep = usUninstall then
+  if CurUninstallStep = usUninstall then begin
     StopRustdm(ExpandConstant('{app}'));
+    SetOnPath(False);
+  end;
   if (CurUninstallStep = usPostUninstall) and not UninstallSilent then begin
     DataDir := ExpandConstant('{localappdata}\rustdm');
     if DirExists(DataDir) and
