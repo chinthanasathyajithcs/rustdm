@@ -3,7 +3,9 @@
 
 use super::core::DaemonCore;
 use super::task::TaskRecord;
-use crate::ipc::protocol::{CapUntil, DownloadStatus, DownloadSummary, RpcError, ScheduleParams};
+use crate::ipc::protocol::{
+    AddedBy, CapUntil, DownloadStatus, DownloadSummary, RpcError, ScheduleParams,
+};
 use crate::when::{now_unix, MAX_AHEAD_SECS};
 
 /// A queued download whose start time is still to come: it stays in line.
@@ -31,6 +33,27 @@ pub(super) fn timed_cap(
         until: now + secs,
         then_bytes_per_sec: running.map_or(before, |cap| cap.then_bytes_per_sec),
     }))
+}
+
+/// The cap to set, and the user's own cap to keep for later. An AI app that
+/// takes its cap off gives back the one from before; what the user sets counts
+/// from then on. `before` is the cap without a timed one that is running.
+pub(super) fn cap_with_ai(
+    by: Option<AddedBy>,
+    wanted: u64,
+    is_timed: bool,
+    before: u64,
+    kept: Option<u64>,
+) -> (u64, Option<u64>) {
+    if by != Some(AddedBy::Ai) {
+        return (wanted, None);
+    }
+    match (is_timed, wanted) {
+        // It ends by itself and gives back what was there.
+        (true, _) => (wanted, kept),
+        (false, 0) => (kept.unwrap_or(0), None),
+        (false, _) => (wanted, kept.or(Some(before))),
+    }
 }
 
 fn check_times(p: &ScheduleParams, now: u64) -> Result<(), RpcError> {

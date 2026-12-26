@@ -843,6 +843,10 @@ pub struct Schedule {
     pub pause_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speed_until: Option<CapUntil>,
+    /// The cap from before an AI app set one: it comes back when the AI
+    /// takes its own off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cap_before_ai: Option<u64>,
 }
 
 impl Schedule {
@@ -942,6 +946,9 @@ pub struct DaemonLimits {
     /// The combined cap ends then (N1d).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speed_until: Option<CapUntil>,
+    /// The cap from before an AI app set one, as in `Schedule`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cap_before_ai: Option<u64>,
 }
 
 /// Fields left out keep their current value.

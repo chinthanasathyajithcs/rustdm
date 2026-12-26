@@ -278,6 +278,7 @@ impl DaemonCore {
                 max_active: DEFAULT_MAX_ACTIVE,
                 max_bytes_per_sec: 0,
                 speed_until: None,
+                cap_before_ai: None,
             });
 
         let defaults = snapshot
@@ -897,14 +898,22 @@ impl DaemonCore {
         let summary = {
             let mut task = task_lock.lock().unwrap();
             let before = task.max_bytes_per_sec();
+            let running = task.schedule.speed_until;
+            let (cap, kept) = super::timers::cap_with_ai(
+                params.by,
+                params.max_bytes_per_sec,
+                params.for_secs.is_some(),
+                running.map_or(before, |timed| timed.then_bytes_per_sec),
+                task.schedule.cap_before_ai,
+            );
             task.schedule.speed_until = super::timers::timed_cap(
                 params.for_secs,
                 crate::when::now_unix(),
                 before,
-                task.schedule.speed_until,
+                running,
             )?;
-            task.speed_limiter
-                .set_bytes_per_sec(params.max_bytes_per_sec);
+            task.schedule.cap_before_ai = kept;
+            task.speed_limiter.set_bytes_per_sec(cap);
             task.to_summary()
         };
         self.persist();
@@ -958,13 +967,23 @@ impl DaemonCore {
                 state.limits.max_active = n;
             }
             if let Some(bps) = params.max_bytes_per_sec {
+                let before = state.limits.max_bytes_per_sec;
+                let running = state.limits.speed_until;
+                let (cap, kept) = super::timers::cap_with_ai(
+                    params.by,
+                    bps,
+                    params.speed_for_secs.is_some(),
+                    running.map_or(before, |timed| timed.then_bytes_per_sec),
+                    state.limits.cap_before_ai,
+                );
                 state.limits.speed_until = super::timers::timed_cap(
                     params.speed_for_secs,
                     crate::when::now_unix(),
-                    state.limits.max_bytes_per_sec,
-                    state.limits.speed_until,
+                    before,
+                    running,
                 )?;
-                state.limits.max_bytes_per_sec = bps;
+                state.limits.cap_before_ai = kept;
+                state.limits.max_bytes_per_sec = cap;
             }
             state.limits.clone()
         };

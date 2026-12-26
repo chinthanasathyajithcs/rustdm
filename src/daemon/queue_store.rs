@@ -204,6 +204,7 @@ mod tests {
                 max_active: 2,
                 max_bytes_per_sec: 0,
                 speed_until: None,
+                cap_before_ai: None,
             },
             defaults: SavedDefaults::default(),
             downloads: vec![SavedDownload {

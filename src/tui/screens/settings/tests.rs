@@ -58,6 +58,7 @@ fn settings_app() -> App {
             max_active: 3,
             max_bytes_per_sec: 0,
             speed_until: None,
+            cap_before_ai: None,
         }),
         defaults: Some(DownloadDefaults {
             folder: PathBuf::from("/data/downloads"),

@@ -776,6 +776,7 @@ fn core_restored_with(data: &std::path::Path, saved: Vec<SavedDownload>) -> Daem
             max_active: 1,
             max_bytes_per_sec: 0,
             speed_until: None,
+            cap_before_ai: None,
         },
         defaults: SavedDefaults::default(),
         downloads: saved,

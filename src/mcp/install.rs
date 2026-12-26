@@ -327,13 +327,24 @@ pub(super) fn replace_file(file: &Path, old: Option<&[u8]>, text: &str) -> Resul
     if let Some(folder) = file.parent() {
         std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     }
+    // A link to the real file, as people who keep their settings in one place
+    // have, stays a link.
+    let real = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
     // Written beside it, then moved over it: a crash never leaves half a file.
-    let fresh = PathBuf::from(format!("{}.rdm-new", file.display()));
-    std::fs::write(&fresh, text).map_err(|e| e.to_string())?;
-    std::fs::rename(&fresh, file).map_err(|e| {
-        let _ = std::fs::remove_file(&fresh);
-        e.to_string()
-    })
+    let fresh = PathBuf::from(format!("{}.rdm-new", real.display()));
+    // Its rights stay as they are: it may be readable by its owner only.
+    let written = std::fs::File::create(&fresh).and_then(|mut out| {
+        if let Ok(about) = std::fs::metadata(&real) {
+            std::fs::set_permissions(&fresh, about.permissions())?;
+        }
+        std::io::Write::write_all(&mut out, text.as_bytes())
+    });
+    written
+        .and_then(|()| std::fs::rename(&fresh, &real))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&fresh);
+            e.to_string()
+        })
 }
 
 pub(super) fn read_file_json(file: &Path) -> Result<Option<Value>, String> {
@@ -1117,6 +1128,24 @@ mod tests {
             lines,
             ["Open Claude Desktop and remove rustdm there: Settings > Extensions."]
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_config_stays_a_link_and_keeps_its_rights() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (real, link) = (dir.path().join("real.json"), dir.path().join("config.json"));
+        std::fs::write(&real, "{}").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        replace_file(&link, Some(b"{}"), r#"{"a":1}"#).unwrap();
+
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), r#"{"a":1}"#);
+        let mode = std::fs::metadata(&real).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 
     #[test]
