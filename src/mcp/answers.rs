@@ -32,7 +32,7 @@ pub fn failure_text(failure: &McpFailure) -> String {
     match failure {
         McpFailure::Updated => UPDATED.to_string(),
         McpFailure::NotStarted(why) => format!(
-            "rustdm's background service couldn't start ({why}). Ask the user to run `rdm daemon start`."
+            "rustdm's background service doesn't answer ({why}). If it stays like this, ask the user to run `rdm daemon start`."
         ),
         McpFailure::NotFound => "not found".to_string(),
         McpFailure::Refused(why) => why.clone(),

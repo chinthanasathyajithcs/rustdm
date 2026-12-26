@@ -1,5 +1,5 @@
 use rustdm::engine::{build_client, resume, Outcome};
-use rustdm::ipc::client::{ClientError, DaemonClient};
+use rustdm::ipc::client::{ClientError, DaemonClient, EXIT_ALREADY_RUNNING};
 use rustdm::ipc::protocol::AddDownloadParams;
 use rustdm::ipc::transport::IpcEndpoint;
 use rustdm::testing::{pattern_bytes, Mode, TestServer};
@@ -79,7 +79,7 @@ async fn rdmd_refuses_to_start_a_second_instance() {
         .await
         .expect("second rdmd exits")
         .expect("wait on second rdmd");
-    assert!(!output.status.success());
+    assert_eq!(output.status.code(), Some(EXIT_ALREADY_RUNNING.into()));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("already running"), "stderr was: {stderr}");
 
@@ -247,7 +247,7 @@ async fn a_second_rdmd_cannot_share_the_data_folder_even_on_another_endpoint() {
         .await
         .expect("second rdmd exits")
         .expect("wait on second rdmd");
-    assert!(!output.status.success());
+    assert_eq!(output.status.code(), Some(EXIT_ALREADY_RUNNING.into()));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("already running"), "stderr was: {stderr}");
     assert!(stderr.contains("rdmd.lock"), "stderr was: {stderr}");

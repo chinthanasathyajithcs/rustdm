@@ -20,13 +20,15 @@ use crate::video::VideoChoice;
 use serde_json::{json, Map, Value};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::process::Child;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 /// How long one request may take, including starting the daemon.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long `add` waits for a daemon it started to begin listening.
-pub(super) const SPAWN_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long `add` waits for a daemon it started to begin listening: less than
+/// `REQUEST_TIMEOUT`, which leaves time for the request itself.
+pub(super) const SPAWN_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// Where this machine's named pipes live.
 const LOCAL_PIPE_PREFIX: &str = r"\\.\pipe\";
@@ -82,7 +84,7 @@ pub async fn run_host_with<R, W, S>(
 where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
-    S: Fn() -> io::Result<()>,
+    S: Fn() -> io::Result<Option<Child>>,
 {
     run_host_timed(reader, writer, endpoint, spawn, REQUEST_TIMEOUT).await
 }
@@ -98,7 +100,7 @@ pub async fn run_host_timed<R, W, S>(
 where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
-    S: Fn() -> io::Result<()>,
+    S: Fn() -> io::Result<Option<Child>>,
 {
     let caller = Caller::default();
     serve(reader, writer, endpoint, spawn, request_timeout, &caller).await
@@ -115,7 +117,7 @@ async fn serve<R, W, S>(
 where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
-    S: Fn() -> io::Result<()>,
+    S: Fn() -> io::Result<Option<Child>>,
 {
     loop {
         let reply = match read_frame(reader).await {
@@ -151,7 +153,7 @@ async fn send<W: AsyncWrite + Unpin>(writer: &mut W, reply: &HostReply) -> io::R
     }
 }
 
-async fn answer<S: Fn() -> io::Result<()>>(
+async fn answer<S: Fn() -> io::Result<Option<Child>>>(
     bytes: &[u8],
     endpoint: &IpcEndpoint,
     spawn: &S,
@@ -192,7 +194,7 @@ fn time_limit(request: &HostRequest, usual: Duration) -> Duration {
     }
 }
 
-async fn handle<S: Fn() -> io::Result<()>>(
+async fn handle<S: Fn() -> io::Result<Option<Child>>>(
     request: HostRequest,
     endpoint: &IpcEndpoint,
     spawn: &S,
@@ -265,7 +267,7 @@ async fn ping(id: u64, endpoint: &IpcEndpoint, bundled: Option<&Path>) -> HostRe
     HostReply::success(id, result)
 }
 
-async fn add<S: Fn() -> io::Result<()>>(
+async fn add<S: Fn() -> io::Result<Option<Child>>>(
     id: u64,
     params: AddDownloadParams,
     endpoint: &IpcEndpoint,
@@ -553,6 +555,22 @@ mod tests {
     use crate::video::{ChosenQuality, Container, StreamKind, StreamPick, VideoChoice};
     use serde_json::Value;
 
+    /// The extension lets the browser download when no answer comes in time.
+    /// An answer after that would bring the file twice.
+    #[test]
+    fn the_browser_hears_back_before_it_stops_waiting() {
+        let js = include_str!("../../extension/lib/native.js");
+        let limit = js
+            .lines()
+            .find_map(|l| l.strip_prefix("export const DEFAULT_TIMEOUT_MS = "))
+            .map(|ms| ms.trim_end_matches(';').replace('_', ""))
+            .and_then(|ms| ms.parse().ok())
+            .map(Duration::from_millis)
+            .expect("the extension's limit");
+        assert!(SPAWN_TIMEOUT < REQUEST_TIMEOUT);
+        assert!(REQUEST_TIMEOUT < limit);
+    }
+
     async fn replies_to(frames: &[&[u8]]) -> Vec<Value> {
         let mut input = Vec::new();
         for frame in frames {
@@ -644,7 +662,7 @@ mod tests {
             &mut &input[..],
             &mut output,
             &endpoint,
-            || Ok(()),
+            || Ok(None),
             Duration::from_millis(100),
         )
         .await
@@ -681,7 +699,7 @@ mod tests {
             .unwrap();
         let mut output = Vec::new();
         let endpoint = IpcEndpoint::test_endpoint("relay_unit");
-        run_host_with(&mut &input[..], &mut output, &endpoint, || Ok(()))
+        run_host_with(&mut &input[..], &mut output, &endpoint, || Ok(None))
             .await
             .unwrap();
         let mut rest = &output[..];

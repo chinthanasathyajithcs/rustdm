@@ -1,7 +1,7 @@
 use crate::ipc::transport::IpcEndpoint;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 
 #[cfg(windows)]
 #[link(name = "kernel32")]
@@ -66,8 +66,8 @@ fn with_breakaway_fallback<T>(mut spawn: impl FnMut(bool) -> io::Result<T>) -> i
 }
 
 /// Start the daemon (`exe daemon run`) detached from this terminal so it
-/// outlives the calling command.
-pub fn spawn_detached(exe: &Path, endpoint: &IpcEndpoint) -> io::Result<()> {
+/// outlives the calling command. Gives its process, for `connect_or_spawn`.
+pub fn spawn_detached(exe: &Path, endpoint: &IpcEndpoint) -> io::Result<Option<Child>> {
     let mut cmd = Command::new(exe);
     cmd.args(daemon_args(endpoint))
         // Run from the temp dir so the daemon never pins the caller's directory.
@@ -97,12 +97,12 @@ pub fn spawn_detached(exe: &Path, endpoint: &IpcEndpoint) -> io::Result<()> {
             cmd.creation_flags(flags);
             cmd.spawn()
         })
-        .map(|_| ())
+        .map(Some)
         .map_err(|e| cannot_run(exe, e))
     }
     #[cfg(unix)]
     {
-        cmd.spawn().map(|_| ()).map_err(|e| cannot_run(exe, e))
+        cmd.spawn().map(Some).map_err(|e| cannot_run(exe, e))
     }
 }
 

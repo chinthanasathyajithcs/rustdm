@@ -286,14 +286,14 @@ async fn a_daemon_that_cannot_start_gives_the_start_hint() {
     assert!(
         reply
             .text
-            .starts_with("rustdm's background service couldn't start ("),
+            .starts_with("rustdm's background service doesn't answer ("),
         "{}",
         reply.text
     );
     assert!(
         reply
             .text
-            .ends_with("Ask the user to run `rdm daemon start`."),
+            .ends_with("ask the user to run `rdm daemon start`."),
         "{}",
         reply.text
     );
