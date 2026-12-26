@@ -38,8 +38,17 @@ pub(super) fn claude_value(app: &App, which: AiApp) -> String {
     }
 }
 
-fn hint(state: &PlaceState) -> Option<&'static str> {
+/// rustdm is an extension of `which`, so it is removed in that app.
+fn is_extension(app: &App, which: AiApp) -> bool {
+    app.claude
+        .iter()
+        .any(|r| r.app == which && r.is_extension())
+}
+
+fn hint(state: &PlaceState, is_extension: bool) -> Option<&'static str> {
     Some(match state {
+        PlaceState::SetUp if is_extension => "x Open Claude Desktop",
+        PlaceState::Stale { .. } if is_extension => "u Update · x Open Claude Desktop",
         PlaceState::NotSetUp => "i Set up",
         PlaceState::SetUp => "x Remove",
         PlaceState::Stale { .. } => "u Update · x Remove",
@@ -56,13 +65,21 @@ pub(super) fn render_claude_notes(
     selected: bool,
     rows: &mut Rows,
 ) {
-    let Some(hint) = hint(&claude_state(app, which)) else {
+    let is_extension = is_extension(app, which);
+    let Some(hint) = hint(&claude_state(app, which), is_extension) else {
         return;
     };
-    if selected {
+    if !selected {
+        return;
+    }
+    let mut notes = vec![hint];
+    if is_extension {
+        notes.push("Remove rustdm there: Settings > Extensions");
+    }
+    for note in notes {
         let indent = Span::raw(" ".repeat((INDENT + LABEL_WIDTH) as usize));
-        let keys = Span::styled(hint, theme::DIM);
-        put_line(frame, rows, Line::from(vec![indent, keys]));
+        let note = Span::styled(note, theme::DIM);
+        put_line(frame, rows, Line::from(vec![indent, note]));
     }
 }
 

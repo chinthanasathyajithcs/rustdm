@@ -183,6 +183,19 @@ pub struct PlaceReport {
     pub state: PlaceState,
 }
 
+impl PlaceReport {
+    /// rustdm is an extension of Claude Desktop, which only Claude Desktop
+    /// can remove: found in its folder, not in its config file.
+    pub fn is_extension(&self) -> bool {
+        self.app == AiApp::Desktop
+            && matches!(self.state, PlaceState::SetUp | PlaceState::Stale { .. })
+            && self
+                .file
+                .as_ref()
+                .is_some_and(|f| !f.ends_with(DESKTOP_FILE))
+    }
+}
+
 /// A JSON file's text as a value: a UTF-8 BOM (Notepad adds one) is skipped,
 /// and an empty file is `{}`.
 pub fn read_json(bytes: &[u8]) -> Result<Value, String> {
@@ -399,26 +412,31 @@ pub fn open_in_claude(places: &Places, file: &Path) -> std::io::Result<()> {
             "no Claude Desktop here",
         ));
     }
-    // Nothing printed: the dashboard may be drawing on this console.
-    let quiet = |command: &mut std::process::Command| {
-        command
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-    };
-    if let Some(claude) = places.claude_desktop_exe() {
-        let mut command = std::process::Command::new(claude);
-        command.arg(file);
-        quiet(&mut command);
-        // Not waited for: when Claude was closed, this starts it.
-        return command.spawn().map(|_| ());
+    let started = start_claude(places, Some(file));
+    if started.is_err() {
+        // The steps by hand ask for this file, so have it ready on screen.
+        let _ = crate::tui::open_folder::open_folder(file);
     }
-    // The steps by hand ask for this file, so have it ready on screen.
-    let _ = crate::tui::open_folder::open_folder(file);
-    Err(std::io::Error::new(
-        std::io::ErrorKind::NotFound,
-        "Claude Desktop's program was not found",
-    ))
+    started
+}
+
+/// Start Claude Desktop, or bring it to the front, with `file` if given.
+pub fn start_claude(places: &Places, file: Option<&Path>) -> std::io::Result<()> {
+    let claude = places.claude_desktop_exe().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "Claude Desktop's program was not found",
+        )
+    })?;
+    // Nothing printed: the dashboard may be drawing on this console. Not
+    // waited for: when Claude was closed, this starts it.
+    std::process::Command::new(claude)
+        .args(file)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(drop)
 }
 
 /// Claude Desktop gets rustdm as an extension (which shows rustdm's icon):
@@ -574,8 +592,42 @@ pub fn install(places: &Places, cli: &dyn ClaudeCli, exe: &Path, open: Open) -> 
 }
 
 pub fn uninstall_desktop(places: &Places) -> Vec<String> {
+    let mut lines = remove_desktop_entries(places);
+    if has_extension(places) {
+        lines.push("Claude Desktop: remove rustdm under Settings → Extensions.".to_string());
+    }
+    lines
+}
+
+/// `uninstall_desktop` for the dashboard: when rustdm is an extension, `start`
+/// opens Claude Desktop, where the user removes it.
+pub fn remove_from_desktop(
+    places: &Places,
+    start: &dyn Fn() -> std::io::Result<()>,
+) -> Vec<String> {
+    let mut lines = remove_desktop_entries(places);
+    if has_extension(places) {
+        let first = match start() {
+            Ok(()) => "Claude Desktop is opening. Remove rustdm there",
+            Err(_) => "Open Claude Desktop and remove rustdm there",
+        };
+        lines.push(format!("{first}: Settings > Extensions."));
+    }
+    lines
+}
+
+/// Claude Desktop removes its own extensions.
+fn has_extension(places: &Places) -> bool {
     let folders = places.desktop_folders();
-    let mut lines: Vec<String> = folders
+    folders
+        .iter()
+        .any(|folder| extension::installed_command(folder).is_some())
+}
+
+/// Take rustdm out of Claude Desktop's config files.
+fn remove_desktop_entries(places: &Places) -> Vec<String> {
+    places
+        .desktop_folders()
         .iter()
         .map(|folder| folder.join(DESKTOP_FILE))
         .filter(|file| file.exists())
@@ -587,15 +639,7 @@ pub fn uninstall_desktop(places: &Places) -> Vec<String> {
                 file.display()
             )),
         })
-        .collect();
-    // Claude Desktop removes its own extensions.
-    if folders
-        .iter()
-        .any(|folder| extension::installed_command(folder).is_some())
-    {
-        lines.push("Claude Desktop: remove rustdm under Settings → Extensions.".to_string());
-    }
-    lines
+        .collect()
 }
 
 pub fn uninstall_code(places: &Places, cli: &dyn ClaudeCli) -> Vec<String> {
@@ -1042,6 +1086,36 @@ mod tests {
         assert!(
             lines.iter().any(|l| l.contains("Settings → Extensions")),
             "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn removing_the_extension_opens_claude_desktop_and_says_where_it_is() {
+        let h = home();
+        let opened = std::cell::Cell::new(0);
+        let start = || {
+            opened.set(opened.get() + 1);
+            Ok(())
+        };
+        // Only in the config file: rustdm takes itself out.
+        std::fs::write(&h.desktop, r#"{"mcpServers":{"rustdm":{"command":"x"}}}"#).unwrap();
+        let lines = remove_from_desktop(&h.places, &start);
+        assert!(lines[0].contains("removed from"), "{lines:?}");
+        assert_eq!(opened.get(), 0);
+
+        installed_extension(h.desktop.parent().unwrap(), &h.rdm);
+        let lines = remove_from_desktop(&h.places, &start);
+        assert_eq!(
+            lines,
+            ["Claude Desktop is opening. Remove rustdm there: Settings > Extensions."]
+        );
+        assert_eq!(opened.get(), 1);
+
+        let fails = || Err(std::io::Error::other("no Claude Desktop"));
+        let lines = remove_from_desktop(&h.places, &fails);
+        assert_eq!(
+            lines,
+            ["Open Claude Desktop and remove rustdm there: Settings > Extensions."]
         );
     }
 

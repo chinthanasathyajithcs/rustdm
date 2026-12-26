@@ -336,7 +336,9 @@ fn claude_setup(which: AiApp, op: ClaudeOp) -> String {
         (AiApp::Code, ClaudeOp::SetUp, Ok(exe)) => {
             install::install_code(&places, &RealClaudeCli, &exe)
         }
-        (AiApp::Desktop, ClaudeOp::Remove, _) => install::uninstall_desktop(&places),
+        (AiApp::Desktop, ClaudeOp::Remove, _) => {
+            install::remove_from_desktop(&places, &|| install::start_claude(&places, None))
+        }
         (AiApp::Code, ClaudeOp::Remove, _) => install::uninstall_code(&places, &RealClaudeCli),
         (app, ClaudeOp::SetUp, Ok(exe)) => apps::install(&places, app, &exe),
         (app, ClaudeOp::Remove, _) => apps::uninstall(&places, app),
