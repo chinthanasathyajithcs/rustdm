@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "rustdm",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Sends your browser's downloads to rustdm, the resilient download manager.",
   "minimum_chrome_version": "110",
   "incognito": "not_allowed",

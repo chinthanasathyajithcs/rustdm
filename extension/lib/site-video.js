@@ -1,6 +1,6 @@
 // What the video button needs to know about YouTube: which video its player
-// plays, and which of its pages are lists. The Chrome Web Store's version has
-// another file in this one's place (packaging/chrome-store/site-video.js).
+// plays, and which of its pages are lists. A version that must leave a site
+// alone changes only this file: OFF_PAGES and offReason are for that.
 
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 const VIDEO_PATH = /^\/(?:watch|shorts\/|embed\/|live\/|v\/)/;

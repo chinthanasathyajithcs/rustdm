@@ -29,7 +29,6 @@ YOU DECIDE
 • If rustdm can't take a download, your browser carries on with it
 
 WHAT IT DOESN'T DO
-• It does not download from YouTube
 • It does not download copy-protected video
 
 PRIVACY
