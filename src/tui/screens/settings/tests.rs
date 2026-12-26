@@ -67,6 +67,7 @@ fn settings_app() -> App {
             ask_before_ai_downloads: false,
             ai_slows_any_download: true,
             keep_awake: true,
+            unpack_finished: false,
             ask_where_to_save: true,
             sort_by_type: false,
         }),
@@ -100,7 +101,7 @@ fn the_screen_shows_both_groups_with_their_values() {
 #[test]
 fn u_and_b_dispatch_tool_actions_and_enter_is_ignored_on_tools() {
     let mut app = settings_app();
-    for _ in 0..9 {
+    for _ in 0..10 {
         send(&mut app, key(KeyCode::Down));
     }
     assert_eq!(app.settings.selected, SettingsField::YtDlp);
@@ -168,7 +169,7 @@ fn tool_row_shows_version_previous_state_and_failure_note() {
         },
     ];
 
-    for _ in 0..11 {
+    for _ in 0..12 {
         send(&mut app, key(KeyCode::Down));
     }
     assert_eq!(app.settings.selected, SettingsField::Deno);
@@ -225,6 +226,7 @@ fn enter_edits_and_saves_one_field() {
             ask_before_ai_downloads: None,
             ai_slows_any_download: None,
             keep_awake: None,
+            unpack_finished: None,
             ..Default::default()
         }))
     );
@@ -514,6 +516,21 @@ fn the_ask_me_row_follows_show_claude_downloads_in_order() {
     assert_eq!(
         at(SettingsField::AskBeforeAiDownloads),
         at(SettingsField::ShowClaudeDownloads) + 1
+    );
+}
+
+#[test]
+fn enter_turns_on_unpacking_every_archive() {
+    let mut app = settings_app();
+    app.settings.selected = SettingsField::UnpackFinished;
+    let text = draw(&mut app);
+    assert!(text.contains("Unpack by itself"), "{text}");
+    assert_eq!(
+        send(&mut app, key(KeyCode::Enter)),
+        Some(Action::SetDefaults(SetDefaultsParams {
+            unpack_finished: Some(true),
+            ..SetDefaultsParams::default()
+        }))
     );
 }
 

@@ -1164,6 +1164,7 @@ impl DaemonCore {
             }
         }
         self.refresh_client(record);
+        self.unpack_if_wanted(record);
         self.persist();
         self.schedule();
     }

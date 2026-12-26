@@ -2,7 +2,9 @@
 //! actions, and listening for telemetry.
 
 use crate::ipc::client::{ClientError, DaemonClient};
-use crate::ipc::protocol::{AddDownloadParams, DownloadSummary, QueuePosition, TelemetryTick};
+use crate::ipc::protocol::{
+    AddDownloadParams, DownloadStatus, DownloadSummary, QueuePosition, TelemetryTick,
+};
 use crate::ipc::transport::IpcEndpoint;
 use crate::mcp::install::AiApp;
 use crate::tools::display::tool_label;
@@ -270,7 +272,7 @@ pub(crate) async fn perform(
         }
         Action::Unpack(id) => {
             let s = conn.unpack(id).await?;
-            return Ok(message(format!("Unpacking {}…", s.filename)));
+            return Ok(message(unpack_message(&s)));
         }
         Action::Scan(id) => {
             let s = conn.scan(id).await?;
@@ -412,6 +414,18 @@ async fn allow_each(conn: &mut DaemonClient, ids: &[String]) -> Result<Outcome, 
             ..first.clone()
         }),
         _ => Ok(message(text)),
+    }
+}
+
+/// What `u` did: unpacking runs now, or will once the download is finished.
+fn unpack_message(d: &DownloadSummary) -> String {
+    let name = &d.filename;
+    if d.unpack_when_done {
+        format!("{name} will be unpacked when it's finished; u again takes that back")
+    } else if d.status == DownloadStatus::Completed && d.unpack.is_some() {
+        format!("Unpacking {name}…")
+    } else {
+        format!("{name} won't be unpacked by itself")
     }
 }
 

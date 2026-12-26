@@ -29,6 +29,7 @@ pub fn resolve(saved: &SavedDefaults) -> DownloadDefaults {
         ask_where_to_save: saved.ask_where_to_save.unwrap_or(true),
         sort_by_type: saved.sort_by_type.unwrap_or(false),
         keep_awake: saved.keep_awake.unwrap_or(true),
+        unpack_finished: saved.unpack_finished.unwrap_or(false),
     }
 }
 
@@ -68,6 +69,7 @@ pub fn updated(
         ask_where_to_save: params.ask_where_to_save.or(saved.ask_where_to_save),
         sort_by_type: params.sort_by_type.or(saved.sort_by_type),
         keep_awake: params.keep_awake.or(saved.keep_awake),
+        unpack_finished: params.unpack_finished.or(saved.unpack_finished),
     })
 }
 

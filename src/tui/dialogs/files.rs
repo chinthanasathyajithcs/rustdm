@@ -453,6 +453,7 @@ mod tests {
             ask_before_ai_downloads: false,
             ai_slows_any_download: true,
             keep_awake: true,
+            unpack_finished: false,
             ask_where_to_save: true,
             sort_by_type: false,
         }

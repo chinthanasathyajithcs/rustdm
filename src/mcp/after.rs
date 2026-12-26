@@ -14,7 +14,7 @@ const FOLLOW: &str = "Call wait with this id to know when it is done.";
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct UnpackParam {
-    /// The finished download, such as "dl_3". For a set of parts, any part.
+    /// The download, such as "dl_3". For a set of parts, any part.
     pub id: String,
     /// The archive's password, only when the user gave you one.
     #[serde(default)]

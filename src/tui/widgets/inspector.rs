@@ -175,6 +175,8 @@ fn status_line(
     }
     if let Some(unpack) = &d.unpack {
         items.push(("Unpack", unpack_span(unpack)));
+    } else if d.unpack_when_done {
+        items.push(("Unpack", Span::raw("when it's finished")));
     }
     if let Some(scan) = &d.scan {
         items.push(("Virus scan", scan_span(scan)));

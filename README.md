@@ -47,7 +47,7 @@ rustdm works with Claude, Codex, Cursor and Antigravity. Say what you want in yo
 | You say | What happens |
 |---|---|
 | "I need Python on this PC." | It opens Python's download page, picks the newest one for your system, and downloads it. If the site publishes a SHA-256, the file is checked against it. |
-| "Get every part of this, and unpack it." | All the parts land in one folder and are unpacked together. If one is missing from the page, you hear which. `.rar` and `.7z` need 7-Zip on your computer. |
+| "Get every part of this, and unpack it." | All the parts land in one folder and are unpacked together once the last one is here, even if you close the AI app. If one is missing from the page, you hear which. `.rar` and `.7z` need 7-Zip on your computer. |
 | "What's behind this link?" | The file's name and size, or a video's length and qualities, before anything is downloaded. |
 | "How long till the big one is done?" | How far it is, how fast it goes, and the time left. |
 | "This link expired. Here's a new one." | The download goes on from where it stopped. |
@@ -140,6 +140,7 @@ rdm schedule dl_3 --start 00:00 --pause 06:00
 - **Schedule:** start or pause a download by itself, at a time you set.
 - **Folders:** pick where each browser download goes, or have files sorted into Video, Music, Documents, Compressed and Programs.
 - **Network trouble:** slow connections are reopened, and busy servers are asked again politely. If your internet goes away, downloads wait for it and go on by themselves when it is back.
+- **Archives:** press `u` to unpack a download, also before it is finished. Settings can do it for every archive. `.rar` and `.7z` need [7-Zip](https://www.7-zip.org).
 - **Videos:** the quality you pick, or only the sound. Streams that come in pieces (HLS and DASH) are joined into one file.
 - **Tray icon:** see what is downloading, pause or resume everything, and get a notification when a download finishes or fails.
 - **Browsers:** turn catching off for any site, or pause it for a while.
