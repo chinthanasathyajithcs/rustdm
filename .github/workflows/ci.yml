@@ -91,6 +91,32 @@ jobs:
           $command = (Get-Content "$app\ai-apps\mcp.json" -Raw | ConvertFrom-Json).mcpServers.rustdm.command
           if ($command -ne "$app\rdm.exe") { throw "mcp.json runs $command" }
 
+      # `rdm` works in a terminal, and the rest of the PATH stays as it was.
+      - name: Put rdm on the PATH and take it off again
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $setup = Get-Item target\installer\rustdm-setup-*.exe
+          $app = Join-Path $env:RUNNER_TEMP 'rustdm-app'
+          function Run($program, $arguments) {
+            $run = Start-Process $program -PassThru -ArgumentList $arguments
+            if (-not $run.WaitForExit(120000)) { throw "$program did not finish in 2 minutes" }
+            if ($run.ExitCode -ne 0) { throw "$program ended with $($run.ExitCode)" }
+          }
+          function UserPath { (Get-Item HKCU:\Environment).GetValue('Path', '', 'DoNotExpandEnvironmentNames') }
+          $mine = '%USERPROFILE%\my tools;C:\other'
+          Set-ItemProperty HKCU:\Environment Path $mine -Type ExpandString
+          foreach ($time in 1, 2) {
+            Run $setup.FullName @('/CURRENTUSER', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/TASKS="path"', "/DIR=$app")
+            if ((UserPath) -ne "$mine;$app") { throw "after setup ${time}: $(UserPath)" }
+          }
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User')
+          if ((Get-Command rdm).Source -ne "$app\rdm.exe") { throw 'rdm is not found' }
+          rdm --version
+          Run "$app\uninstall\unins000.exe" @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+          foreach ($step in 1..60) { if ((UserPath) -eq $mine) { break }; Start-Sleep -Milliseconds 500 }
+          if ((UserPath) -ne $mine) { throw "after removing it: $(UserPath)" }
+
       - name: Upload the setup file
         if: matrix.os == 'windows-latest'
         uses: actions/upload-artifact@v4
