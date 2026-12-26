@@ -117,6 +117,11 @@ fn release_line(r: &Release) -> String {
         line.push_str(&format!(", published {date}"));
     }
     line.push('.');
+    if let Some(newest) = &r.newest_has_no_files {
+        line.push_str(&format!(
+            " The newest release, {newest}, has no files of its own; this is the newest one that has. Tell the user."
+        ));
+    }
     line
 }
 
@@ -412,6 +417,7 @@ mod tests {
             published: Some("2026-12-01".to_string()),
             prerelease: false,
             latest: true,
+            newest_has_no_files: None,
         });
         let text = page_text(&found);
         assert!(
@@ -420,6 +426,15 @@ mod tests {
         );
         assert!(text.contains(&format!("· sha256 {hash}")), "{text}");
         assert!(text.ends_with(CHECKED_HINT), "{text}");
+
+        let older = found.release.as_mut().unwrap();
+        older.latest = false;
+        older.newest_has_no_files = Some("v1.3".to_string());
+        let text = page_text(&found);
+        assert!(
+            text.contains("Release of me/tool: v1.2 (\"Tool 1.2\"), published 2026-12-01. The newest release, v1.3, has no files of its own; this is the newest one that has. Tell the user."),
+            "{text}"
+        );
 
         found.files.clear();
         assert!(page_text(&found).ends_with(NO_FILES_IN_RELEASE));

@@ -153,6 +153,105 @@ async fn a_release_link_names_its_own_release() {
     assert!(missing.contains("has no release v9"), "{missing}");
 }
 
+/// A release as GitHub lists it, with one file when `file` names it.
+fn listed(server: &TestServer, tag: &str, test: bool, file: Option<&str>) -> serde_json::Value {
+    let assets: Vec<_> = file
+        .iter()
+        .map(|name| asset(server, tag, name, 10, None))
+        .collect();
+    json!({ "tag_name": tag, "prerelease": test, "assets": assets })
+}
+
+#[tokio::test]
+async fn a_newest_release_without_files_gives_the_newest_one_with_files() {
+    let server = TestServer::start_routes(Vec::new()).await;
+    let newest = listed(&server, "v0.5.3", false, None);
+    server.set_route("/repos/me/tool/releases/latest", json_route(newest.clone()));
+    server.set_route(
+        "/repos/me/tool/releases",
+        json_route(json!([
+            listed(&server, "v0.6.0-beta", true, Some("beta.zip")),
+            newest,
+            listed(&server, "v0.5.2", false, Some("tool.zip")),
+            listed(&server, "v0.5.1", false, Some("older.zip")),
+        ])),
+    );
+    let core = core_for(&server);
+    let found = find(&core, &server, "/me/tool").await.unwrap();
+    let release = found.release.unwrap();
+    assert_eq!(
+        (release.version.as_str(), release.latest),
+        ("v0.5.2", false)
+    );
+    assert_eq!(release.newest_has_no_files.as_deref(), Some("v0.5.3"));
+    assert_eq!(found.title.as_deref(), Some("me/tool v0.5.2"));
+    let names: Vec<_> = found.files.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["tool.zip"]);
+}
+
+#[tokio::test]
+async fn a_test_version_is_taken_only_when_no_full_release_has_files() {
+    let server = TestServer::start_routes(Vec::new()).await;
+    let newest = listed(&server, "v1", false, None);
+    server.set_route("/repos/me/tool/releases/latest", json_route(newest.clone()));
+    server.set_route(
+        "/repos/me/tool/releases",
+        json_route(json!([
+            newest,
+            listed(&server, "v1-rc2", true, Some("rc2.zip")),
+            listed(&server, "v1-rc1", true, Some("rc1.zip")),
+        ])),
+    );
+    let core = core_for(&server);
+    let release = find(&core, &server, "/me/tool")
+        .await
+        .unwrap()
+        .release
+        .unwrap();
+    assert_eq!(
+        (release.version.as_str(), release.latest, release.prerelease),
+        ("v1-rc2", false, true)
+    );
+}
+
+#[tokio::test]
+async fn a_newest_release_stays_when_no_other_has_files_or_the_list_cannot_be_read() {
+    for older in [Some(json!([])), None] {
+        let server = TestServer::start_routes(Vec::new()).await;
+        let newest = listed(&server, "v2", false, None);
+        server.set_route("/repos/me/tool/releases/latest", json_route(newest));
+        if let Some(list) = older {
+            server.set_route("/repos/me/tool/releases", json_route(list));
+        }
+        let core = core_for(&server);
+        let found = find(&core, &server, "/me/tool").await.unwrap();
+        let release = found.release.unwrap();
+        assert_eq!((release.version.as_str(), release.latest), ("v2", true));
+        assert_eq!(release.newest_has_no_files, None);
+        assert!(found.files.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_project_with_only_test_versions_gives_the_newest_with_files() {
+    let server = TestServer::start_routes(Vec::new()).await;
+    server.set_route(
+        "/repos/me/tool/releases",
+        json_route(json!([
+            listed(&server, "v0.2-beta", true, None),
+            listed(&server, "v0.1-beta", true, Some("tool.zip")),
+        ])),
+    );
+    let core = core_for(&server);
+    let release = find(&core, &server, "/me/tool")
+        .await
+        .unwrap()
+        .release
+        .unwrap();
+    assert_eq!(release.version, "v0.1-beta");
+    assert_eq!(release.newest_has_no_files.as_deref(), Some("v0.2-beta"));
+}
+
 #[tokio::test]
 async fn a_project_without_releases_says_so() {
     let server = TestServer::start_routes(Vec::new()).await;

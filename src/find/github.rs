@@ -13,6 +13,12 @@ use url::Url;
 
 /// A release list with its files is a few tens of KiB.
 const RELEASE_CAP_BYTES: usize = 2 * 1024 * 1024;
+/// How many releases are looked through for one with files.
+const LOOK_BACK: usize = 10;
+/// That many releases, some with hundreds of files each.
+const LIST_CAP_BYTES: usize = 8 * 1024 * 1024;
+/// What `get` says for a 404, which means something else for each address.
+const NOT_FOUND: &str = "not found";
 /// Most checksum files read for one release (some projects publish one per file).
 const MAX_SUMS_FILES: usize = 40;
 /// A tag in a path: everything but the characters a path may hold as they are.
@@ -66,6 +72,9 @@ pub struct Release {
     pub prerelease: bool,
     /// The newest release, rather than one the link named.
     pub latest: bool,
+    /// The newest release's tag, when it has no files and this is an older one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub newest_has_no_files: Option<String>,
 }
 
 /// Which project, and which release: `None` means the newest.
@@ -91,7 +100,7 @@ pub fn target(link: &Url, site: &Url) -> Option<Target> {
         return None;
     }
     let tag = match segments.get(2..) {
-        Some(["releases", "tag", tag, ..]) => Some(decode(tag)),
+        Some(["releases", "tag" | "expanded_assets", tag, ..]) => Some(decode(tag)),
         // A file link is a file: download it as it is.
         Some(["releases", "download", ..]) => return None,
         _ => None,
@@ -122,6 +131,13 @@ struct ApiRelease {
     assets: Vec<ApiAsset>,
 }
 
+/// The release whose files are listed.
+struct Picked {
+    release: ApiRelease,
+    /// The newest release's tag, when it was passed over for having no files.
+    newest_has_no_files: Option<String>,
+}
+
 #[derive(Deserialize)]
 struct ApiAsset {
     name: String,
@@ -142,7 +158,7 @@ async fn get(client: &reqwest::Client, url: &str, cap: usize) -> Result<Vec<u8>,
         .map_err(|e| format!("couldn't reach GitHub: {e}"))?;
     let status = response.status().as_u16();
     if status == 404 {
-        return Err("not found".to_string());
+        return Err(NOT_FOUND.to_string());
     }
     let limited = response
         .headers()
@@ -164,47 +180,73 @@ async fn get(client: &reqwest::Client, url: &str, cap: usize) -> Result<Vec<u8>,
     Ok(body)
 }
 
-async fn release(client: &reqwest::Client, api: &Url, t: &Target) -> Result<ApiRelease, String> {
+fn read<T: serde::de::DeserializeOwned>(body: Vec<u8>) -> Result<T, String> {
+    serde_json::from_slice(&body).map_err(|e| format!("GitHub's release list was unreadable: {e}"))
+}
+
+/// The release `t` names or, without a tag, the newest one with files.
+async fn release(client: &reqwest::Client, api: &Url, t: &Target) -> Result<Picked, String> {
     let base = format!("{}repos/{}/{}/releases", with_slash(api), t.owner, t.repo);
-    let read = |body: Vec<u8>| -> Result<ApiRelease, String> {
-        serde_json::from_slice(&body)
-            .map_err(|e| format!("GitHub's release list was unreadable: {e}"))
+    let Some(tag) = &t.tag else {
+        return newest(client, &base, t).await;
     };
-    let tag_path = |tag: &str| percent_encoding::utf8_percent_encode(tag, TAG_SAFE).to_string();
-    match &t.tag {
-        Some(tag) => match get(
-            client,
-            &format!("{base}/tags/{}", tag_path(tag)),
-            RELEASE_CAP_BYTES,
-        )
-        .await
-        {
-            Err(e) if e == "not found" => {
-                Err(format!("{}/{} has no release {tag}", t.owner, t.repo))
-            }
-            other => read(other?),
-        },
-        None => match get(client, &format!("{base}/latest"), RELEASE_CAP_BYTES).await {
-            // No full release yet: the newest test version, if any.
-            Err(e) if e == "not found" => {
-                let body = get(client, &format!("{base}?per_page=1"), RELEASE_CAP_BYTES)
-                    .await
-                    .map_err(|e| match e.as_str() {
-                        "not found" => format!(
-                            "{}/{} isn't a GitHub project rustdm can see",
-                            t.owner, t.repo
-                        ),
-                        _ => e,
-                    })?;
-                let list: Vec<ApiRelease> = serde_json::from_slice(&body)
-                    .map_err(|e| format!("GitHub's release list was unreadable: {e}"))?;
-                list.into_iter()
-                    .next()
-                    .ok_or_else(|| format!("{}/{} has no releases on GitHub", t.owner, t.repo))
-            }
-            other => read(other?),
-        },
+    let path = percent_encoding::utf8_percent_encode(tag, TAG_SAFE);
+    match get(client, &format!("{base}/tags/{path}"), RELEASE_CAP_BYTES).await {
+        Err(e) if e == NOT_FOUND => Err(format!("{}/{} has no release {tag}", t.owner, t.repo)),
+        body => Ok(Picked {
+            release: read(body?)?,
+            newest_has_no_files: None,
+        }),
     }
+}
+
+/// The newest release. Some projects publish one without any files: then the
+/// newest that has some, a full release before a test version.
+async fn newest(client: &reqwest::Client, base: &str, t: &Target) -> Result<Picked, String> {
+    let full: Option<ApiRelease> =
+        match get(client, &format!("{base}/latest"), RELEASE_CAP_BYTES).await {
+            // No full release yet: the newest test version, if any.
+            Err(e) if e == NOT_FOUND => None,
+            body => Some(read(body?)?),
+        };
+    let listed: Result<Vec<ApiRelease>, String> = match &full {
+        Some(release) if !release.assets.is_empty() => Ok(Vec::new()),
+        _ => {
+            let page = format!("{base}?per_page={LOOK_BACK}");
+            get(client, &page, LIST_CAP_BYTES).await.and_then(read)
+        }
+    };
+    let (release, others) = match (full, listed) {
+        (Some(release), Ok(list)) => (release, list),
+        // The newest release is known; only one with files can't be looked for.
+        (Some(release), Err(e)) => {
+            tracing::debug!("couldn't list the releases of {}/{}: {e}", t.owner, t.repo);
+            (release, Vec::new())
+        }
+        (None, Ok(mut list)) if !list.is_empty() => (list.remove(0), list),
+        (None, Ok(_)) => return Err(format!("{}/{} has no releases on GitHub", t.owner, t.repo)),
+        (None, Err(e)) if e == NOT_FOUND => {
+            return Err(format!(
+                "{}/{} isn't a GitHub project rustdm can see",
+                t.owner, t.repo
+            ))
+        }
+        (None, Err(e)) => return Err(e),
+    };
+    let with_files = others
+        .into_iter()
+        .filter(|r| release.assets.is_empty() && !r.assets.is_empty())
+        .min_by_key(|r| r.prerelease); // the first, so the newest, of its kind
+    Ok(match with_files {
+        Some(older) => Picked {
+            release: older,
+            newest_has_no_files: Some(release.tag_name),
+        },
+        None => Picked {
+            release,
+            newest_has_no_files: None,
+        },
+    })
 }
 
 fn with_slash(url: &Url) -> String {
@@ -260,7 +302,10 @@ pub async fn release_files(
     page: &Url,
     t: &Target,
 ) -> Result<FoundFiles, String> {
-    let found = release(client, api, t).await?;
+    let Picked {
+        release: found,
+        newest_has_no_files,
+    } = release(client, api, t).await?;
     let hashes = published_hashes(client, &found.assets).await;
     let files: Vec<FoundFile> = found
         .assets
@@ -306,7 +351,8 @@ pub async fn release_files(
             name,
             published: found.published_at.map(|at| at.chars().take(10).collect()),
             prerelease: found.prerelease,
-            latest: t.tag.is_none(),
+            latest: t.tag.is_none() && newest_has_no_files.is_none(),
+            newest_has_no_files,
         }),
     })
 }
@@ -348,6 +394,11 @@ mod tests {
         assert_eq!(
             at("https://github.com/a/b/releases/tag/v1.0%2Bbuild"),
             t("a", "b", Some("v1.0+build"))
+        );
+        // The address a release page loads its files from.
+        assert_eq!(
+            at("https://github.com/a/b/releases/expanded_assets/v0.5.2"),
+            t("a", "b", Some("v0.5.2"))
         );
         assert_eq!(at("https://github.com/a/b.git"), t("a", "b", None));
     }
