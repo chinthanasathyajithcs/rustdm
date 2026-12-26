@@ -124,7 +124,15 @@ jobs:
           & "$app\rdm.exe" browser status
           if (& "$app\rdm.exe" browser status | Select-String 'registered \(') { throw 'the setup connected a browser by itself' }
           & "$app\rdm.exe" browser install
-          Run $setup.FullName (@('/ALLUSERS', '/TASKS=""', "/DIR=$new") + $quiet)
+          Run $setup.FullName (@('/ALLUSERS', '/TASKS="desktop,startmenu,autostart"', "/DIR=$new") + $quiet)
+          $shell = New-Object -ComObject WScript.Shell
+          $links = 'CommonDesktopDirectory', 'CommonPrograms', 'CommonStartup' | ForEach-Object { Join-Path ([Environment]::GetFolderPath($_)) 'rustdm.lnk' }
+          foreach ($link in $links) {
+            if (-not (Test-Path $link)) { throw "$link is missing" }
+            $made = $shell.CreateShortcut($link)
+            "$link runs $($made.TargetPath) $($made.Arguments)"
+            if ("$($made.TargetPath) $($made.Arguments)" -notlike "*$new\rdm.exe*") { throw "$link runs something else" }
+          }
           if (Test-Path "$app\rdm.exe") { throw 'the first copy is still there' }
           $status = & "$new\rdm.exe" browser status
           $status
@@ -132,6 +140,7 @@ jobs:
           Copy-Item "$new\rdm.exe" "$env:RUNNER_TEMP\rdm-after.exe"
           Run "$new\uninstall\unins000.exe" $quiet
           foreach ($step in 1..60) { if (-not (Test-Path "$new\rdm.exe")) { break }; Start-Sleep -Milliseconds 500 }
+          foreach ($link in $links) { if (Test-Path $link) { throw "$link is still there" } }
           $status = & "$env:RUNNER_TEMP\rdm-after.exe" browser status
           $status
           if ($status -match ': registered') { throw 'a browser is still connected' }

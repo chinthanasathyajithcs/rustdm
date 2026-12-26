@@ -86,6 +86,11 @@ Type: files; Name: "{app}\rustdm.mcpb"
 ; Its uninstaller now lives in uninstall\.
 Type: files; Name: "{app}\unins000.exe"
 Type: files; Name: "{app}\unins000.dat"
+; Installed again with a box cleared: its shortcut goes. An update without
+; questions leaves the shortcuts the user made as they are.
+Type: files; Name: "{autoprograms}\rustdm.lnk"; Tasks: not startmenu; Check: not WizardSilent
+Type: files; Name: "{autodesktop}\rustdm.lnk"; Tasks: not desktop; Check: not WizardSilent
+Type: files; Name: "{autostartup}\rustdm.lnk"; Tasks: not autostart; Check: not WizardSilent
 
 [Icons]
 ; Through the console host, so the dashboard opens in a window of its own
