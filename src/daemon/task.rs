@@ -66,6 +66,8 @@ pub struct TaskRecord {
     pub retry_at: Option<Instant>,
     /// What this `Retrying` download knows about the internet.
     pub internet: Seen,
+    /// Since when it has been without internet; `None` while it is there.
+    pub offline_since: Option<Instant>,
     pub connections: u32,
     /// This download's own speed cap; a rate of 0 means none.
     pub speed_limiter: Arc<RateLimiter>,
@@ -213,6 +215,7 @@ impl TaskRecord {
             retries: 0,
             retry_at: None,
             internet: Seen::NotAsked,
+            offline_since: None,
             connections,
             speed_limiter,
             share_limiter,
@@ -363,6 +366,7 @@ impl TaskRecord {
         self.error_message = None;
         self.resume_after_restart = false;
         self.retries = 0;
+        self.offline_since = None;
         self.retry_at = None;
     }
 
@@ -561,6 +565,7 @@ impl TaskRecord {
                 self.eta_secs = Some(0);
                 self.error_message = None;
                 self.retries = 0;
+                self.offline_since = None;
                 self.retry_at = None;
                 self.has_cookies = false;
                 self.client = None;
@@ -626,6 +631,7 @@ impl TaskRecord {
     fn fail_or_retry(&mut self, e: Error) {
         if self.downloaded_bytes > self.bytes_at_start {
             self.retries = 0;
+            self.offline_since = None;
         }
         if !e.is_transient() || self.retries >= MAX_AUTO_RETRIES {
             self.status = DownloadStatus::Failed;
