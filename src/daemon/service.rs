@@ -101,6 +101,7 @@ where
 
     let core = server.core.clone();
     let awake_task = tokio::spawn(crate::daemon::awake::keep(core.clone()));
+    let internet_task = tokio::spawn(super::internet::watch(core.clone()));
     let signal_core = core.clone();
     let signal_task = tokio::spawn(async move {
         shutdown_signal.await;
@@ -111,6 +112,7 @@ where
     let result = server.run().await;
     signal_task.abort();
     awake_task.abort();
+    internet_task.abort();
 
     if !core.wait_until_settled(settle_timeout).await {
         tracing::warn!(

@@ -232,6 +232,8 @@ pub struct DaemonCore {
     pub(super) check: super::file_check::CheckSettings,
     /// Where Google Drive and Dropbox are.
     pub(super) cloud: crate::cloud::CloudHosts,
+    /// How a download with network trouble looks for the internet.
+    pub(super) internet: super::internet::Internet,
     /// Dashboards open now: connections that follow the progress.
     pub(super) dashboards: Arc<std::sync::atomic::AtomicUsize>,
     /// What AI apps did (spec MCP2b, section 6).
@@ -353,6 +355,7 @@ impl DaemonCore {
             ai_rules: AiRuleSettings::default(),
             check: Default::default(),
             cloud: crate::cloud::CloudHosts::default(),
+            internet: super::internet::Internet::Real,
             dashboards: Arc::default(),
             activity: Arc::new(Mutex::new(activity)),
             page_ask: Arc::default(),

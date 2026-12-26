@@ -1,3 +1,4 @@
+use crate::daemon::internet::Seen;
 use crate::daemon::queue_store::SavedDownload;
 use crate::daemon::speed::SpeedMeter;
 use crate::daemon::video_fields::{
@@ -27,7 +28,7 @@ use std::time::{Duration, Instant};
 pub const MAX_AUTO_RETRIES: u32 = 5;
 /// Wait before the first automatic retry; each later one waits twice as long.
 const FIRST_RETRY_DELAY: Duration = Duration::from_secs(3);
-const MAX_RETRY_DELAY: Duration = Duration::from_secs(120);
+pub(super) const MAX_RETRY_DELAY: Duration = Duration::from_secs(120);
 
 /// Wait before automatic retry number `done + 1`.
 pub fn auto_retry_delay(done: u32) -> Duration {
@@ -63,6 +64,8 @@ pub struct TaskRecord {
     pub retries: u32,
     /// When a `Retrying` download goes back into the queue.
     pub retry_at: Option<Instant>,
+    /// What this `Retrying` download knows about the internet.
+    pub internet: Seen,
     pub connections: u32,
     /// This download's own speed cap; a rate of 0 means none.
     pub speed_limiter: Arc<RateLimiter>,
@@ -205,6 +208,7 @@ impl TaskRecord {
             bytes_at_start: 0,
             retries: 0,
             retry_at: None,
+            internet: Seen::NotAsked,
             connections,
             speed_limiter,
             share_limiter,
@@ -624,6 +628,7 @@ impl TaskRecord {
         self.retries += 1;
         self.status = DownloadStatus::Retrying;
         self.retry_at = Some(Instant::now() + delay);
+        self.internet = Seen::NotAsked;
         self.error_message = Some(format!(
             "{}; retry {} of {MAX_AUTO_RETRIES} in {}s",
             retrying_text(&e),
