@@ -241,6 +241,8 @@ pub struct App {
     pub newer_rustdm: Option<crate::update::Release>,
     /// The version "Later" was said to (see `prefs`).
     pub update_later: Option<String>,
+    /// The welcome page was answered (see `prefs`).
+    pub welcomed: bool,
     /// Every notice shown, oldest first, up to `NOTICE_HISTORY`.
     pub history: VecDeque<Notice>,
     pub hits: HitMap,
@@ -289,6 +291,7 @@ impl Default for App {
             browsers_not_offered: false,
             newer_rustdm: None,
             update_later: None,
+            welcomed: false,
             history: VecDeque::new(),
             hits: HitMap::default(),
             details_rows: crate::tui::screens::downloads::DETAILS_HEIGHT,
@@ -312,6 +315,7 @@ impl App {
             window: saved.window,
             browsers_not_offered: saved.browsers_not_offered,
             update_later: saved.update_later,
+            welcomed: saved.welcomed,
             ..Self::default()
         }
     }
@@ -323,6 +327,7 @@ impl App {
             window: self.window,
             browsers_not_offered: self.browsers_not_offered,
             update_later: self.update_later.clone(),
+            welcomed: self.welcomed,
         }
     }
 
@@ -341,9 +346,13 @@ impl App {
 
     /// The top dialog was closed without doing anything.
     pub fn close_dialog(&mut self) {
-        if let Some(Dialog::Update(d)) = self.dialogs.pop() {
-            self.update_later = Some(d.version().to_string());
-            self.save_prefs("choice");
+        match self.dialogs.pop() {
+            Some(Dialog::Update(d)) => {
+                self.update_later = Some(d.version().to_string());
+                self.save_prefs("choice");
+            }
+            Some(Dialog::Welcome(page)) => self.welcome_closed(&page),
+            _ => {}
         }
     }
 

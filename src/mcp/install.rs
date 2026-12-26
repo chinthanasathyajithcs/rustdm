@@ -151,6 +151,14 @@ pub enum AiApp {
 }
 
 impl AiApp {
+    pub const ALL: [AiApp; 5] = [
+        AiApp::Desktop,
+        AiApp::Code,
+        AiApp::Codex,
+        AiApp::Cursor,
+        AiApp::Antigravity,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             AiApp::Desktop => "Claude Desktop",
@@ -184,6 +192,15 @@ pub struct PlaceReport {
 }
 
 impl PlaceReport {
+    /// Whether the app is on this computer. A file is named only where its
+    /// app's folder was found; Claude Code has no folder of its own to go by,
+    /// so there the file itself must exist.
+    pub fn app_is_here(&self) -> bool {
+        self.file
+            .as_ref()
+            .is_some_and(|file| self.app != AiApp::Code || file.exists())
+    }
+
     /// rustdm is an extension of Claude Desktop, which only Claude Desktop
     /// can remove: found in its folder, not in its config file.
     pub fn is_extension(&self) -> bool {

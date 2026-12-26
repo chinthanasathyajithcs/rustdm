@@ -26,6 +26,9 @@ pub struct DashboardPrefs {
     /// The newer rustdm the user answered "Later" to: it isn't offered again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update_later: Option<String>,
+    /// The welcome page was shown and answered.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub welcomed: bool,
 }
 
 /// The saved prefs; a missing or unreadable file means the defaults.
@@ -99,6 +102,7 @@ mod tests {
             }),
             browsers_not_offered: true,
             update_later: Some("9.0.0".to_string()),
+            welcomed: true,
         };
         save(&path, &prefs).unwrap();
         assert_eq!(load(&path), prefs);

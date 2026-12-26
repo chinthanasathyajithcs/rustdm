@@ -71,7 +71,7 @@ You can close your AI app after asking. Start times, stop times and timed speed 
 
 ### Connect your AI
 
-The Windows setup can do it for you. Or run this once, and restart your AI app:
+The first time you open rustdm, it lists the AI apps on your computer and connects the ones you choose. Later you find them in **Settings**. One command does the same for all of them:
 
 ```text
 rdm mcp install
@@ -152,12 +152,12 @@ rdm schedule dl_3 --start 00:00 --pause 06:00
 ### Windows
 
 1. Download `rustdm-setup-<version>.exe` from the [Releases](https://github.com/chinthanasathyajithcs/rustdm/releases) page and run it. Install it just for you (no administrator rights needed) or for everyone on this PC.
-2. Pick what it sets up: shortcuts, the connection to Chrome and Edge, the AI apps it finds, and starting rustdm in the background, now and each time you log in.
-3. To catch browser downloads, open rustdm. **Connect your browser** finds Chrome, Edge, Brave and Vivaldi, opens the [rustdm extension](https://chromewebstore.google.com/detail/hdfgdanbfiphfhnblakaenlbfedipepc) in the Chrome Web Store for you to add, and says when the browser is connected. It is always there under **Settings → Browsers**.
+2. Pick what it sets up: shortcuts, the `rdm` command, and starting rustdm in the background, now and each time you log in.
+3. Open rustdm. The first time, it asks which browsers and AI apps to connect. For a browser, it opens the [rustdm extension](https://chromewebstore.google.com/detail/hdfgdanbfiphfhnblakaenlbfedipepc) in the Chrome Web Store for you to add, and says when the browser is connected. You can change all of this later in **Settings**.
 
 > **The setup isn't signed yet**, so Windows may warn you before it runs: choose **More info**, then **Run anyway**. To check your copy first, compare `Get-FileHash rustdm-setup-<version>.exe` in PowerShell with the `.sha256` file beside it on the Releases page.
 
-The full version of the extension, with the video button on YouTube, comes with rustdm and is added by hand from the same **Connect your browser** window.
+The full version of the extension, with the video button on YouTube, comes with rustdm and is added by hand under **Settings → Browsers**.
 
 To remove rustdm, uninstall it from Windows' **Apps** settings. It asks whether to delete your queue and settings in `%LOCALAPPDATA%\rustdm` too; the files you downloaded always stay.
 
@@ -168,8 +168,7 @@ To remove rustdm, uninstall it from Windows' **Apps** settings. It asks whether 
    sudo apt install ./rustdm_<version>_amd64.deb     # Ubuntu, Debian, Linux Mint
    sudo dnf install ./rustdm-<version>.x86_64.rpm    # Fedora
    ```
-2. The package connects rustdm to Chrome, Chromium and Edge. To catch browser downloads, open rustdm and follow **Connect your browser**, or find it later under **Settings → Browsers**.
-3. Run `rdm mcp install` to connect your AI apps.
+2. The package connects rustdm to Chrome, Chromium and Edge. Open rustdm: the first time, it asks which browsers and AI apps to connect. You can change this later in **Settings**.
 
 rustdm starts in the background when you log in, with a tray icon on desktops that show one (KDE, Xfce, Cinnamon, and GNOME with the AppIndicator extension). Open the dashboard from your app menu. To remove rustdm, run `sudo apt remove rustdm` or `sudo dnf remove rustdm`; your queue and settings stay in `~/.local/state/rustdm` until you delete them.
 

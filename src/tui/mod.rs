@@ -19,6 +19,7 @@ pub mod screens;
 pub mod single;
 pub mod state;
 pub mod theme;
+pub mod welcome;
 pub mod widgets;
 pub mod window;
 

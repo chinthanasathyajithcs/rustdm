@@ -18,6 +18,7 @@ use crate::tui::state::App;
 use crate::tui::theme;
 use crate::tui::widgets::text_field::TextField;
 use crate::units::{parse_count, parse_speed};
+pub(crate) use claude_rows::claude_state;
 use claude_rows::{claude_key, claude_value, render_claude_notes};
 use ratatui::crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, MouseButton, MouseEventKind,

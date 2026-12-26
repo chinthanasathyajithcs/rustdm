@@ -208,6 +208,10 @@ enum Commands {
         #[command(subcommand)]
         action: Option<McpAction>,
     },
+    /// Point the browsers and AI apps that already use rustdm at this copy
+    /// (the Windows setup runs this)
+    #[command(hide = true)]
+    Reconnect,
     /// Add or remove the rustdm shortcut on the Desktop and in the Start menu
     Shortcut {
         #[command(subcommand)]
@@ -559,6 +563,15 @@ async fn run(cli: Cli) -> CliResult {
         Commands::Mcp {
             action: Some(action),
         } => mcp_setup(action),
+        Commands::Reconnect => {
+            use rustdm::mcp::install::{this_rdm, Places, RealClaudeCli};
+            for line in
+                rustdm::reconnect::reconnect(&Places::from_env(), &RealClaudeCli, &this_rdm()?)
+            {
+                println!("{line}");
+            }
+            Ok(())
+        }
         Commands::Shortcut { action } => {
             let this_exe = std::env::current_exe()?;
             Ok(shortcut::run(action, &this_exe, &mut std::io::stdout())?)

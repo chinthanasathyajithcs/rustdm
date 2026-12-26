@@ -9,6 +9,7 @@ pub mod quality;
 pub mod save;
 pub mod speed;
 pub mod update;
+pub mod welcome;
 
 use crate::tui::action::Action;
 use crate::tui::console_text::shown;
@@ -28,6 +29,7 @@ use ratatui::Frame;
 use save::SaveDialog;
 use speed::SpeedDialog;
 use update::UpdateDialog;
+use welcome::WelcomeDialog;
 
 /// What a dialog did with an event.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,6 +68,8 @@ pub enum Dialog {
     // Boxed: two text fields and the file's details.
     Save(Box<SaveDialog>),
     Update(UpdateDialog),
+    // Boxed: it holds the lists of browsers and AI apps.
+    Welcome(Box<WelcomeDialog>),
 }
 
 impl Dialog {
@@ -79,6 +83,7 @@ impl Dialog {
             Dialog::Files(d) => d.handle_event(event),
             Dialog::Save(d) => d.handle_event(event),
             Dialog::Update(d) => d.handle_event(event),
+            Dialog::Welcome(d) => d.handle_event(event),
         }
     }
 
@@ -92,6 +97,7 @@ impl Dialog {
             Dialog::Files(d) => d.click(target),
             Dialog::Save(d) => d.click(target),
             Dialog::Update(d) => d.click(target),
+            Dialog::Welcome(d) => d.click(target),
         }
     }
 
@@ -106,6 +112,7 @@ impl Dialog {
             Dialog::Files(d) => d.render(frame, area),
             Dialog::Save(d) => d.render(frame, area),
             Dialog::Update(d) => d.render(frame, area),
+            Dialog::Welcome(d) => d.render(frame, area),
         }
     }
 
@@ -120,6 +127,8 @@ impl Dialog {
             Dialog::Files(d) => d.set_error(err),
             Dialog::Save(d) => d.set_error(err),
             Dialog::Update(d) => d.set_error(err),
+            // Each app's answer is shown on its own row.
+            Dialog::Welcome(_) => {}
         }
     }
 
@@ -134,6 +143,7 @@ impl Dialog {
             Dialog::Files(d) => d.is_pending(),
             Dialog::Save(d) => d.is_pending(),
             Dialog::Update(d) => d.is_pending(),
+            Dialog::Welcome(d) => d.is_pending(),
         }
     }
 }

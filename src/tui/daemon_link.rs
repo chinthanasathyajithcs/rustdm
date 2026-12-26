@@ -305,6 +305,7 @@ pub(crate) async fn perform(
         Action::Quit
         | Action::OpenFolder(_)
         | Action::Claude(..)
+        | Action::ConnectApps(_)
         | Action::OpenConnectFiles
         | Action::Browser(_)
         | Action::FindFiles(_)
@@ -334,7 +335,7 @@ fn open_connect_files() -> Result<String, String> {
 }
 
 /// Set an AI app up for this rdm, or remove rustdm from it.
-fn claude_setup(which: AiApp, op: ClaudeOp) -> String {
+pub(super) fn claude_setup(which: AiApp, op: ClaudeOp) -> String {
     use crate::mcp::apps;
     use crate::mcp::install::{self, Places, RealClaudeCli};
     let places = Places::from_env();

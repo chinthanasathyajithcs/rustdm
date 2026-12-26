@@ -11,7 +11,7 @@ use ratatui::text::{Line, Span};
 use ratatui::Frame;
 
 /// One app's state over all its places: out of date wins, then set up.
-pub(super) fn claude_state(app: &App, which: AiApp) -> PlaceState {
+pub(crate) fn claude_state(app: &App, which: AiApp) -> PlaceState {
     let states: Vec<&PlaceState> = app
         .claude
         .iter()
