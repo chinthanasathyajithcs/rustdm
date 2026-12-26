@@ -51,18 +51,19 @@ pub async fn run_app<B: Backend>(
         .newer_than(crate::VERSION)
         .cloned();
     if let Some(newer) = &app.newer_rustdm {
-        let first = newer.notes.lines().next().unwrap_or("");
+        let version = &newer.version;
         app.notify(
-            format!(
-                "rustdm {} is out: Settings (s) → rustdm, u to update. {first}",
-                newer.version
-            ),
+            format!("rustdm {version} is out: Settings (s) → rustdm, u to update."),
             false,
         );
     }
 
+    app.offer_update();
     app.find_browsers(&data_dir);
     app.offer_browsers(crate::tools::release::now_unix());
+    if !app.dialogs.is_empty() {
+        drop_type_ahead(&mut events);
+    }
 
     let result = loop {
         if let Err(e) = terminal.draw(|frame| screens::render(frame, &mut app)) {

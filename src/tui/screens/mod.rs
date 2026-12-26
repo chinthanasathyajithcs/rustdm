@@ -81,7 +81,7 @@ fn dialog_event(app: &mut App, event: &Event) -> Option<Action> {
     match result {
         DialogResult::Used => None,
         DialogResult::Close => {
-            app.dialogs.pop();
+            app.close_dialog();
             None
         }
         DialogResult::Submit(action) => Some(action),
