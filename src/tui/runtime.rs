@@ -2,7 +2,8 @@
 
 use crate::ipc::client::DaemonClient;
 use crate::ipc::transport::IpcEndpoint;
-use crate::tui::action::Action;
+use crate::mcp::install::AiApp;
+use crate::tui::action::{Action, ClaudeOp};
 use crate::tui::daemon_link::{find_in_background, listen_for_telemetry, perform, refresh};
 use crate::tui::screens::logs;
 use crate::tui::state::{App, Screen};
@@ -36,6 +37,7 @@ pub async fn run_app<B: Backend>(
     let telemetry = tokio::spawn(listen_for_telemetry(endpoint.clone(), tick_tx));
     let (found_tx, mut found_rx) = mpsc::channel(4);
     let (picked_tx, mut picked_rx) = mpsc::channel(1);
+    let (connected_tx, mut connected_rx) = mpsc::channel(1);
     let mut refresh_timer = tokio::time::interval(REFRESH_INTERVAL);
     // Load the list before the first frame, so it never starts empty and early
     // keys have a download to act on.
@@ -58,8 +60,10 @@ pub async fn run_app<B: Backend>(
         );
     }
 
-    app.offer_update();
     app.find_browsers(&data_dir);
+    app.offer_welcome();
+    app.offer_guide();
+    app.offer_update();
     app.offer_browsers(crate::tools::release::now_unix());
     if !app.dialogs.is_empty() {
         drop_type_ahead(&mut events);
@@ -79,6 +83,10 @@ pub async fn run_app<B: Backend>(
                         find_in_background(endpoint.clone(), url, found_tx.clone());
                     }
                     Some(Action::Browser(request)) => app.carry_out(request),
+                    Some(Action::ConnectApps(apps)) => {
+                        app.welcome_answered();
+                        connect_in_background(apps, connected_tx.clone());
+                    }
                     Some(Action::BrowseFolder(start)) => pick_in_background(start, picked_tx.clone()),
                     Some(action) => {
                         let result = perform(&mut client, &action).await;
@@ -110,6 +118,10 @@ pub async fn run_app<B: Backend>(
                 }
             }
             Some(answer) = picked_rx.recv() => app.apply_picked(answer),
+            Some((which, answer)) = connected_rx.recv() => {
+                app.refresh_claude();
+                app.app_connected(which, &answer);
+            }
             _ = refresh_timer.tick() => {
                 refresh(&mut client, endpoint, &mut app).await;
                 read_page(&mut client, endpoint, &mut app, &found_tx).await;
@@ -120,8 +132,10 @@ pub async fn run_app<B: Backend>(
                     logs::reload(&mut app);
                 }
                 // rustdm may be removed or added in an AI app meanwhile.
-                if app.screen == Screen::Settings && claude_read.elapsed() >= CLAUDE_INTERVAL {
+                let shows_claude = app.screen == Screen::Settings || app.shows_welcome();
+                if shows_claude && claude_read.elapsed() >= CLAUDE_INTERVAL {
                     app.refresh_claude();
+                    app.update_welcome();
                     claude_read = Instant::now();
                 }
                 if app.shows_browsers() {
@@ -141,6 +155,19 @@ fn pick_in_background(start: std::path::PathBuf, done: mpsc::Sender<crate::tui::
     std::thread::spawn(move || {
         let answer = crate::tui::folder_picker::pick_folder(&start, "Save the download in");
         let _ = done.blocking_send(answer);
+    });
+}
+
+/// Setting an AI app up can take seconds (Claude Code starts Node), so it
+/// runs on a thread of its own; each app's answer comes as soon as it is there.
+fn connect_in_background(apps: Vec<AiApp>, done: mpsc::Sender<(AiApp, String)>) {
+    std::thread::spawn(move || {
+        for app in apps {
+            let answer = crate::tui::daemon_link::claude_setup(app, ClaudeOp::SetUp);
+            if done.blocking_send((app, answer)).is_err() {
+                return;
+            }
+        }
     });
 }
 

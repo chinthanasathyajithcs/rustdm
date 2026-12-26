@@ -64,9 +64,7 @@ ChangesEnvironment=yes
 [Tasks]
 Name: "startmenu"; Description: "Create a Start menu shortcut"; GroupDescription: "Shortcuts:"
 Name: "desktop"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"
-Name: "browser"; Description: "Set up browser integration (Google Chrome and Microsoft Edge)"; GroupDescription: "Integration:"
-Name: "aiapps"; Description: "Set up AI application integration (Claude, Codex, Cursor and Antigravity)"; GroupDescription: "Integration:"
-Name: "path"; Description: "Make the rdm command available in PowerShell and Command Prompt"; GroupDescription: "Integration:"
+Name: "path"; Description: "Make the rdm command available in PowerShell and Command Prompt"; GroupDescription: "Command line:"
 Name: "autostart"; Description: "Start rustdm automatically when you sign in to Windows"; GroupDescription: "Startup:"
 Name: "startnow"; Description: "Start rustdm in the background after installation"; GroupDescription: "Startup:"
 
@@ -88,6 +86,11 @@ Type: files; Name: "{app}\rustdm.mcpb"
 ; Its uninstaller now lives in uninstall\.
 Type: files; Name: "{app}\unins000.exe"
 Type: files; Name: "{app}\unins000.dat"
+; Installed again with a box cleared: its shortcut goes. An update without
+; questions leaves the shortcuts the user made as they are.
+Type: files; Name: "{autoprograms}\rustdm.lnk"; Tasks: not startmenu; Check: not WizardSilent
+Type: files; Name: "{autodesktop}\rustdm.lnk"; Tasks: not desktop; Check: not WizardSilent
+Type: files; Name: "{autostartup}\rustdm.lnk"; Tasks: not autostart; Check: not WizardSilent
 
 [Icons]
 ; Through the console host, so the dashboard opens in a window of its own
@@ -104,27 +107,17 @@ Name: "{autostartup}\rustdm"; Filename: "{app}\rdm.exe"; Parameters: "daemon sta
 ; Setup itself: a normal user can't write in Program Files.
 Filename: "{app}\rdm.exe"; Parameters: "mcp files --to ""{app}\ai-apps"""; Flags: runhidden
 ; As the user who started the setup, not the admin account it may run as:
-; the browser, the AI apps and the daemon belong to that user. The first one
-; also leaves the offer of the store's extension in that user's registry.
-Filename: "{app}\rdm.exe"; Parameters: "browser install"; Flags: runhidden runasoriginaluser; Tasks: browser
-; In a window of its own that waits for Enter, so the steps it prints (such
-; as replacing an older rustdm in Claude Desktop) can be read.
-Filename: "{sys}\conhost.exe"; Parameters: """{app}\rdm.exe"" mcp install"; WorkingDir: "{app}"; Flags: nowait runasoriginaluser; Tasks: aiapps; Check: not WizardSilent
+; the browser, the AI apps and the daemon belong to that user. The user
+; chooses what to connect in rustdm itself, the first time it opens; the
+; setup only makes sure that what is connected uses this copy.
+Filename: "{app}\rdm.exe"; Parameters: "reconnect"; Flags: runhidden runasoriginaluser
 ; Never as an administrator: when the setup was started as one, rustdm is
 ; left for the user to open (see RunsAsUser).
 Filename: "{app}\rdm.exe"; Parameters: "daemon start"; Flags: runhidden nowait runasoriginaluser; Tasks: startnow; Check: RunsAsUser
 Filename: "{sys}\conhost.exe"; Parameters: """{app}\rdm.exe"""; WorkingDir: "{app}"; Description: "Launch rustdm"; Flags: postinstall nowait skipifsilent runasoriginaluser; Check: RunsAsUser
 
-; For an app rustdm doesn't know, or one that could not be set up.
-Filename: "{win}\explorer.exe"; Parameters: """{app}\ai-apps"""; Description: "View the connection files for other AI applications"; Flags: postinstall nowait skipifsilent unchecked runasoriginaluser; Check: RunsAsUser
-
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\ai-apps"
-
-[UninstallRun]
-; rustdm itself is stopped first, in CurUninstallStepChanged below.
-Filename: "{app}\rdm.exe"; Parameters: "browser uninstall"; Flags: runhidden; RunOnceId: "Browser"; Tasks: browser
-Filename: "{app}\rdm.exe"; Parameters: "mcp uninstall"; Flags: runhidden; RunOnceId: "AiApps"; Tasks: aiapps
 
 [Code]
 // Stop the rustdm installed in Dir: ask its daemon to stop (which pauses its
@@ -167,10 +160,13 @@ const
   // itself, so Exec returns before it is done).
   UninstallWaitSteps = 60;
   UninstallStepMs = 500;
+  // Tells an uninstaller that another copy takes over, so the browsers and AI
+  // apps stay connected. `rdm reconnect` then points them at that copy.
+  MovingParam = '/MOVING';
 
 // Installing for all users over this user's "just for me" copy: remove that
-// copy first, so there are not two. Its settings and downloads stay; the
-// browser and AI apps are connected again by this setup's tasks.
+// copy first, so there are not two. Its settings, downloads and connections
+// stay.
 procedure RemovePerUserCopy;
 var
   Uninstaller: String;
@@ -184,7 +180,7 @@ begin
   Uninstaller := RemoveQuotes(Uninstaller);
   if RegQueryStringValue(HKCU, PerUserKey, 'InstallLocation', OldDir) then
     StopRustdm(RemoveBackslashUnlessRoot(OldDir));
-  if not Exec(Uninstaller, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, Code) then
+  if not Exec(Uninstaller, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART ' + MovingParam, '', SW_HIDE, ewWaitUntilTerminated, Code) then
     exit;
   for Step := 1 to UninstallWaitSteps do begin
     if not RegKeyExists(HKCU, PerUserKey) then
@@ -263,7 +259,14 @@ begin
   RemovePerUserCopy;
 end;
 
-// Before anything is removed, stop rustdm; once it is gone, offer to delete
+procedure Disconnect(Command: String);
+var
+  Code: Integer;
+begin
+  Exec(ExpandConstant('{app}\rdm.exe'), Command + ' uninstall', '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+// Before anything is removed, stop rustdm and disconnect it; once it is gone, offer to delete
 // this user's settings and download list too (the downloaded files stay).
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
@@ -272,6 +275,10 @@ begin
   if CurUninstallStep = usUninstall then begin
     StopRustdm(ExpandConstant('{app}'));
     SetOnPath(False);
+    if Pos(MovingParam, Uppercase(GetCmdTail)) = 0 then begin
+      Disconnect('browser');
+      Disconnect('mcp');
+    end;
   end;
   if (CurUninstallStep = usPostUninstall) and not UninstallSilent then begin
     DataDir := ExpandConstant('{localappdata}\rustdm');

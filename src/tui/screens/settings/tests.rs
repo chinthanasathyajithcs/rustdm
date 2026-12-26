@@ -494,7 +494,7 @@ fn enter_turns_showing_claudes_downloads_on_or_off() {
     let mut app = settings_app();
     app.settings.selected = SettingsField::ShowClaudeDownloads;
     let text = draw(&mut app);
-    assert!(text.contains("Show Claude's downloads"), "{text}");
+    assert!(text.contains("Show AI downloads"), "{text}");
     assert!(text.contains("Enter Turn on or off"), "{text}");
     assert_eq!(
         send(&mut app, key(KeyCode::Enter)),

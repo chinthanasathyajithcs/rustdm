@@ -92,7 +92,7 @@ jobs:
           if ($command -ne "$app\rdm.exe") { throw "mcp.json runs $command" }
 
       # `rdm` works in a terminal, and the rest of the PATH stays as it was.
-      - name: Put rdm on the PATH and take it off again
+      - name: Install, move and remove rustdm
         if: matrix.os == 'windows-latest'
         shell: pwsh
         run: |
@@ -116,6 +116,34 @@ jobs:
           Run "$app\uninstall\unins000.exe" @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
           foreach ($step in 1..60) { if ((UserPath) -eq $mine) { break }; Start-Sleep -Milliseconds 500 }
           if ((UserPath) -ne $mine) { throw "after removing it: $(UserPath)" }
+
+          # "Just for me" first, then for everyone: the browsers follow rustdm.
+          $quiet = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+          $new = Join-Path $env:RUNNER_TEMP 'rustdm-for-all'
+          Run $setup.FullName (@('/CURRENTUSER', '/TASKS=""', "/DIR=$app") + $quiet)
+          & "$app\rdm.exe" browser status
+          if (& "$app\rdm.exe" browser status | Select-String 'registered \(') { throw 'the setup connected a browser by itself' }
+          & "$app\rdm.exe" browser install
+          Run $setup.FullName (@('/ALLUSERS', '/TASKS="desktop,startmenu,autostart"', "/DIR=$new") + $quiet)
+          $shell = New-Object -ComObject WScript.Shell
+          $links = 'CommonDesktopDirectory', 'CommonPrograms', 'CommonStartup' | ForEach-Object { Join-Path ([Environment]::GetFolderPath($_)) 'rustdm.lnk' }
+          foreach ($link in $links) {
+            if (-not (Test-Path $link)) { throw "$link is missing" }
+            $made = $shell.CreateShortcut($link)
+            "$link runs $($made.TargetPath) $($made.Arguments)"
+            if ("$($made.TargetPath) $($made.Arguments)" -notlike "*$new\rdm.exe*") { throw "$link runs something else" }
+          }
+          if (Test-Path "$app\rdm.exe") { throw 'the first copy is still there' }
+          $status = & "$new\rdm.exe" browser status
+          $status
+          if (-not ($status -match 'registered \(') -or ($status -match 'points at')) { throw 'the browsers did not follow' }
+          Copy-Item "$new\rdm.exe" "$env:RUNNER_TEMP\rdm-after.exe"
+          Run "$new\uninstall\unins000.exe" $quiet
+          foreach ($step in 1..60) { if (-not (Test-Path "$new\rdm.exe")) { break }; Start-Sleep -Milliseconds 500 }
+          foreach ($link in $links) { if (Test-Path $link) { throw "$link is still there" } }
+          $status = & "$env:RUNNER_TEMP\rdm-after.exe" browser status
+          $status
+          if ($status -match ': registered') { throw 'a browser is still connected' }
 
       - name: Upload the setup file
         if: matrix.os == 'windows-latest'

@@ -20,6 +20,7 @@ pub mod nmhost;
 pub mod pieces;
 pub mod probe;
 pub mod ranges;
+pub mod reconnect;
 pub mod request_context;
 pub mod retry;
 pub mod scan;

@@ -84,6 +84,11 @@ const fn bold(color: Color) -> Style {
     Style::new().fg(color).add_modifier(Modifier::BOLD)
 }
 
+/// A shade of the logo's chrome, from 0 (black) to 255 (white).
+pub const fn chrome(light: u8) -> Color {
+    Color::Rgb(light, light, light)
+}
+
 /// The `rustdm` badge.
 pub const BRAND: Style = Style::new()
     .fg(ON_SILVER)

@@ -61,12 +61,16 @@ impl App {
                 d.update(&self.browsers, now);
             }
         }
+        self.update_welcome();
     }
 
     /// Whether what is shown now says which browsers are connected.
     pub fn shows_browsers(&self) -> bool {
         self.screen == Screen::Settings
-            || self.dialogs.iter().any(|d| matches!(d, Dialog::Connect(_)))
+            || self
+                .dialogs
+                .iter()
+                .any(|d| matches!(d, Dialog::Connect(_) | Dialog::Welcome(_)))
     }
 
     /// Open "Connect your browser" by itself: while no browser was ever heard
@@ -105,6 +109,12 @@ impl App {
     /// Do what the window asked for.
     pub fn carry_out(&mut self, request: BrowserRequest) {
         match request {
+            BrowserRequest::Open(browser) => {
+                self.welcome_answered();
+                if let Some(Action::Browser(request)) = self.connect_from_settings(browser) {
+                    self.carry_out(request);
+                }
+            }
             BrowserRequest::Connect(browser) => {
                 let result = self.start_connecting(browser, Some(&store::page()));
                 if let Some(d) = self.connect_window() {

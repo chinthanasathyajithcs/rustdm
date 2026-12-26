@@ -168,8 +168,12 @@ enum Commands {
         /// Speed cap for each new download such as 500K or 2M; 0 or "off" removes it
         #[arg(long, value_parser = parse_speed)]
         speed: Option<u64>,
-        /// Open the dashboard when Claude starts a download: on or off
-        #[arg(long, value_parser = parse_on_off)]
+        /// Open the dashboard when an AI app adds a download: on or off
+        #[arg(
+            long = "show-ai-downloads",
+            alias = "show-claude-downloads",
+            value_parser = parse_on_off
+        )]
         show_claude_downloads: Option<bool>,
         /// Ask where to save each browser download: on or off
         #[arg(long, value_parser = parse_on_off)]
@@ -208,6 +212,10 @@ enum Commands {
         #[command(subcommand)]
         action: Option<McpAction>,
     },
+    /// Point the browsers and AI apps that already use rustdm at this copy
+    /// (the Windows setup runs this)
+    #[command(hide = true)]
+    Reconnect,
     /// Add or remove the rustdm shortcut on the Desktop and in the Start menu
     Shortcut {
         #[command(subcommand)]
@@ -559,6 +567,15 @@ async fn run(cli: Cli) -> CliResult {
         Commands::Mcp {
             action: Some(action),
         } => mcp_setup(action),
+        Commands::Reconnect => {
+            use rustdm::mcp::install::{this_rdm, Places, RealClaudeCli};
+            for line in
+                rustdm::reconnect::reconnect(&Places::from_env(), &RealClaudeCli, &this_rdm()?)
+            {
+                println!("{line}");
+            }
+            Ok(())
+        }
         Commands::Shortcut { action } => {
             let this_exe = std::env::current_exe()?;
             Ok(shortcut::run(action, &this_exe, &mut std::io::stdout())?)
@@ -1007,7 +1024,7 @@ fn format_limits(limits: &DaemonLimits) -> String {
 
 fn format_defaults(defaults: &DownloadDefaults) -> String {
     format!(
-        "Folder: {}\nConnections: {}\nSpeed cap per download: {}\nShow Claude's downloads: {}\nAsk where to save browser downloads: {}\nSort by file type: {}",
+        "Folder: {}\nConnections: {}\nSpeed cap per download: {}\nShow AI downloads: {}\nAsk where to save browser downloads: {}\nSort by file type: {}",
         defaults.folder.display(),
         defaults.connections,
         format_speed_cap(defaults.max_bytes_per_sec),
@@ -1102,7 +1119,7 @@ mod tests {
                 ask_where_to_save: true,
                 sort_by_type: false,
             }),
-            "Folder: /dl\nConnections: 8\nSpeed cap per download: unlimited\nShow Claude's downloads: on\nAsk where to save browser downloads: on\nSort by file type: off"
+            "Folder: /dl\nConnections: 8\nSpeed cap per download: unlimited\nShow AI downloads: on\nAsk where to save browser downloads: on\nSort by file type: off"
         );
         assert_eq!(parse_on_off(" OFF "), Ok(false));
         assert!(parse_on_off("maybe").is_err());

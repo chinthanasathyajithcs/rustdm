@@ -122,7 +122,7 @@ fn note_lines(notes: &str, width: usize) -> Vec<String> {
 
 /// `text` in lines of at most `width` characters, broken between words. A
 /// longer word stays whole and is cut where the window ends.
-fn wrap_words(text: &str, width: usize) -> Vec<String> {
+pub(super) fn wrap_words(text: &str, width: usize) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     for word in text.split_whitespace() {
         match lines.last_mut() {

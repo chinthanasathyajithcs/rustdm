@@ -89,7 +89,10 @@ pub fn render_overlay(frame: &mut Frame, screen: Screen, area: Rect) {
             ])
         })
         .collect();
-    lines.push(Line::from(Span::styled("? or Esc closes Help", theme::DIM)));
+    lines.push(Line::from(Span::styled(
+        "g Guide · ? or Esc closes Help",
+        theme::DIM,
+    )));
     let block = Block::new()
         .borders(Borders::ALL)
         .title(format!(" Help: {} ", screen.title()))

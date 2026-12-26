@@ -67,6 +67,8 @@ pub enum Action {
     Move(String, QueuePosition),
     /// Set Claude up to use this rdm, or remove it (done here, not by rdmd).
     Claude(AiApp, ClaudeOp),
+    /// Set these AI apps up one after the other, from the welcome page.
+    ConnectApps(Vec<AiApp>),
     /// Show the files that connect any AI app by hand.
     OpenConnectFiles,
     /// Connecting a browser (done here, not by rdmd).
@@ -79,7 +81,9 @@ pub enum Action {
 pub enum BrowserRequest {
     /// Tell this browser about rustdm and open the extension's store page in it.
     Connect(crate::browsers::Browser),
-    /// The same, for the extension that comes with rustdm, added by hand.
+    /// Open the connect window on this browser, and connect it.
+    Open(crate::browsers::Browser),
+    /// The same as `Connect`, for the extension that comes with rustdm, added by hand.
     ByHand(crate::browsers::Browser),
     /// Check that this browser's extension can reach rustdm.
     Check(crate::browsers::Browser),
