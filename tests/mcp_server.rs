@@ -2281,6 +2281,92 @@ async fn speed_caps_one_download_or_all_for_a_while() {
     assert!(slow.is_error, "{}", slow.text);
 }
 
+/// The user's own download of the slow file, running or queued.
+async fn users_slow_download(w: &World, s: &TestServer) -> String {
+    add(
+        &w.core,
+        &format!("{}?secret=users", at(s, "/slow.bin")),
+        None,
+        tempfile::tempdir().unwrap().keep(),
+    )
+}
+
+#[tokio::test]
+async fn speed_caps_the_users_download_and_nothing_else_acts_on_it() {
+    let w = world().await;
+    let s = slow_file().await;
+    let mine = users_slow_download(&w, &s).await;
+    let folder = w.core.get_status(&mine).unwrap().destination;
+    let slowed = call(
+        &w.claude,
+        "speed",
+        json!({ "ids": [mine], "limit": "500 KB/s" }),
+    )
+    .await;
+    assert!(slowed.text.starts_with(&mine), "{}", slowed.text);
+    assert!(!slowed.text.contains("not found"), "{}", slowed.text);
+    assert_eq!(
+        w.core.get_status(&mine).unwrap().max_bytes_per_sec,
+        500 * 1024
+    );
+    let all = format!("{}{}", slowed.text, slowed.data);
+    assert!(!all.contains("secret"), "the link is not shown: {all}");
+    let folder = folder.parent().unwrap().file_name().unwrap();
+    assert!(
+        !all.contains(folder.to_str().unwrap()),
+        "the folder is not shown: {all}"
+    );
+
+    for tool in ["pause", "resume", "cancel", "schedule", "status"] {
+        let reply = call(&w.claude, tool, json!({ "ids": [mine] })).await;
+        assert_eq!(reply.text, format!("{mine}: not found"), "{tool}");
+    }
+}
+
+#[tokio::test]
+async fn list_names_the_users_unfinished_downloads_apart_from_its_own() {
+    let w = world().await;
+    let s = slow_file().await;
+    let mine = users_slow_download(&w, &s).await;
+    let reply = call(&w.claude, "list", json!({})).await;
+    assert_eq!(reply.data["downloads"], json!([]));
+    assert_eq!(reply.data["users_downloads"][0]["id"], json!(mine));
+    assert!(reply.data["users_downloads"][0].get("path").is_none());
+    assert!(
+        reply.text.contains("only change their speed"),
+        "{}",
+        reply.text
+    );
+
+    w.core.pause_download(&mine).unwrap();
+    let paused = call(&w.claude, "list", json!({})).await;
+    assert_eq!(paused.data["users_downloads"], json!([]));
+}
+
+#[tokio::test]
+async fn with_the_switch_off_the_users_downloads_are_out_of_reach() {
+    let w = world().await;
+    assert!(w.core.get_defaults().ai_slows_any_download, "on at first");
+    w.core
+        .set_defaults(SetDefaultsParams {
+            ai_slows_any_download: Some(false),
+            ..SetDefaultsParams::default()
+        })
+        .unwrap();
+    let s = slow_file().await;
+    let mine = users_slow_download(&w, &s).await;
+    let reply = call(
+        &w.claude,
+        "speed",
+        json!({ "ids": [mine], "limit": "500 KB/s" }),
+    )
+    .await;
+    assert_eq!(reply.text, format!("{mine}: not found"));
+    assert_eq!(w.core.get_status(&mine).unwrap().max_bytes_per_sec, 0);
+    let list = call(&w.claude, "list", json!({})).await;
+    assert_eq!(list.text, "You have not added any downloads yet.");
+}
+
 #[tokio::test]
 async fn move_first_puts_its_downloads_at_the_front_in_order() {
     let w = world().await;

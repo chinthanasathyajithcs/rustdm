@@ -1,10 +1,10 @@
 //! The actions Claude can call (spec MCP1, section 5.3). None opens, runs or
 //! reads a downloaded file.
 
-use super::answers::{check_text, failure_text, status_line, view};
-use super::fence::{ai_only, is_ai};
+use super::answers::{check_text, failure_text, status_line, users_line, users_view, view};
+use super::fence::{is_ai, newest, users_unfinished};
 use super::link::{DaemonLink, McpFailure};
-use crate::ipc::protocol::{DownloadSummary, LinkCheck};
+use crate::ipc::protocol::{DownloadDefaults, DownloadSummary, LinkCheck};
 use rmcp::handler::server::router::prompt::PromptRouter;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
@@ -26,6 +26,10 @@ How: a link to a file or video -> download. A download page or a GitHub project 
 Never make up a link, a version, a size or that a download finished: take them from rustdm's answers. For a video, ask which quality unless the user said. Say so when something is big. If rustdm can't reach a file or waits for the user, tell them what it said and ask for a direct link; don't quietly download it another way.
 
 Not for a project's packages (npm, pip, cargo), git clones, or only reading a page.";
+
+/// Above the user's own downloads in `list`.
+const USERS_OWN: &str =
+    "The user's own downloads (you can only change their speed, and only when the user asks):";
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct LinkParam {
@@ -131,9 +135,33 @@ impl RustdmServer {
         }
     }
 
-    pub(super) async fn ai_downloads(&self) -> Result<Vec<DownloadSummary>, McpFailure> {
+    /// A download whose speed the AI may change: its own, or an unfinished one
+    /// of the user's while the setting is on. Any other is "not found".
+    pub(super) async fn slowable_download(&self, id: &str) -> Result<DownloadSummary, McpFailure> {
+        let found: DownloadSummary = self
+            .link
+            .call("download.status", Some(json!({ "id": id })))
+            .await?;
+        if is_ai(&found) || (users_unfinished(&found) && self.may_slow_any().await?) {
+            Ok(found)
+        } else {
+            Err(McpFailure::NotFound)
+        }
+    }
+
+    async fn may_slow_any(&self) -> Result<bool, McpFailure> {
+        let defaults: DownloadDefaults = self.link.call("daemon.get_defaults", None).await?;
+        Ok(defaults.ai_slows_any_download)
+    }
+
+    /// The AI's downloads, and the user's unfinished ones it may slow down.
+    async fn listed(&self) -> Result<(Vec<DownloadSummary>, Vec<DownloadSummary>), McpFailure> {
         let all: Vec<DownloadSummary> = self.link.call("download.list", None).await?;
-        Ok(ai_only(all))
+        let users = match self.may_slow_any().await? {
+            true => newest(&all, users_unfinished),
+            false => Vec::new(),
+        };
+        Ok((newest(&all, is_ai), users))
     }
 
     /// Lines and fields for each id: the download, or why it has none.
@@ -146,9 +174,13 @@ impl RustdmServer {
         let mut fields = Vec::new();
         for id in ids {
             match act(id.clone()).await {
-                Ok(d) => {
+                Ok(d) if is_ai(&d) => {
                     lines.push(status_line(&d));
                     fields.push(json!(view(&d)));
+                }
+                Ok(d) => {
+                    lines.push(users_line(&d));
+                    fields.push(json!(users_view(&d)));
                 }
                 Err(McpFailure::Updated) => return failed(&McpFailure::Updated),
                 Err(f) => {
@@ -339,7 +371,7 @@ impl RustdmServer {
     }
 
     #[tool(
-        description = "Cap the speed of your downloads, or of every rustdm download together with `all` (only when the user asks to slow rustdm down), so the internet stays usable. With `for_minutes` the cap ends by itself and the cap from before comes back."
+        description = "Cap the speed of downloads, or of every rustdm download together with `all` (only when the user asks to slow rustdm down), so the internet stays usable. Works for the user's own running and queued downloads too (list gives their ids), but only when the user asks, such as \"slow the game down until my file is here\": cap that one, and remove the cap afterwards. With `for_minutes` the cap ends by itself and the cap from before comes back."
     )]
     async fn speed(
         &self,
@@ -377,7 +409,7 @@ impl RustdmServer {
     }
 
     #[tool(
-        description = "Your downloads (only the ones you added), newest first, at most 50.",
+        description = "Your downloads (the ones you added), newest first, at most 50, then the user's own running and queued downloads, whose speed is all you can change.",
         annotations(read_only_hint = true)
     )]
     async fn list(&self) -> CallToolResult {
@@ -387,25 +419,26 @@ impl RustdmServer {
 
 impl RustdmServer {
     async fn list_answer(&self) -> CallToolResult {
-        match self.ai_downloads().await {
-            Ok(list) if list.is_empty() => {
-                let parts = self.parts_lines().await;
-                let text = match parts.is_empty() {
-                    true => "You have not added any downloads yet.".to_string(),
-                    false => parts.join("\n"),
-                };
-                answer(text, json!({ "downloads": [] }))
-            }
-            Ok(list) => {
-                let mut lines: Vec<String> = list.iter().map(status_line).collect();
-                lines.extend(self.parts_lines().await);
-                answer(
-                    lines.join("\n"),
-                    json!({ "downloads": list.iter().map(view).collect::<Vec<_>>() }),
-                )
-            }
-            Err(f) => failed(&f),
+        let (mine, users) = match self.listed().await {
+            Ok(both) => both,
+            Err(f) => return failed(&f),
+        };
+        let mut lines: Vec<String> = mine.iter().map(status_line).collect();
+        lines.extend(self.parts_lines().await);
+        if lines.is_empty() {
+            lines.push("You have not added any downloads yet.".to_string());
         }
+        if !users.is_empty() {
+            lines.push(USERS_OWN.to_string());
+            lines.extend(users.iter().map(users_line));
+        }
+        answer(
+            lines.join("\n"),
+            json!({
+                "downloads": mine.iter().map(view).collect::<Vec<_>>(),
+                "users_downloads": users.iter().map(users_view).collect::<Vec<_>>(),
+            }),
+        )
     }
 }
 

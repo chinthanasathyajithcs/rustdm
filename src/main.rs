@@ -511,6 +511,7 @@ async fn run(cli: Cli) -> CliResult {
                 max_bytes_per_sec: speed,
                 show_claude_downloads,
                 ask_before_ai_downloads: None,
+                ai_slows_any_download: None,
                 ask_where_to_save,
                 sort_by_type,
             };
@@ -1087,6 +1088,7 @@ mod tests {
                 max_bytes_per_sec: 0,
                 show_claude_downloads: true,
                 ask_before_ai_downloads: false,
+                ai_slows_any_download: true,
                 ask_where_to_save: true,
                 sort_by_type: false,
             }),

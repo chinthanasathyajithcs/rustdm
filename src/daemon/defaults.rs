@@ -25,6 +25,7 @@ pub fn resolve(saved: &SavedDefaults) -> DownloadDefaults {
         max_bytes_per_sec: saved.max_bytes_per_sec,
         show_claude_downloads: saved.show_claude_downloads.unwrap_or(true),
         ask_before_ai_downloads: saved.ask_before_ai_downloads.unwrap_or(false),
+        ai_slows_any_download: saved.ai_slows_any_download.unwrap_or(true),
         ask_where_to_save: saved.ask_where_to_save.unwrap_or(true),
         sort_by_type: saved.sort_by_type.unwrap_or(false),
     }
@@ -62,6 +63,7 @@ pub fn updated(
         ask_before_ai_downloads: params
             .ask_before_ai_downloads
             .or(saved.ask_before_ai_downloads),
+        ai_slows_any_download: params.ai_slows_any_download.or(saved.ai_slows_any_download),
         ask_where_to_save: params.ask_where_to_save.or(saved.ask_where_to_save),
         sort_by_type: params.sort_by_type.or(saved.sort_by_type),
     })
