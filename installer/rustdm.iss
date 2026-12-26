@@ -116,9 +116,6 @@ Filename: "{app}\rdm.exe"; Parameters: "reconnect"; Flags: runhidden runasorigin
 Filename: "{app}\rdm.exe"; Parameters: "daemon start"; Flags: runhidden nowait runasoriginaluser; Tasks: startnow; Check: RunsAsUser
 Filename: "{sys}\conhost.exe"; Parameters: """{app}\rdm.exe"""; WorkingDir: "{app}"; Description: "Launch rustdm"; Flags: postinstall nowait skipifsilent runasoriginaluser; Check: RunsAsUser
 
-; For an app rustdm doesn't know, or one that could not be set up.
-Filename: "{win}\explorer.exe"; Parameters: """{app}\ai-apps"""; Description: "View the connection files for other AI applications"; Flags: postinstall nowait skipifsilent unchecked runasoriginaluser; Check: RunsAsUser
-
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\ai-apps"
 
