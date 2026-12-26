@@ -234,10 +234,7 @@ pub async fn fetch_lane(
                     lane.cursor.store(current_offset, Ordering::SeqCst);
                     lane.bytes_done
                         .fetch_add(to_write_len as u64, Ordering::SeqCst);
-                    progress
-                        .downloaded
-                        .fetch_add(to_write_len as u64, Ordering::SeqCst);
-                    progress.completed.lock().unwrap().insert(ByteRange {
+                    progress.record(ByteRange {
                         start: curr_offset,
                         end: current_offset,
                     });

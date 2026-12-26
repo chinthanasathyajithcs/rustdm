@@ -86,6 +86,16 @@ impl Progress {
         throttle_all(limiters.into_iter().flatten().map(|l| &**l), bytes, cancel).await
     }
 
+    /// Count the bytes just written at `range`. Two connections can both write
+    /// the bytes around the point where a segment was split; they count once.
+    pub fn record(&self, range: ByteRange) {
+        let mut completed = self.completed.lock().unwrap();
+        let before = completed.covered();
+        completed.insert(range);
+        let new = completed.covered() - before;
+        self.downloaded.fetch_add(new, Ordering::SeqCst);
+    }
+
     /// Record that a connection hit `cause` and will try again after `wait`.
     pub fn note_retry(&self, cause: RetryCause, wait: Duration) {
         let at = Instant::now();
@@ -844,8 +854,7 @@ async fn download_single(
                         .map_err(|e| Error::Protocol(e.to_string()))??;
 
                         offset += chunk_len;
-                        progress.downloaded.fetch_add(chunk_len, Ordering::SeqCst);
-                        progress.completed.lock().unwrap().insert(ByteRange {
+                        progress.record(ByteRange {
                             start: curr_offset,
                             end: offset,
                         });

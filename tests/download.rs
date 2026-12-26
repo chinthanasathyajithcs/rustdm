@@ -589,6 +589,19 @@ async fn stealing_with_slow_low_half_is_byte_identical() {
     }
 }
 
+#[test]
+fn bytes_two_connections_wrote_count_once() {
+    use rustdm::ranges::ByteRange;
+    let progress = Progress::new();
+    for (start, end) in [(0, 100), (200, 300), (80, 220), (0, 300)] {
+        progress.record(ByteRange { start, end });
+    }
+    let counted = progress
+        .downloaded
+        .load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(counted, 300);
+}
+
 #[tokio::test]
 async fn cancel_pauses_and_state_resumes() {
     let size = 8 * 1024 * 1024;
