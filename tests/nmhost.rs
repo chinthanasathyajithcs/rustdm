@@ -70,6 +70,10 @@ impl Env {
     }
 
     fn spawn_host(&self, args: &[&str]) -> Host {
+        self.spawn_host_with(args, &[])
+    }
+
+    fn spawn_host_with(&self, args: &[&str], envs: &[(&str, &str)]) -> Host {
         // Chrome starts rdm itself, with the extension address first.
         let mut command = Command::new(env!("CARGO_BIN_EXE_rdm"));
         command
@@ -78,6 +82,7 @@ impl Env {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         self.configure(&mut command);
+        command.envs(envs.iter().copied());
         let mut child = command.spawn().expect("spawn rdm as the browser host");
         let stdin = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();
@@ -263,6 +268,41 @@ async fn add_reaches_a_running_daemon_and_the_file_arrives() {
     wait_for_download(&mut client, &id, &env.downloads(), "got.bin").await;
     assert_eq!(
         std::fs::read(env.downloads().join("got.bin")).unwrap(),
+        body
+    );
+
+    assert!(host.finish().await.success());
+    client.shutdown().await.unwrap();
+    let _ = daemon.wait().await;
+}
+
+/// A computer without a terminal program: nothing can ask where to save, so
+/// the download must not wait where nobody sees it.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn add_saves_to_the_usual_folder_when_no_window_can_ask() {
+    let body = pattern_bytes(32 * 1024);
+    let server = TestServer::start(body.clone(), Mode::Normal).await;
+    let env = Env::new();
+    let mut daemon = env.spawn_rdmd();
+    let mut client = env.wait_for_daemon_as_is().await;
+    let mut host = env.spawn_host_with(
+        &[&allowed_origin()],
+        &[("PATH", "/nowhere"), ("RUSTDM_OPEN_DASHBOARD", "1")],
+    );
+
+    let reply = host
+        .call(
+            json!({"type": "add", "id": 1, "url": server.url().to_string(),
+            "filename": "unseen.bin"}),
+        )
+        .await;
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(reply["result"]["choose_folder"], Value::Null, "{reply}");
+    let id = reply["result"]["download_id"].as_str().unwrap().to_string();
+    wait_for_download(&mut client, &id, &env.downloads(), "unseen.bin").await;
+    assert_eq!(
+        std::fs::read(env.downloads().join("unseen.bin")).unwrap(),
         body
     );
 

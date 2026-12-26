@@ -7,7 +7,7 @@ use crate::daemon::launch::{daemon_exe_path, spawn_detached};
 use crate::ipc::client::{connect_or_spawn, ClientError, DaemonClient};
 use crate::ipc::protocol::{
     AddDownloadParams, AddedBy, ChooseQualityParams, DownloadStatus, DownloadSummary, LookUpParams,
-    LookUpResult, WaitReason, CODE_DOWNLOAD_NOT_FOUND, CODE_DUPLICATE_DOWNLOAD,
+    LookUpResult, PlaceParams, WaitReason, CODE_DOWNLOAD_NOT_FOUND, CODE_DUPLICATE_DOWNLOAD,
     CODE_INVALID_PARAMS, CODE_LOOKUP_FAILED,
 };
 use crate::ipc::transport::IpcEndpoint;
@@ -283,8 +283,13 @@ async fn add<S: Fn() -> io::Result<Option<Child>>>(
         Ok(summary) => {
             let mut result = json!({ "download_id": summary.id, "filename": summary.filename });
             if summary.wait_reason == Some(WaitReason::ChooseFolder) {
-                show_dashboard(endpoint).await;
-                result["choose_folder"] = json!(true);
+                match show_dashboard(endpoint).await {
+                    Ok(()) => result["choose_folder"] = json!(true),
+                    Err(e) => {
+                        tracing::warn!("could not open the dashboard: {e}");
+                        save_without_asking(&summary, endpoint).await;
+                    }
+                }
             }
             HostReply::success(id, result)
         }
@@ -298,17 +303,34 @@ async fn add<S: Fn() -> io::Result<Option<Child>>>(
 
 /// A download waits for the user to pick its folder: open the dashboard,
 /// which asks, unless one is open already (it asks there and comes forward).
-async fn show_dashboard(endpoint: &IpcEndpoint) {
+async fn show_dashboard(endpoint: &IpcEndpoint) -> io::Result<()> {
     let Ok(mut client) = DaemonClient::connect(endpoint).await else {
-        return;
+        return Ok(());
     };
     if client.ping().await.is_ok_and(|p| p.dashboards > 0) {
         crate::tui::window::let_others_forward();
-        return;
+        return Ok(());
     }
-    let rdm = std::env::current_exe().map(|exe| exe.with_file_name(RDM_EXE));
-    if let Err(e) = rdm.and_then(|rdm| crate::mcp::open_dashboard(&rdm, endpoint)) {
-        tracing::warn!("could not open the dashboard: {e}");
+    let rdm = std::env::current_exe()?.with_file_name(RDM_EXE);
+    crate::mcp::open_dashboard(&rdm, endpoint)
+}
+
+/// No window can ask where to save it (there is no terminal program), so it
+/// goes where it would have been offered to go instead of waiting unseen.
+async fn save_without_asking(summary: &DownloadSummary, endpoint: &IpcEndpoint) {
+    let place = PlaceParams {
+        id: summary.id.clone(),
+        folder: summary.destination.clone(),
+        filename: None,
+        connections: None,
+        max_bytes_per_sec: None,
+    };
+    let placed = async {
+        let mut client = DaemonClient::connect(endpoint).await?;
+        client.place(place).await
+    };
+    if let Err(e) = placed.await {
+        tracing::warn!("{} still waits for its folder: {e}", summary.id);
     }
 }
 

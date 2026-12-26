@@ -97,7 +97,9 @@ left off when the network drops. It catches the browser's downloads through \
 its extension, and AI apps such as Claude can start and watch downloads \
 through its built-in MCP server. Run rdm to open the dashboard."""
 depends = "$auto"
+recommends = "libnotify-bin"
 suggests = "zenity | kdialog"
+maintainer-scripts = "packaging/linux"
 section = "net"
 priority = "optional"
 assets = [
@@ -140,6 +142,12 @@ assets = [
     { source = "extension/content/*", dest = "/usr/share/rustdm/extension/content/", mode = "644" },
     { source = "LICENSE", dest = "/usr/share/licenses/rustdm/LICENSE", mode = "644", doc = true },
 ]
+
+pre_uninstall_script = "packaging/linux/prerm"
+post_uninstall_script = "packaging/linux/rpm-postun"
+
+[package.metadata.generate-rpm.recommends]
+libnotify = "*"
 
 [package.metadata.generate-rpm.suggests]
 zenity = "*"

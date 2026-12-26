@@ -1,0 +1,16 @@
+#!/bin/sh
+# Runs before the package goes: stops rustdm for every user (it pauses its
+# downloads first). An update leaves it running, and the new rdm then starts
+# it again as the new version.
+# Told "remove" by a .deb, and 0 by an .rpm.
+case "$1" in
+    remove | 0) ;;
+    *) exit 0 ;;
+esac
+for process in /proc/[0-9]*; do
+    command=$(tr '\0' ' ' 2> /dev/null < "$process/cmdline") || continue
+    case "$command" in
+        "/usr/bin/rdm "*) kill -TERM "${process#/proc/}" 2> /dev/null || true ;;
+    esac
+done
+exit 0

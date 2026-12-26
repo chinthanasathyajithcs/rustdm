@@ -144,7 +144,10 @@ fn unpack_span(state: &UnpackState) -> Span<'static> {
         UnpackState::NeedsPassword => {
             Span::styled("needs a password: open it in 7-Zip", theme::ERROR)
         }
-        UnpackState::Needs7Zip => Span::styled("needs 7-Zip (7-zip.org)", theme::ERROR),
+        UnpackState::Needs7Zip if cfg!(windows) => {
+            Span::styled("needs 7-Zip (7-zip.org)", theme::ERROR)
+        }
+        UnpackState::Needs7Zip => Span::styled("needs 7-Zip (the 7zip package)", theme::ERROR),
         UnpackState::Failed { error } => Span::styled(cut(error.clone()), theme::ERROR),
     }
 }

@@ -7,8 +7,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU8, Ordering};
 
-/// Where the 7-Zip download page is, for a user who has none.
-pub const SEVEN_ZIP_PAGE: &str = "https://www.7-zip.org/";
+/// Where a user who has no 7-Zip gets it.
+pub const SEVEN_ZIP_FROM: &str = if cfg!(windows) {
+    "https://www.7-zip.org/"
+} else {
+    "their system's 7zip package"
+};
 
 /// Given when no password was: 7-Zip would otherwise stop and ask for one
 /// on a console no one sees. An archive without a password ignores it.

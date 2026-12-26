@@ -6,11 +6,17 @@ use std::ffi::OsString;
 use std::path::Path;
 
 /// Terminals tried in turn, each with what comes before the command it runs.
+/// First the names that stand for the terminal the user or the system chose.
 const TERMINALS: &[(&str, &[&str])] = &[
     ("x-terminal-emulator", &["-e"]),
+    ("xdg-terminal-exec", &[]),
+    // The usual one on Fedora and Ubuntu now.
+    ("ptyxis", &["--"]),
     ("gnome-terminal", &["--"]),
+    ("kgx", &["--"]),
     ("konsole", &["-e"]),
     ("xfce4-terminal", &["-x"]),
+    ("mate-terminal", &["-x"]),
     ("kitty", &[]),
     ("alacritty", &["-e"]),
     ("foot", &[]),
@@ -19,16 +25,22 @@ const TERMINALS: &[(&str, &[&str])] = &[
 ];
 
 /// The program and arguments that run `rdm --endpoint <endpoint>` in a
-/// terminal: `$TERMINAL` first (given `-e`), else the first of `TERMINALS`
-/// that `installed` finds. `None` when there is none.
+/// terminal: `$TERMINAL` first (given `-e` unless it is one of `TERMINALS`),
+/// else the first of `TERMINALS` that `installed` finds. `None` when there is
+/// none.
 pub fn terminal_command(
     rdm: &Path,
     endpoint: &str,
     named: Option<&str>,
     installed: impl Fn(&str) -> bool,
 ) -> Option<(OsString, Vec<OsString>)> {
-    let (program, before): (&str, &[&str]) = match named.map(str::trim).filter(|t| !t.is_empty()) {
-        Some(name) => (name, &["-e"]),
+    let known = |name: &str| {
+        let name = Path::new(name).file_name()?;
+        TERMINALS.iter().find(|(known, _)| name == *known)
+    };
+    let named = named.map(str::trim).filter(|name| installed(name));
+    let (program, before): (&str, &[&str]) = match named {
+        Some(name) => (name, known(name).map_or(&["-e"], |(_, before)| before)),
         None => TERMINALS
             .iter()
             .copied()
@@ -46,8 +58,11 @@ pub fn terminal_command(
     Some((program.into(), args))
 }
 
-/// Whether `program` is on the PATH.
+/// Whether `program` is on the PATH, or is the full path of a file.
 pub fn on_path(program: &str) -> bool {
+    if program.is_empty() {
+        return false;
+    }
     std::env::var_os("PATH")
         .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
 }
@@ -94,7 +109,7 @@ mod tests {
 
     #[test]
     fn the_users_own_terminal_comes_first() {
-        let (program, args) = run(Some("tilix"), &["gnome-terminal"]).unwrap();
+        let (program, args) = run(Some("tilix"), &["gnome-terminal", "tilix"]).unwrap();
         assert_eq!(program, "tilix");
         assert_eq!(
             args,
@@ -108,6 +123,15 @@ mod tests {
     }
 
     #[test]
+    fn a_named_terminal_is_run_its_own_way_and_only_if_it_is_there() {
+        let gnome = "/usr/bin/gnome-terminal";
+        let (program, args) = run(Some(gnome), &[gnome, "xterm"]).unwrap();
+        assert_eq!((program.as_str(), args[0].as_str()), (gnome, "--"));
+        let (program, _) = run(Some("gone"), &["xterm"]).unwrap();
+        assert_eq!(program, "xterm");
+    }
+
+    #[test]
     fn otherwise_the_first_installed_terminal_with_its_own_way_of_running_a_command() {
         let (program, args) = run(None, &["xterm", "gnome-terminal"]).unwrap();
         assert_eq!(program, "gnome-terminal");
@@ -115,6 +139,8 @@ mod tests {
         let (program, args) = run(Some("  "), &["kitty"]).unwrap();
         assert_eq!(program, "kitty");
         assert_eq!(args[0], "/usr/bin/rdm");
+        let (program, args) = run(None, &["ptyxis"]).unwrap();
+        assert_eq!((program.as_str(), args[0].as_str()), ("ptyxis", "--"));
         let (_, args) = run(None, &["wezterm"]).unwrap();
         assert_eq!(&args[..2], ["start", "--"]);
     }

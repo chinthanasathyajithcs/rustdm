@@ -36,6 +36,8 @@ use std::time::{Duration, Instant};
 const STOP_POLL_INTERVAL: Duration = Duration::from_millis(100);
 /// Time `rdm daemon stop` allows on top of the daemon's own settle timeout.
 const STOP_GRACE: Duration = Duration::from_secs(5);
+/// How long a stopping daemon may take in all.
+const STOP_TIMEOUT: Duration = DEFAULT_SETTLE_TIMEOUT.saturating_add(STOP_GRACE);
 
 type CliResult = Result<(), Box<dyn Error + Send + Sync>>;
 
@@ -757,7 +759,21 @@ fn report_outcome(verb: &str, outcome: Outcome) {
     }
 }
 
+/// Connect to the daemon, starting it if needed. One of an older version (its
+/// Linux package was updated while it ran) is started again as this version;
+/// its downloads pause and go on.
 async fn start_daemon(endpoint: &IpcEndpoint) -> Result<DaemonClient, ClientError> {
+    let mut client = connect_or_spawn_daemon(endpoint).await?;
+    let runs = client.ping().await?.version;
+    if !rustdm::update::is_newer(rustdm::VERSION, &runs) {
+        return Ok(client);
+    }
+    client.shutdown().await?;
+    wait_until_stopped(endpoint).await;
+    connect_or_spawn_daemon(endpoint).await
+}
+
+async fn connect_or_spawn_daemon(endpoint: &IpcEndpoint) -> Result<DaemonClient, ClientError> {
     connect_or_spawn(
         endpoint,
         || spawn_detached(&daemon_exe_path()?, endpoint),
@@ -902,7 +918,13 @@ fn mcp_setup(action: McpAction) -> CliResult {
 }
 
 async fn daemon_start(endpoint: &IpcEndpoint) -> CliResult {
+    let ran_before = daemon_holds_lock(endpoint);
     let ping = start_daemon(endpoint).await?.ping().await?;
+    // At login rustdm may run on from before, but its tray icon doesn't. One
+    // that starts now brings its own.
+    if cfg!(target_os = "linux") && ran_before {
+        rustdm::tray::start_beside_daemon(endpoint);
+    }
     println!("rustdm {} is running on {}", ping.version, endpoint);
     Ok(())
 }
@@ -937,17 +959,24 @@ async fn daemon_stop(endpoint: &IpcEndpoint) -> CliResult {
         other => other?.shutdown().await?,
     }
 
-    // The daemon holds its lock until downloads have saved state and it exits.
-    let timeout = DEFAULT_SETTLE_TIMEOUT + STOP_GRACE;
-    let deadline = Instant::now() + timeout;
-    while daemon_holds_lock(endpoint) {
-        if Instant::now() >= deadline {
-            return Err(format!("rustdm did not exit within {timeout:?}").into());
-        }
-        tokio::time::sleep(STOP_POLL_INTERVAL).await;
+    if !wait_until_stopped(endpoint).await {
+        return Err(format!("rustdm did not exit within {STOP_TIMEOUT:?}").into());
     }
     println!("rustdm stopped");
     Ok(())
+}
+
+/// The daemon holds its lock until downloads have saved state and it exits.
+/// False when it still does after `STOP_TIMEOUT`.
+async fn wait_until_stopped(endpoint: &IpcEndpoint) -> bool {
+    let deadline = Instant::now() + STOP_TIMEOUT;
+    while daemon_holds_lock(endpoint) {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(STOP_POLL_INTERVAL).await;
+    }
+    true
 }
 
 fn browser(action: BrowserAction) -> CliResult {

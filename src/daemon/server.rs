@@ -152,6 +152,15 @@ async fn handle_off_thread(core: &DaemonCore, req: RpcRequest) -> RpcResponse {
     }
 }
 
+/// The version this daemon answers with; a test can pretend it is an old one.
+fn own_version() -> String {
+    #[cfg(feature = "testing")]
+    if let Ok(version) = std::env::var("RUSTDM_TEST_VERSION") {
+        return version;
+    }
+    crate::VERSION.to_string()
+}
+
 impl DaemonCore {
     pub fn handle_request(&self, req: RpcRequest) -> RpcResponse {
         let id = req.id;
@@ -162,7 +171,7 @@ impl DaemonCore {
                 respond(
                     id,
                     Ok(PingResult {
-                        version: crate::VERSION.to_string(),
+                        version: own_version(),
                         uptime_secs: uptime,
                         data_dir: self.data_dir().map(|d| d.to_path_buf()),
                         log_path: self.data_dir().map(crate::daemon::log::log_path),

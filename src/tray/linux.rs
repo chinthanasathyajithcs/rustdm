@@ -2,13 +2,17 @@
 //! which KDE, Xfce, Cinnamon, MATE and others show, and GNOME with its
 //! AppIndicator extension. The same menu and tooltip as on Windows; a
 //! download that finishes or fails shows a notification through the
-//! desktop's `notify-send`, when it has one. Without a tray on the desktop
-//! there is simply no icon: rdmd runs on.
+//! desktop's `notify-send`, when it has one. Where the desktop shows no tray,
+//! or not yet (its panel can start after rustdm at login), this goes on
+//! without an icon: the notifications still come, and the icon appears once
+//! there is a tray.
 
 use super::{apply, tooltip, Command, Note, Watcher, GONE_AFTER, POLL_EVERY};
+use crate::daemon::queue_store::{default_data_dir, DATA_DIR_ENV};
 use crate::ipc::client::DaemonClient;
 use crate::ipc::transport::IpcEndpoint;
 use ksni::TrayMethods;
+use std::path::PathBuf;
 use std::time::Instant;
 use tokio::sync::mpsc;
 
@@ -76,12 +80,14 @@ pub fn run(endpoint: IpcEndpoint) -> Result<(), String> {
 }
 
 async fn serve(endpoint: IpcEndpoint) -> Result<(), String> {
+    let turn = Turn::take().map_err(|e| e.to_string())?;
     let (commands, mut asked) = mpsc::unbounded_channel();
     let tray = RustdmTray {
         tip: "rustdm".to_string(),
         commands,
     };
     let handle = tray
+        .assume_sni_available(true)
         .spawn()
         .await
         .map_err(|e| format!("no tray icon on this desktop: {e}"))?;
@@ -106,6 +112,10 @@ async fn serve(endpoint: IpcEndpoint) -> Result<(), String> {
                 }
             },
             _ = every.tick() => {
+                if !turn.is_mine() || handle.is_closed() {
+                    handle.shutdown().await;
+                    return Ok(());
+                }
                 let list = async { DaemonClient::connect(&endpoint).await.ok()?.list().await.ok() }.await;
                 match list {
                     Some(list) => {
@@ -126,6 +136,32 @@ async fn serve(endpoint: IpcEndpoint) -> Result<(), String> {
                 }
             }
         }
+    }
+}
+
+/// One tray for each rdmd, and the newest one is it: rdmd can outlive a
+/// logout, and the old tray then sits on a desktop that is gone. A file in
+/// rustdm's data folder names the process whose turn it is.
+struct Turn {
+    file: PathBuf,
+    me: String,
+}
+
+impl Turn {
+    fn take() -> std::io::Result<Self> {
+        let folder = std::env::var_os(DATA_DIR_ENV).map_or_else(default_data_dir, PathBuf::from);
+        std::fs::create_dir_all(&folder)?;
+        let turn = Self {
+            file: folder.join("tray.pid"),
+            me: std::process::id().to_string(),
+        };
+        std::fs::write(&turn.file, &turn.me)?;
+        Ok(turn)
+    }
+
+    /// Still so when the file is gone: no other tray took its place.
+    fn is_mine(&self) -> bool {
+        std::fs::read_to_string(&self.file).map_or(true, |who| who == self.me)
     }
 }
 

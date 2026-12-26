@@ -80,7 +80,8 @@ impl Watcher {
             None => Vec::new(),
             Some(before) => downloads
                 .iter()
-                .filter(|d| before.get(&d.id).is_some_and(|was| *was != d.status))
+                // One not seen before was added and ended between two looks.
+                .filter(|d| before.get(&d.id) != Some(&d.status))
                 .filter_map(note_for)
                 .collect(),
         };

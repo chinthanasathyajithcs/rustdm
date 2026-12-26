@@ -2,6 +2,7 @@
 Type=Application
 Name=rustdm
 Comment=Start rustdm's background downloads and its tray icon when you log in
+TryExec=rdm
 Exec=rdm daemon start
 Icon=rustdm
 Terminal=false

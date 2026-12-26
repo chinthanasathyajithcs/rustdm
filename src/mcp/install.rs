@@ -110,6 +110,15 @@ impl Places {
     }
 }
 
+/// The `claude` to run off Windows. Its installer puts it in `~/.local/bin`,
+/// which a program started from the app menu often doesn't have on its PATH.
+fn claude_program(home: Option<PathBuf>, on_path: bool) -> PathBuf {
+    home.filter(|_| !on_path)
+        .map(|home| home.join(".local/bin/claude"))
+        .filter(|program| program.is_file())
+        .unwrap_or_else(|| PathBuf::from("claude"))
+}
+
 /// Claude Code's own command line.
 pub trait ClaudeCli {
     fn on_path(&self) -> bool;
@@ -130,7 +139,8 @@ impl ClaudeCli for RealClaudeCli {
             c.args(["/C", "claude"]);
             c
         } else {
-            std::process::Command::new("claude")
+            let on_path = crate::terminal::on_path("claude");
+            std::process::Command::new(claude_program(crate::dirs::home_dir(), on_path))
         };
         let out = command.args(args).output().map_err(|e| e.to_string())?;
         if out.status.success() {
@@ -1003,6 +1013,18 @@ mod tests {
             vec!["Claude Desktop: not found on this computer.".to_string()]
         );
         assert!(open.opened.borrow().is_empty());
+    }
+
+    #[test]
+    fn claude_is_found_in_its_own_folder_when_the_path_lacks_it() {
+        let home = tempfile::tempdir().unwrap();
+        let own = home.path().join(".local/bin/claude");
+        let find = |on_path| claude_program(Some(home.path().to_path_buf()), on_path);
+        assert_eq!(find(false), Path::new("claude"));
+        std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+        std::fs::write(&own, "").unwrap();
+        assert_eq!(find(false), own);
+        assert_eq!(find(true), Path::new("claude"));
     }
 
     #[test]

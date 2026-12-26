@@ -3,6 +3,7 @@ Type=Application
 Name=rustdm
 GenericName=Download manager
 Comment=Fast, resumable downloads from the browser and AI apps
+TryExec=rdm
 Exec=rdm
 Icon=rustdm
 Terminal=true
