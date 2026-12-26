@@ -49,6 +49,8 @@ pub enum SettingsField {
     AskWhereToSave,
     /// New downloads go into a folder for their type; Enter turns it on or off.
     SortByType,
+    /// The computer stays awake for downloads; Enter turns it on or off.
+    KeepAwake,
     /// Whether each browser has the extension; Enter connects it.
     Chrome,
     Edge,
@@ -99,7 +101,7 @@ const GROUPS: [(&str, Group); 5] = [
 ];
 
 impl SettingsField {
-    pub const ALL: [SettingsField; 25] = [
+    pub const ALL: [SettingsField; 26] = [
         SettingsField::MaxActive,
         SettingsField::TotalSpeed,
         SettingsField::Folder,
@@ -107,6 +109,7 @@ impl SettingsField {
         SettingsField::Speed,
         SettingsField::AskWhereToSave,
         SettingsField::SortByType,
+        SettingsField::KeepAwake,
         SettingsField::Chrome,
         SettingsField::Edge,
         SettingsField::Brave,
@@ -136,6 +139,7 @@ impl SettingsField {
             SettingsField::Speed => "Speed cap per download",
             SettingsField::AskWhereToSave => "Ask where to save",
             SettingsField::SortByType => "Sort by file type",
+            SettingsField::KeepAwake => "Keep the PC awake",
             SettingsField::Chrome => Browser::Chrome.name(),
             SettingsField::Edge => Browser::Edge.name(),
             SettingsField::Brave => Browser::Brave.name(),
@@ -174,6 +178,7 @@ impl SettingsField {
             | SettingsField::Deno
             | SettingsField::AskWhereToSave
             | SettingsField::SortByType
+            | SettingsField::KeepAwake
             | SettingsField::ShowClaudeDownloads
             | SettingsField::AskBeforeAiDownloads
             | SettingsField::AiSlowsAnyDownload
@@ -193,7 +198,8 @@ impl SettingsField {
             | SettingsField::Connections
             | SettingsField::Speed
             | SettingsField::AskWhereToSave
-            | SettingsField::SortByType => Group::NewDownloads,
+            | SettingsField::SortByType
+            | SettingsField::KeepAwake => Group::NewDownloads,
             SettingsField::Chrome
             | SettingsField::Edge
             | SettingsField::Brave
@@ -270,6 +276,7 @@ impl SettingsField {
                 | SettingsField::AiSlowsAnyDownload
                 | SettingsField::AskWhereToSave
                 | SettingsField::SortByType
+                | SettingsField::KeepAwake
         )
     }
 
@@ -347,6 +354,7 @@ fn current_value(app: &App, field: SettingsField) -> Option<String> {
         SettingsField::AiSlowsAnyDownload => defaults.map(|d| on_off(d.ai_slows_any_download)),
         SettingsField::AskWhereToSave => defaults.map(|d| on_off(d.ask_where_to_save)),
         SettingsField::SortByType => defaults.map(|d| on_off(d.sort_by_type)),
+        SettingsField::KeepAwake => defaults.map(|d| on_off(d.keep_awake)),
         SettingsField::ClaudeDesktop
         | SettingsField::ClaudeCode
         | SettingsField::Codex
@@ -402,6 +410,10 @@ fn toggle_switch(app: &mut App) -> Option<Action> {
         },
         SettingsField::SortByType => SetDefaultsParams {
             sort_by_type: Some(!defaults.sort_by_type),
+            ..Default::default()
+        },
+        SettingsField::KeepAwake => SetDefaultsParams {
+            keep_awake: Some(!defaults.keep_awake),
             ..Default::default()
         },
         _ => return None,
@@ -562,7 +574,7 @@ fn parse_field(field: SettingsField, text: &str) -> Result<Action, String> {
         | SettingsField::YtDlp
         | SettingsField::Ffmpeg
         | SettingsField::Deno => return Err("Tools are updated with u, not edited".to_string()),
-        SettingsField::AskWhereToSave | SettingsField::SortByType => {
+        SettingsField::AskWhereToSave | SettingsField::SortByType | SettingsField::KeepAwake => {
             return Err("Enter turns this on or off".to_string())
         }
         SettingsField::ShowClaudeDownloads
@@ -700,6 +712,7 @@ fn render_field_block(
             SettingsField::AiSlowsAnyDownload => "only the speed, never pause or cancel",
             SettingsField::AskWhereToSave => "browser downloads wait for you to pick a folder",
             SettingsField::SortByType => "Video, Music, Documents, Compressed, Programs",
+            SettingsField::KeepAwake => "for downloads running or due in 12 hours",
             _ => "opens rdm when Claude downloads",
         };
         let hint = Span::styled(format!("Enter Turn on or off · {what}"), theme::DIM);

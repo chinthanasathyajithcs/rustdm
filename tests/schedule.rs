@@ -6,7 +6,7 @@ use rustdm::daemon::{DaemonCore, DaemonServer};
 use rustdm::ipc::client::{ClientError, DaemonClient};
 use rustdm::ipc::protocol::{
     ActivityAction, ActivityList, AddDownloadParams, AddedBy, DaemonLimits, DiskSpace,
-    DownloadStatus, DownloadSummary, CODE_INVALID_PARAMS,
+    DownloadStatus, DownloadSummary, SetDefaultsParams, CODE_INVALID_PARAMS,
 };
 use rustdm::ipc::transport::IpcEndpoint;
 use rustdm::testing::{pattern_bytes, Mode, TestServer};
@@ -308,4 +308,41 @@ async fn an_ai_s_schedule_and_caps_are_written_down() {
         .find(|e| e.download_id.is_none() && matches!(e.action, ActivityAction::SpeedCap { .. }))
         .expect("the cap on all downloads");
     assert_eq!(all.name, "all downloads");
+}
+
+/// How far ahead of a planned start rustdm keeps the computer awake.
+const HOURS: u64 = 3600;
+
+#[tokio::test]
+async fn a_download_running_or_planned_for_tonight_needs_the_computer_awake() {
+    let mock = slow_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let core = DaemonCore::new();
+    assert!(!core.needs_the_computer(now_unix()), "nothing to do");
+
+    let planned = |hours: u64| AddDownloadParams {
+        start_at: Some(now_unix() + hours * HOURS),
+        ..add_params(&mock, &format!("in_{hours}.bin"), dir.path())
+    };
+    let next_week = core.add_download(planned(24 * 7)).unwrap().id;
+    assert!(!core.needs_the_computer(now_unix()), "a week is too long");
+    let tonight = core.add_download(planned(11)).unwrap().id;
+    assert!(core.needs_the_computer(now_unix()), "planned for tonight");
+    for id in [next_week, tonight] {
+        core.pause_download(&id).unwrap();
+    }
+    assert!(!core.needs_the_computer(now_unix()), "all are paused");
+
+    let running = core
+        .add_download(add_params(&mock, "now.bin", dir.path()))
+        .unwrap()
+        .id;
+    assert!(core.needs_the_computer(now_unix()), "one is running");
+    core.set_defaults(SetDefaultsParams {
+        keep_awake: Some(false),
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(!core.needs_the_computer(now_unix()), "turned off");
+    core.pause_download(&running).unwrap();
 }

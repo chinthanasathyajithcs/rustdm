@@ -60,6 +60,7 @@ Name: "startmenu"; Description: "Add rustdm to the Start menu"
 Name: "desktop"; Description: "Put rustdm on the Desktop"
 Name: "browser"; Description: "Connect Chrome and Edge (they offer the rustdm extension when they next start)"
 Name: "aiapps"; Description: "Connect the AI apps on this computer (Claude, Codex, Cursor, Antigravity)"
+Name: "autostart"; Description: "Start rustdm in the background when you log in, so planned downloads go on after a restart"
 Name: "startnow"; Description: "Start rustdm in the background (its icon sits by the clock)"
 
 [Files]
@@ -86,6 +87,9 @@ Type: files; Name: "{app}\unins000.dat"
 ; with rustdm's icon (as `rdm shortcut install` does).
 Name: "{autoprograms}\rustdm"; Filename: "{sys}\conhost.exe"; Parameters: """{app}\rdm.exe"""; WorkingDir: "{app}"; IconFilename: "{app}\rdm.exe"; Tasks: startmenu
 Name: "{autodesktop}\rustdm"; Filename: "{sys}\conhost.exe"; Parameters: """{app}\rdm.exe"""; WorkingDir: "{app}"; IconFilename: "{app}\rdm.exe"; Tasks: desktop
+; In the Startup folder, so Windows lists it under Startup apps, where the
+; user can turn it off. Its console closes again at once.
+Name: "{autostartup}\rustdm"; Filename: "{app}\rdm.exe"; Parameters: "daemon start"; WorkingDir: "{app}"; Flags: runminimized; Tasks: autostart
 
 [Run]
 ; The files that connect any AI app by hand (Claude Desktop's extension, the
