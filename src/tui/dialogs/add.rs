@@ -673,7 +673,7 @@ mod tests {
             "https://example.com/typed.iso"
         );
         assert_eq!(dialog.field_text(AddField::Folder), DEFAULT_DIR);
-        assert_eq!(dialog.title_error(), Some("rdmd is not running"));
+        assert_eq!(dialog.title_error(), Some("rustdm is not running"));
         assert!(!dialog.is_pending());
         assert_eq!(app.notice, None, "the error shows in the dialog");
     }

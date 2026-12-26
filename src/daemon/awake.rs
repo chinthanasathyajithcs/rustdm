@@ -5,7 +5,7 @@ use super::core::DaemonCore;
 use crate::ipc::protocol::{DownloadStatus, DownloadSummary, UnpackState};
 use crate::when::now_unix;
 use std::io;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// A start planned within this time keeps the computer awake: tonight's
 /// downloads, not next week's.
@@ -22,10 +22,31 @@ fn needs_it(d: &DownloadSummary, now: u64) -> bool {
     }
 }
 
+/// True while `d` gets somewhere without the internet: it is unpacked, or
+/// comes from the home network.
+fn goes_on_offline(d: &DownloadSummary) -> bool {
+    matches!(d.unpack, Some(UnpackState::Running { .. }))
+        || (d.status == DownloadStatus::Active && d.speed_bps > 0)
+}
+
 impl DaemonCore {
     /// True when the computer should not fall asleep by itself.
     pub fn needs_the_computer(&self, now: u64) -> bool {
-        self.get_defaults().keep_awake && self.list_downloads().iter().any(|d| needs_it(d, now))
+        self.needs_it_at(now, Instant::now())
+    }
+
+    fn needs_it_at(&self, now: u64, at: Instant) -> bool {
+        if !self.get_defaults().keep_awake {
+            return false;
+        }
+        let long_offline = {
+            let state = self.state.lock().unwrap();
+            let mut tasks = state.downloads.values();
+            tasks.any(|t| t.lock().unwrap().may_sleep_offline(at))
+        };
+        self.list_downloads()
+            .iter()
+            .any(|d| needs_it(d, now) && (!long_offline || goes_on_offline(d)))
     }
 }
 
@@ -187,6 +208,51 @@ mod tests {
         let at = |secs| d(DownloadStatus::Queued, Some(NOW + secs));
         assert!(needs_it(&at(PLANNED_WITHIN_SECS), NOW));
         assert!(!needs_it(&at(PLANNED_WITHIN_SECS + 1), NOW));
+    }
+
+    #[tokio::test]
+    async fn after_half_an_hour_without_internet_the_computer_may_sleep() {
+        use crate::daemon::internet::Internet;
+        use crate::testing::{Mode, TestServer};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let there = std::sync::Arc::new(AtomicBool::new(false));
+        let server = TestServer::start(vec![0; 1024], Mode::Status(500)).await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = DaemonCore::new().with_internet(Internet::Pretend(there.clone()));
+        let params = crate::ipc::protocol::AddDownloadParams {
+            url: server.url().to_string(),
+            destination: Some(dir.path().to_path_buf()),
+            ..Default::default()
+        };
+        let id = core.add_download(params).unwrap().id;
+        while core.get_status(&id).unwrap().status != DownloadStatus::Retrying {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        core.look_for_internet().await;
+
+        let after = |minutes: u64| Instant::now() + Duration::from_secs(minutes * 60);
+        assert!(core.needs_it_at(NOW, after(29)));
+        assert!(!core.needs_it_at(NOW, after(31)));
+        // Paused, it has no say about the others.
+        let offline = core.state.lock().unwrap().downloads[&id].clone();
+        offline.lock().unwrap().status = DownloadStatus::Paused;
+        assert!(!offline.lock().unwrap().may_sleep_offline(after(31)));
+        offline.lock().unwrap().status = DownloadStatus::Retrying;
+        there.store(true, Ordering::SeqCst);
+        core.look_for_internet().await;
+        assert!(core.needs_it_at(NOW, after(31)), "it goes on");
+    }
+
+    #[test]
+    fn only_downloads_that_get_somewhere_count_without_internet() {
+        let moving = DownloadSummary {
+            speed_bps: 5_000,
+            ..d(DownloadStatus::Active, None)
+        };
+        assert!(goes_on_offline(&moving));
+        assert!(!goes_on_offline(&d(DownloadStatus::Active, None)));
+        assert!(!goes_on_offline(&d(DownloadStatus::Retrying, None)));
+        assert!(!goes_on_offline(&d(DownloadStatus::Queued, None)));
     }
 
     #[test]

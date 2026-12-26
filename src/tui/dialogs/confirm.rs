@@ -124,8 +124,8 @@ impl ConfirmDialog {
             n => format!("{n} downloads will"),
         };
         Self::new(
-            "Stop rdmd",
-            format!("Stop rdmd? {downloads} pause and continue the next time it starts."),
+            "Stop rustdm",
+            format!("Stop rustdm? {downloads} pause and continue the next time it starts."),
             vec![
                 choice('y', "Stop", Some(Action::StopDaemon)),
                 choice('n', "Keep running", None),
@@ -473,7 +473,7 @@ mod tests {
         let text = draw(&mut app);
         assert!(
             text.contains(
-                "Stop rdmd? 2 downloads will pause and continue the next time it starts."
+                "Stop rustdm? 2 downloads will pause and continue the next time it starts."
             ),
             "{text}"
         );
@@ -489,7 +489,7 @@ mod tests {
         let dialog = ConfirmDialog::stop_daemon(1);
         assert_eq!(
             dialog.question(),
-            "Stop rdmd? 1 download will pause and continue the next time it starts."
+            "Stop rustdm? 1 download will pause and continue the next time it starts."
         );
     }
 }

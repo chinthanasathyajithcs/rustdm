@@ -24,6 +24,16 @@ impl Archive {
             Archive::Zip(p) | Archive::SevenZip(p) => p,
         }
     }
+
+    /// Whether more files may belong to it: `x.part1.rar`, `x.7z.001`, or a
+    /// `x.rar` with an `x.r00` beside it.
+    fn may_be_a_set(&self) -> bool {
+        let Archive::SevenZip(path) = self else {
+            return false;
+        };
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        first_numbered_part(name).is_some() || name.to_ascii_lowercase().ends_with(".rar")
+    }
 }
 
 /// Why an archive was not unpacked.
@@ -33,6 +43,8 @@ pub enum UnpackError {
     NeedsPassword,
     /// A `.7z`, `.rar` or numbered parts, and 7-Zip is not installed.
     Needs7Zip,
+    /// Part of a set isn't there, or isn't whole, in words.
+    MissingPart(String),
     /// Anything else, in words.
     Failed(String),
 }
@@ -145,9 +157,13 @@ pub fn unpack(
     let path = archive.path();
     if !path.is_file() {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        return Err(UnpackError::Failed(format!(
-            "{name} is not in the folder: download it first (for a set, part 1 is needed)"
-        )));
+        let why =
+            format!("{name} is not in the folder: download it first (for a set, part 1 is needed)");
+        return Err(if archive.may_be_a_set() {
+            UnpackError::MissingPart(why)
+        } else {
+            UnpackError::Failed(why)
+        });
     }
     let folder = folder_for(path);
     let seven = seven::find();
@@ -169,7 +185,12 @@ pub fn unpack(
         }
         Err(e) => {
             remove_unfinished(&folder);
-            Err(e)
+            Err(match e {
+                UnpackError::MissingPart(_) if !archive.may_be_a_set() => {
+                    UnpackError::Failed("the archive is incomplete: download it again".to_string())
+                }
+                e => e,
+            })
         }
     }
 }
@@ -308,7 +329,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let archive = archive_of(&dir.path().join("g.part2.rar")).unwrap();
         let err = unpack(&archive, None, &AtomicU8::new(255)).unwrap_err();
-        let UnpackError::Failed(text) = err else {
+        let UnpackError::MissingPart(text) = err else {
             panic!("{err:?}")
         };
         assert!(text.contains("g.part1.rar is not in the folder"), "{text}");

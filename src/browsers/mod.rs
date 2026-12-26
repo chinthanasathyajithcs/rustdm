@@ -72,6 +72,8 @@ impl Browser {
 
     /// The browser the program at `path` (or with this file name) is.
     pub fn of_program(path: &str) -> Option<Browser> {
+        // Linux says so of a program that was updated while it runs.
+        let path = path.strip_suffix(" (deleted)").unwrap_or(path);
         let path = path.replace('\\', "/").to_lowercase();
         let file = path.rsplit('/').next().unwrap_or_default();
         match file.strip_suffix(".exe").unwrap_or(file) {
@@ -119,6 +121,7 @@ mod tests {
             ("chrome.exe", Browser::Chrome),
             ("/opt/google/chrome/chrome", Browser::Chrome),
             ("/opt/google/chrome-beta/chrome", Browser::Chrome),
+            ("/opt/google/chrome/chrome (deleted)", Browser::Chrome),
             ("msedge.exe", Browser::Edge),
             ("/opt/microsoft/msedge/msedge", Browser::Edge),
             ("Brave.exe", Browser::Brave),

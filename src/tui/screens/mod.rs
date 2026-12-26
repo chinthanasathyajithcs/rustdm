@@ -214,7 +214,7 @@ fn render_header(frame: &mut Frame, app: &App, area: Rect) -> Vec<(Rect, Screen)
 
 fn daemon_status(app: &App) -> Vec<Span<'static>> {
     if !app.connected {
-        return vec![Span::styled("rdmd reconnecting…", theme::ERROR)];
+        return vec![Span::styled("rustdm reconnecting…", theme::ERROR)];
     }
     let limits = match &app.limits {
         Some(l) if l.max_bytes_per_sec > 0 => format!(
@@ -227,7 +227,7 @@ fn daemon_status(app: &App) -> Vec<Span<'static>> {
     };
     let total_speed: u64 = app.downloads.iter().map(|d| d.speed_bps).sum();
     vec![
-        Span::styled(format!("rdmd connected  {limits}"), theme::MUTED),
+        Span::styled(format!("rustdm is running  {limits}"), theme::MUTED),
         Span::raw("  "),
         Span::styled(
             format!("total {}", format_speed(total_speed)),
@@ -600,7 +600,7 @@ mod tests {
         app.connected = false;
         let text = draw(&mut app, 120, 40);
         let header = text.lines().next().unwrap();
-        assert!(header.contains("rdmd reconnecting…"), "{header}");
+        assert!(header.contains("rustdm reconnecting…"), "{header}");
         assert!(header.contains("Downloads · Settings · Logs"), "{header}");
     }
 }

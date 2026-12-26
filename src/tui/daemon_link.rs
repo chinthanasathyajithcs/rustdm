@@ -144,7 +144,10 @@ pub(crate) async fn refresh(
         }
         Err(e) => {
             app.connected = false;
-            app.notify(format!("Lost connection to rdmd ({e}); retrying"), true);
+            app.notify(
+                format!("Lost the connection to rustdm ({e}); trying again"),
+                true,
+            );
             *client = None;
         }
     }
@@ -268,7 +271,7 @@ pub(crate) async fn perform(
         }
         Action::StopDaemon => {
             conn.shutdown().await?;
-            return Ok(message("rdmd stopped".to_string()));
+            return Ok(message("rustdm stopped".to_string()));
         }
         Action::Unpack(id) => {
             let s = conn.unpack(id).await?;
@@ -336,7 +339,9 @@ fn claude_setup(which: AiApp, op: ClaudeOp) -> String {
         (AiApp::Code, ClaudeOp::SetUp, Ok(exe)) => {
             install::install_code(&places, &RealClaudeCli, &exe)
         }
-        (AiApp::Desktop, ClaudeOp::Remove, _) => install::uninstall_desktop(&places),
+        (AiApp::Desktop, ClaudeOp::Remove, _) => {
+            install::remove_from_desktop(&places, &|| install::start_claude(&places, None))
+        }
         (AiApp::Code, ClaudeOp::Remove, _) => install::uninstall_code(&places, &RealClaudeCli),
         (app, ClaudeOp::SetUp, Ok(exe)) => apps::install(&places, app, &exe),
         (app, ClaudeOp::Remove, _) => apps::uninstall(&places, app),

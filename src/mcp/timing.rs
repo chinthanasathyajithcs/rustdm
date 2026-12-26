@@ -179,7 +179,7 @@ impl RustdmServer {
             Ok(limits) => {
                 let mut text = format!(
                     "All downloads together {}.",
-                    cap_words(bytes_per_sec, for_secs)
+                    cap_words(limits.max_bytes_per_sec, for_secs)
                 );
                 if let Some(cap) = limits.speed_until {
                     let after = match cap.then_bytes_per_sec {

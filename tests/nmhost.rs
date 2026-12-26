@@ -517,7 +517,7 @@ async fn an_invalid_context_is_refused_with_a_fixed_message_and_nothing_is_queue
     assert_eq!(
         reply["error"]["message"],
         format!(
-            "Invalid params: cookies: more than {} cookies",
+            "cookies: more than {} cookies",
             rustdm::request_context::MAX_COOKIES
         )
     );

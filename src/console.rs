@@ -3,7 +3,7 @@
 //! the window closes the moment rdm exits, so a startup error would vanish
 //! before it can be read; `main` waits for Enter instead.
 
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, IsTerminal, Write};
 
 /// Only the program that created a console is attached to it when it was
 /// double-clicked; a shell that ran rdm is attached too. Zero means no console.
@@ -11,9 +11,14 @@ pub fn owns_window(processes_on_console: u32) -> bool {
     processes_on_console == 1
 }
 
-/// True when rdm was started on its own console window (Windows only).
+/// True when rdm was started on its own console window (Windows only). A
+/// program that runs rdm may give it a console too, one without a window or
+/// with a hidden one, as the Windows setup does: nobody can press Enter there.
 pub fn started_on_its_own_window() -> bool {
     owns_window(processes_on_console())
+        && !started_hidden()
+        && io::stdin().is_terminal()
+        && io::stderr().is_terminal()
 }
 
 #[cfg(windows)]
@@ -26,6 +31,43 @@ fn processes_on_console() -> u32 {
     // SAFETY: `ids` holds `ids.len()` entries; the call writes at most that many
     // and returns the total count (0 when there is no console).
     unsafe { GetConsoleProcessList(ids.as_mut_ptr(), ids.len() as u32) }
+}
+
+/// Whether the program that started rdm asked Windows to hide its window.
+#[cfg(windows)]
+fn started_hidden() -> bool {
+    /// Windows' `STARTUPINFOW`.
+    #[repr(C)]
+    struct StartupInfo {
+        size: u32,
+        names: [*mut u16; 3],
+        place_and_size: [u32; 7],
+        flags: u32,
+        show_window: u16,
+        reserved_size: u16,
+        reserved: *mut u8,
+        handles: [*mut std::ffi::c_void; 3],
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetStartupInfoW(info: *mut StartupInfo);
+    }
+    const STARTF_USESHOWWINDOW: u32 = 1;
+    const SW_HIDE: u16 = 0;
+    // SAFETY: every field may be zero, and the call only fills the struct,
+    // which has the layout and size of Windows' own.
+    let info = unsafe {
+        let mut info: StartupInfo = std::mem::zeroed();
+        info.size = std::mem::size_of::<StartupInfo>() as u32;
+        GetStartupInfoW(&mut info);
+        info
+    };
+    info.flags & STARTF_USESHOWWINDOW != 0 && info.show_window == SW_HIDE
+}
+
+#[cfg(not(windows))]
+fn started_hidden() -> bool {
+    false
 }
 
 /// Stop this program's stdin, stdout and stderr from passing to programs it

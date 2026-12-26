@@ -585,7 +585,7 @@ async fn tui(endpoint: &IpcEndpoint, plain: bool) -> CliResult {
     if plain || !std::io::stdout().is_terminal() {
         let mut client = match DaemonClient::connect(endpoint).await {
             Err(ClientError::NotRunning) => {
-                println!("rdmd is not running, so there are no background downloads.");
+                println!("rustdm is not running, so there are no background downloads.");
                 return Ok(());
             }
             other => other?,
@@ -620,8 +620,13 @@ fn already_open() {
 /// What a second dashboard says when the first one's window can't be found.
 const ALREADY_OPEN: &str = "The rustdm dashboard is already open in another window.";
 
+fn read_link(text: &str) -> Result<url::Url, String> {
+    url::Url::parse(text)
+        .map_err(|_| format!("this is not a link: {text} (a link starts with https://)"))
+}
+
 async fn download_foreground(url: &str, out: String, connections: u32) -> CliResult {
-    let parsed_url = url::Url::parse(url)?;
+    let parsed_url = read_link(url)?;
     let progress = Arc::new(Progress::new());
     let req = DownloadRequest {
         url: parsed_url,
@@ -643,7 +648,7 @@ async fn download_foreground(url: &str, out: String, connections: u32) -> CliRes
 }
 
 async fn resume_foreground(state: &Path, url: Option<String>) -> CliResult {
-    let url_override = url.map(|u| url::Url::parse(&u)).transpose()?;
+    let url_override = url.map(|u| read_link(&u)).transpose()?;
     let progress = Arc::new(Progress::new());
     let printer = spawn_progress_printer(Arc::clone(&progress));
     let result = resume_with_options(
@@ -745,7 +750,7 @@ async fn start_daemon(endpoint: &IpcEndpoint) -> Result<DaemonClient, ClientErro
 }
 
 async fn add(endpoint: &IpcEndpoint, params: AddDownloadParams) -> CliResult {
-    url::Url::parse(&params.url)?;
+    read_link(&params.url)?;
     // The daemon runs in another directory, so send it an absolute path. With
     // no --dir the daemon uses its default folder.
     let destination = params
@@ -819,7 +824,7 @@ async fn limits(
 async fn list(endpoint: &IpcEndpoint) -> CliResult {
     let mut client = match DaemonClient::connect(endpoint).await {
         Err(ClientError::NotRunning) => {
-            println!("rdmd is not running, so there are no background downloads.");
+            println!("rustdm is not running, so there are no background downloads.");
             return Ok(());
         }
         other => other?,
@@ -881,14 +886,14 @@ fn mcp_setup(action: McpAction) -> CliResult {
 
 async fn daemon_start(endpoint: &IpcEndpoint) -> CliResult {
     let ping = start_daemon(endpoint).await?.ping().await?;
-    println!("rdmd {} is running on {}", ping.version, endpoint);
+    println!("rustdm {} is running on {}", ping.version, endpoint);
     Ok(())
 }
 
 async fn daemon_status(endpoint: &IpcEndpoint) -> CliResult {
     let mut client = match DaemonClient::connect(endpoint).await {
         Err(ClientError::NotRunning) => {
-            println!("rdmd is not running ({endpoint})");
+            println!("rustdm is not running ({endpoint})");
             return Ok(());
         }
         other => other?,
@@ -897,7 +902,7 @@ async fn daemon_status(endpoint: &IpcEndpoint) -> CliResult {
     let ping = client.ping().await?;
     let count = client.list().await?.len();
     println!(
-        "rdmd {} is running on {} (up {}, {} downloads)",
+        "rustdm {} is running on {} (up {}, {} downloads)",
         ping.version,
         endpoint,
         format_uptime(ping.uptime_secs),
@@ -909,7 +914,7 @@ async fn daemon_status(endpoint: &IpcEndpoint) -> CliResult {
 async fn daemon_stop(endpoint: &IpcEndpoint) -> CliResult {
     match DaemonClient::connect(endpoint).await {
         Err(ClientError::NotRunning) => {
-            println!("rdmd is not running");
+            println!("rustdm is not running");
             return Ok(());
         }
         other => other?.shutdown().await?,
@@ -920,11 +925,11 @@ async fn daemon_stop(endpoint: &IpcEndpoint) -> CliResult {
     let deadline = Instant::now() + timeout;
     while daemon_holds_lock(endpoint) {
         if Instant::now() >= deadline {
-            return Err(format!("rdmd did not exit within {timeout:?}").into());
+            return Err(format!("rustdm did not exit within {timeout:?}").into());
         }
         tokio::time::sleep(STOP_POLL_INTERVAL).await;
     }
-    println!("rdmd stopped");
+    println!("rustdm stopped");
     Ok(())
 }
 
@@ -1057,6 +1062,7 @@ mod tests {
             max_active: 3,
             max_bytes_per_sec: 0,
             speed_until: None,
+            cap_before_ai: None,
         };
         assert_eq!(
             format_limits(&limits),

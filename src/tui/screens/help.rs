@@ -24,7 +24,7 @@ const DOWNLOADS_KEYS: &[(&str, &str)] = &[
     ("l", "Logs"),
     ("?", "Help"),
     ("q", "Quit"),
-    ("Q", "Stop rdmd"),
+    ("Q", "Stop rustdm"),
     ("Enter", "Choose a quality"),
     ("u/m", "Unpack, virus scan"),
     ("←/→", "Tabs (1–5 by number)"),
@@ -45,7 +45,7 @@ const SETTINGS_KEYS: &[(&str, &str)] = &[
     ("l", "Logs"),
     ("?", "Help"),
     ("q", "Quit"),
-    ("Q", "Stop rdmd"),
+    ("Q", "Stop rustdm"),
 ];
 
 const LOGS_KEYS: &[(&str, &str)] = &[
@@ -57,7 +57,7 @@ const LOGS_KEYS: &[(&str, &str)] = &[
     ("s", "Settings"),
     ("?", "Help"),
     ("q", "Quit"),
-    ("Q", "Stop rdmd"),
+    ("Q", "Stop rustdm"),
 ];
 
 /// Every key for `screen`, most useful first.

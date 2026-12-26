@@ -614,7 +614,7 @@ async fn a_bad_quality_is_refused_at_add() {
     assert_eq!(err.code, CODE_INVALID_PARAMS);
     assert_eq!(
         err.message,
-        "Invalid params: quality must be best, audio or a height such as 1080p"
+        "quality must be best, audio or a height such as 1080p"
     );
     assert!(s.core.list_downloads().is_empty());
 }
@@ -869,10 +869,7 @@ async fn choose_refuses_a_download_that_is_not_waiting() {
         .unwrap_err();
 
     assert_eq!(err.code, CODE_INVALID_PARAMS);
-    assert_eq!(
-        err.message,
-        "Invalid params: This download isn't waiting for a quality"
-    );
+    assert_eq!(err.message, "This download isn't waiting for a quality");
     let missing = s
         .core
         .choose_quality(choose("dl_999", "720-mp4"))
@@ -891,10 +888,7 @@ async fn choose_refuses_an_unknown_quality() {
         .unwrap_err();
 
     assert_eq!(err.code, CODE_INVALID_PARAMS);
-    assert_eq!(
-        err.message,
-        "Invalid params: No such quality for this video"
-    );
+    assert_eq!(err.message, "No such quality for this video");
     assert_eq!(
         s.core.get_status(&waiting.id).unwrap().status,
         DownloadStatus::Choosing
@@ -916,10 +910,7 @@ async fn choose_checks_the_folder_and_name() {
     assert_eq!(folder_err.code, CODE_INVALID_PATH);
     assert!(folder_err.message.contains("full path"), "{folder_err:?}");
     assert_eq!(name_err.code, CODE_INVALID_PARAMS);
-    assert_eq!(
-        name_err.message,
-        "Invalid params: \"..\" is not a usable file name"
-    );
+    assert_eq!(name_err.message, "\"..\" is not a usable file name");
     let still = s.core.get_status(&waiting.id).unwrap();
     assert_eq!(still.status, DownloadStatus::Choosing);
     assert_eq!(still.destination, s.folder.path());

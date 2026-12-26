@@ -58,6 +58,7 @@ fn settings_app() -> App {
             max_active: 3,
             max_bytes_per_sec: 0,
             speed_until: None,
+            cap_before_ai: None,
         }),
         defaults: Some(DownloadDefaults {
             folder: PathBuf::from("/data/downloads"),
@@ -423,6 +424,28 @@ fn the_claude_rows_say_where_rustdm_is_set_up() {
     );
     assert!(text.contains("u Update · x Remove"), "{text}");
     assert!(text.contains("Set up"), "{text}");
+}
+
+#[test]
+fn an_extension_in_claude_desktop_says_that_it_is_removed_there() {
+    let mut app = claude_app([PlaceState::SetUp, PlaceState::SetUp]);
+    app.claude[0].file = Some(PathBuf::from("/data/Claude/claude_desktop_config.json"));
+    let text = draw(&mut app);
+    assert!(text.contains("x Remove"), "{text}");
+    assert!(!text.contains("Settings > Extensions"), "{text}");
+
+    // Its folder, not its config file: rustdm is there as an extension.
+    app.claude[0].file = Some(PathBuf::from("/data/Claude"));
+    let text = draw(&mut app);
+    assert!(text.contains("x Open Claude Desktop"), "{text}");
+    assert!(
+        text.contains("Remove rustdm there: Settings > Extensions"),
+        "{text}"
+    );
+    assert_eq!(
+        send(&mut app, key(KeyCode::Char('x'))),
+        Some(Action::Claude(AiApp::Desktop, ClaudeOp::Remove))
+    );
 }
 
 #[test]

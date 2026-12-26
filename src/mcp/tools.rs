@@ -382,7 +382,7 @@ impl RustdmServer {
     }
 
     #[tool(
-        description = "Cap the speed of downloads, or of every rustdm download together with `all` (only when the user asks to slow rustdm down), so the internet stays usable. Works for the user's own running and queued downloads too (list gives their ids), but only when the user asks, such as \"slow the game down until my file is here\": cap that one, and remove the cap afterwards. With `for_minutes` the cap ends by itself and the cap from before comes back."
+        description = "Cap the speed of downloads, or of every rustdm download together with `all` (only when the user asks to slow rustdm down), so the internet stays usable. Works for the user's own running and queued downloads too (list gives their ids), but only when the user asks, such as \"slow the game down until my file is here\": cap that one, and remove the cap afterwards (a cap the user had set comes back then). With `for_minutes` the cap ends by itself and the cap from before comes back."
     )]
     async fn speed(
         &self,

@@ -7,12 +7,13 @@ use crate::tui::daemon_link::{find_in_background, listen_for_telemetry, perform,
 use crate::tui::screens::logs;
 use crate::tui::state::{App, Screen};
 use crate::tui::window::{self, OwnWindow, Watch};
-use crate::tui::{screens, TuiResult, REFRESH_INTERVAL};
+use crate::tui::{screens, TuiResult, CLAUDE_INTERVAL, REFRESH_INTERVAL};
 use ratatui::backend::Backend;
 use ratatui::crossterm::event::Event;
 use ratatui::Terminal;
 use std::io;
 use std::path::Path;
+use std::time::Instant;
 use tokio::sync::mpsc;
 
 /// Run the dashboard on any ratatui backend, reading terminal events from `events`.
@@ -41,6 +42,7 @@ pub async fn run_app<B: Backend>(
     refresh(&mut client, endpoint, &mut app).await;
     refresh_timer.tick().await;
     app.refresh_claude();
+    let mut claude_read = Instant::now();
     if let Some(text) = crate::tui::state::claude_notice(&app.claude) {
         app.notify(text, false);
     }
@@ -115,6 +117,11 @@ pub async fn run_app<B: Backend>(
                 }
                 if app.screen == Screen::Logs {
                     logs::reload(&mut app);
+                }
+                // rustdm may be removed or added in an AI app meanwhile.
+                if app.screen == Screen::Settings && claude_read.elapsed() >= CLAUDE_INTERVAL {
+                    app.refresh_claude();
+                    claude_read = Instant::now();
                 }
                 if app.shows_browsers() {
                     app.refresh_browsers(&data_dir, crate::tools::release::now_unix());

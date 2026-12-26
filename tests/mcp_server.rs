@@ -7,7 +7,9 @@ use rmcp::{RoleClient, ServiceExt};
 use rustdm::cloud::CloudHosts;
 use rustdm::daemon::queue_store::QueueStore;
 use rustdm::daemon::{DaemonCore, DaemonServer};
-use rustdm::ipc::protocol::{AddDownloadParams, AddedBy, SetDefaultsParams};
+use rustdm::ipc::protocol::{
+    AddDownloadParams, AddedBy, SetDefaultsParams, SetDownloadSpeedParams, SetLimitsParams,
+};
 use rustdm::ipc::transport::IpcEndpoint;
 use rustdm::mcp::link::{DaemonLink, Spawn};
 use rustdm::mcp::tools::RustdmServer;
@@ -2382,6 +2384,60 @@ async fn speed_caps_the_users_download_and_nothing_else_acts_on_it() {
         let reply = call(&w.claude, tool, json!({ "ids": [mine] })).await;
         assert_eq!(reply.text, format!("{mine}: not found"), "{tool}");
     }
+}
+
+#[tokio::test]
+async fn an_ai_that_takes_its_cap_off_gives_back_the_users_own() {
+    let w = world().await;
+    let s = slow_file().await;
+    let mine = users_slow_download(&w, &s).await;
+    let set_by_user = |bps| {
+        w.core
+            .set_download_speed(SetDownloadSpeedParams {
+                id: mine.clone(),
+                max_bytes_per_sec: bps,
+                for_secs: None,
+                by: None,
+                ai_app: None,
+            })
+            .unwrap()
+    };
+    let cap = || w.core.get_status(&mine).unwrap().max_bytes_per_sec;
+    let ask = |limit: &'static str| {
+        let args = json!({ "ids": [mine], "limit": limit });
+        call(&w.claude, "speed", args)
+    };
+
+    set_by_user(800 * 1024);
+    ask("500 KB/s").await;
+    ask("200 KB/s").await;
+    assert_eq!(cap(), 200 * 1024);
+    ask("off").await;
+    assert_eq!(cap(), 800 * 1024);
+    // With no cap of its own in place, it takes off the user's, as asked.
+    ask("off").await;
+    assert_eq!(cap(), 0);
+
+    // What the user sets in between is the user's own from then on.
+    ask("200 KB/s").await;
+    set_by_user(900 * 1024);
+    ask("off").await;
+    assert_eq!(cap(), 0);
+}
+
+#[tokio::test]
+async fn the_users_cap_for_all_downloads_comes_back_too() {
+    let w = world().await;
+    let limits = SetLimitsParams {
+        max_bytes_per_sec: Some(2 * 1024 * 1024),
+        ..Default::default()
+    };
+    w.core.set_limits(limits).unwrap();
+    call(&w.claude, "speed", json!({ "all": true, "limit": "500K" })).await;
+    assert_eq!(w.core.limits().max_bytes_per_sec, 500 * 1024);
+    let off = call(&w.claude, "speed", json!({ "all": true, "limit": "off" })).await;
+    assert_eq!(w.core.limits().max_bytes_per_sec, 2 * 1024 * 1024);
+    assert!(off.text.contains("2.0 MiB/s"), "{}", off.text);
 }
 
 #[tokio::test]

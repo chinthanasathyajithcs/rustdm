@@ -106,8 +106,8 @@ fn reason(said: &str) -> UnpackError {
         return UnpackError::NeedsPassword;
     }
     if lower.contains("missing volume") || lower.contains("unexpected end of archive") {
-        return UnpackError::Failed(
-            "a part of the set is missing or unfinished: download every part, then unpack again"
+        return UnpackError::MissingPart(
+            "a part of the set is missing or unfinished: download every part, and rustdm unpacks it"
                 .to_string(),
         );
     }
@@ -148,7 +148,7 @@ mod tests {
         );
         assert!(matches!(
             reason("ERROR: Missing volume : game.part3.rar"),
-            UnpackError::Failed(t) if t.contains("part of the set is missing")
+            UnpackError::MissingPart(t) if t.contains("part of the set is missing")
         ));
         assert!(matches!(
             reason("Open ERROR: Can not open the file as [7z] archive\nERRORS:\nIs not archive"),

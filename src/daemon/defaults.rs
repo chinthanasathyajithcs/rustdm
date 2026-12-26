@@ -8,9 +8,6 @@ use crate::ipc::protocol::{
     DownloadDefaults, RpcError, SavedDefaults, SetDefaultsParams, CODE_INVALID_PARAMS,
 };
 
-/// What `RpcError::invalid_params` puts before its detail.
-const INVALID_PARAMS_PREFIX: &str = "Invalid params: ";
-
 /// An invalid-params error whose message starts with the field at fault, so a
 /// client can show it under that field.
 fn field_error(field: &str, detail: impl std::fmt::Display) -> RpcError {
@@ -49,13 +46,7 @@ pub fn updated(
         }
     }
     if let Some(bps) = params.max_bytes_per_sec {
-        check_speed(bps).map_err(|e| {
-            let detail = e
-                .message
-                .strip_prefix(INVALID_PARAMS_PREFIX)
-                .unwrap_or(&e.message);
-            field_error("speed", detail)
-        })?;
+        check_speed(bps).map_err(|e| field_error("speed", e.message))?;
     }
     Ok(SavedDefaults {
         folder: params.folder.or_else(|| saved.folder.clone()),

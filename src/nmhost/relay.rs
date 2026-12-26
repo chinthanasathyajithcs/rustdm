@@ -177,7 +177,7 @@ async fn answer<S: Fn() -> io::Result<Option<Child>>>(
             Some(id),
             HostErrorKind::Timeout,
             None,
-            "rdmd did not answer in time",
+            "rustdm did not answer in time",
         ),
     }
 }

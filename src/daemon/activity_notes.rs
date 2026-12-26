@@ -16,8 +16,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Who an AI app is in the log: the name it gave, or just "AI".
 const UNNAMED_AI: &str = "AI";
-/// What `RpcError::invalid_params` puts before its detail.
-const INVALID_PARAMS_PREFIX: &str = "Invalid params: ";
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -68,11 +66,7 @@ impl DaemonCore {
 
     /// An AI's add was turned down: no download, so the link names it.
     pub(super) fn note_refused(&self, link: &str, ai_app: Option<&str>, why: &RpcError) {
-        let reason = why
-            .message
-            .strip_prefix(INVALID_PARAMS_PREFIX)
-            .unwrap_or(&why.message)
-            .to_string();
+        let reason = why.message.clone();
         self.activity.lock().unwrap().push(ActivityEntry {
             at_ms: now_ms(),
             app: Some(app_or_unnamed(ai_app)),

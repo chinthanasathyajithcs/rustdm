@@ -159,6 +159,42 @@ async fn a_set_waits_for_every_part_and_is_unpacked_once_from_the_first() {
 }
 
 #[tokio::test]
+async fn an_old_entry_with_the_same_name_is_not_a_part() {
+    let broken = TestServer::start(zip_bytes(), Mode::Status(404)).await;
+    let works = TestServer::start(zip_bytes(), Mode::Normal).await;
+    let dir = tempfile::tempdir().unwrap();
+    let core = DaemonCore::new();
+    unpack_every_archive(&core);
+    let failed = add(&core, &broken, "tool.zip", dir.path());
+    wait_until(&core, &failed, |d| d.status == DownloadStatus::Failed).await;
+
+    let id = add(&core, &works, "tool.zip", dir.path());
+    let done = wait_until(&core, &id, tried).await;
+    assert!(
+        matches!(done.unpack, Some(UnpackState::Done { .. })),
+        "{done:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_newer_file_with_the_same_name_is_unpacked_too() {
+    let server = TestServer::start(zip_bytes(), Mode::Normal).await;
+    let dir = tempfile::tempdir().unwrap();
+    let core = DaemonCore::new();
+    unpack_every_archive(&core);
+    // Which entry was taken used to depend on the order of a map.
+    for _ in 0..6 {
+        let id = add(&core, &server, "tool.zip", dir.path());
+        let done = wait_until(&core, &id, tried).await;
+        assert!(
+            matches!(done.unpack, Some(UnpackState::Done { .. })),
+            "{done:?}"
+        );
+        std::fs::remove_file(dir.path().join("tool.zip")).unwrap();
+    }
+}
+
+#[tokio::test]
 async fn a_file_that_turns_out_to_be_no_archive_says_so() {
     let server = TestServer::start(pattern_bytes(9_000), SLOW).await;
     let dir = tempfile::tempdir().unwrap();

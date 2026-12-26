@@ -15,7 +15,7 @@ pub const DEFAULT_SETTLE_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServiceError {
-    #[error("rdmd is already running (lock held on {})", .0.display())]
+    #[error("rustdm is already running (lock held on {})", .0.display())]
     AlreadyRunning(PathBuf),
     #[error("cannot use lock file {}: {source}", .path.display())]
     Lock { path: PathBuf, source: io::Error },

@@ -170,7 +170,7 @@ pub fn render_activity(frame: &mut Frame, app: &mut App, area: Rect, focused: bo
     frame.render_widget(block, area);
     app.logs.activity_page = inner.height as usize;
     let entries = match (&app.activity, app.connected) {
-        (_, false) => return message(frame, inner, "rdmd isn't running."),
+        (_, false) => return message(frame, inner, "rustdm isn't running."),
         (None, true) => return,
         (Some(e), true) if e.is_empty() => return message(frame, inner, "No AI activity yet."),
         (Some(e), true) => e,
@@ -425,7 +425,7 @@ mod tests {
             screen: Screen::Logs,
             ..App::default()
         };
-        assert!(draw(&mut app, 100).contains("rdmd isn't running."));
+        assert!(draw(&mut app, 100).contains("rustdm isn't running."));
     }
 
     #[test]
