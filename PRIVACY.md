@@ -1,6 +1,6 @@
 # Privacy policy for the rustdm browser extension
 
-Last changed: 20 December 2026
+Last changed: 26 December 2026
 
 The rustdm extension sends downloads from your browser to rustdm, a program on your own computer. It has no server, no account, no ads and no tracking. The people who make rustdm receive nothing from it.
 
@@ -11,8 +11,11 @@ The rustdm extension sends downloads from your browser to rustdm, a program on y
 | The address, name and size of a download, and the page it came from | When your browser starts a download, or you choose **Download with rustdm** | So rustdm can download the file |
 | Your cookies for the site of that download, and your browser's name and version | At the same moments, and only after you allow access to all sites | So files that need you to be signed in still download |
 | The address and title of a page with a video, and the cookies for that site | When you use the video button or its right-click item, and when your pointer rests on a video or its button | So rustdm can list the video's qualities |
+| Which video YouTube's player shows, or which one a preview links to | At the same moments, on YouTube only | So the button offers the video you point at |
 | The addresses of video streams a page plays, and of pages that forms were sent to | While the page is open, only after you allow access to all sites | To find a page's video, and to leave form downloads to the browser |
 | The links on the open page, with their words | When you press **Find files** | So rustdm can list the files the page offers |
+| That this browser has the extension | When the browser starts, and at most every 10 minutes while you use it | So rustdm can show which browsers are connected |
+| From rustdm: the names and progress of the downloads this browser sent | While they run, and when you open the panel | To show their number on the button and their list in the panel |
 
 The extension does not run in private windows.
 

@@ -2,9 +2,8 @@
 //
 //   node packaging/chrome-store/pack.mjs
 //
-// It is the extension folder with three differences: no `key` in the manifest
-// (the store signs with its own), site-video.js from this folder in place of
-// lib/'s, and none of the page scripts that file leaves out.
+// It is the extension folder with one difference: no `key` in the manifest, as
+// the store signs with its own.
 
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -22,8 +21,6 @@ const PACKED = [
   ['icons', /\.png$/],
   ['lib', /\.js$/],
 ];
-const SITE_VIDEO = 'lib/site-video.js';
-const LEFT_OUT = ['content/preview-link.js'];
 
 function storeManifest() {
   const { key: _ours, ...manifest } = JSON.parse(readFileSync(join(EXTENSION, 'manifest.json'), 'utf8'));
@@ -37,10 +34,9 @@ export function storeFiles() {
     const names = readdirSync(join(EXTENSION, folder)).filter((name) => wanted.test(name)).sort();
     for (const name of names) {
       const path = folder ? `${folder}/${name}` : name;
-      if (!LEFT_OUT.includes(path)) files.set(path, readFileSync(join(EXTENSION, path)));
+      files.set(path, readFileSync(join(EXTENSION, path)));
     }
   }
-  files.set(SITE_VIDEO, readFileSync(join(HERE, 'site-video.js')));
   return files;
 }
 
