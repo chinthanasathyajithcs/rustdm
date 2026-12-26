@@ -230,6 +230,8 @@ jobs:
           test -f /usr/share/applications/rustdm.desktop
           test -f /etc/xdg/autostart/rustdm.desktop
           test -f /usr/share/rustdm/extension/manifest.json
+          # Only browsers that were opened once are listed.
+          mkdir -p ~/.config/google-chrome
           rdm browser status | grep "Google Chrome: registered by the package"
 
       - name: Update and remove the .deb while rustdm runs
