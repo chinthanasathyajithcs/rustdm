@@ -5,10 +5,7 @@
 use super::{dialog_area, draw_box, put, render_buttons, DialogResult, DialogTarget};
 use crate::dirs::{full_folder, home_dir};
 use crate::find::{FileSet, FoundFile, FoundFiles, Skipped};
-use crate::ipc::protocol::{
-    AddDownloadParams, DownloadDefaults, CODE_DESTINATION_EXISTS, CODE_INVALID_PATH,
-    CODE_PERMISSION_DENIED,
-};
+use crate::ipc::protocol::{AddDownloadParams, DownloadDefaults};
 use crate::mcp::batch::batch_folder;
 use crate::tui::action::Action;
 use crate::tui::console_text::shown;
@@ -230,11 +227,7 @@ impl FilesDialog {
                 row.ticked = row.urls.iter().any(|u| err.not_added.contains(u));
             }
         }
-        let folder_problem = matches!(
-            err.code,
-            Some(CODE_INVALID_PATH | CODE_PERMISSION_DENIED | CODE_DESTINATION_EXISTS)
-        );
-        if folder_problem {
+        if err.is_about_folder() {
             self.focus = FilesFocus::Folder;
         }
     }
@@ -625,6 +618,7 @@ mod tests {
             message: "disk full".to_string(),
             code: None,
             not_added: vec!["https://f.example/manual.pdf".to_string()],
+            ..Default::default()
         });
         let ticked: Vec<bool> = dialog.rows().iter().map(|r| r.ticked).collect();
         assert_eq!(ticked, [false, true]);

@@ -1,8 +1,10 @@
 //! Checking that a download folder can be used before anything is queued in it.
 
+use crate::folder_guard;
+use crate::ipc::protocol::RpcError;
 use std::fmt;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Why a folder can't take downloads.
@@ -14,6 +16,12 @@ pub enum FolderProblem {
     /// letter or network share that isn't there.
     NoSuchDrive,
     CantWrite(io::Error),
+    /// Windows Security keeps rustdm out (see `folder_guard`). `restart`: the
+    /// user has allowed rustdm since, and it only has to start again.
+    Blocked {
+        folder: PathBuf,
+        restart: bool,
+    },
 }
 
 impl fmt::Display for FolderProblem {
@@ -25,6 +33,11 @@ impl fmt::Display for FolderProblem {
                 f.write_str("is on a drive or network share that can't be found")
             }
             FolderProblem::CantWrite(e) => write!(f, "can't write there ({e})"),
+            FolderProblem::Blocked { folder, restart } => f.write_str(&if *restart {
+                folder_guard::restart_message(folder)
+            } else {
+                folder_guard::blocked_message(folder)
+            }),
         }
     }
 }
@@ -42,7 +55,34 @@ pub fn check_folder(folder: &Path) -> Result<(), FolderProblem> {
     if !existing.is_dir() {
         return Err(FolderProblem::NotAFolder);
     }
-    probe_write(existing).map_err(FolderProblem::CantWrite)
+    probe_write(existing).map_err(|e| {
+        if folder_guard::is_block(&e) {
+            FolderProblem::Blocked {
+                folder: folder.to_path_buf(),
+                restart: folder_guard::a_new_rustdm_may_write(existing),
+            }
+        } else {
+            FolderProblem::CantWrite(e)
+        }
+    })
+}
+
+/// The error for a folder Windows Security keeps rustdm out of; the same one
+/// wherever a folder is picked, so every client can tell it apart.
+pub fn blocked_error(problem: &FolderProblem) -> Option<RpcError> {
+    match problem {
+        FolderProblem::Blocked { folder, restart } => Some(RpcError::folder_blocked(
+            folder,
+            *restart,
+            problem.to_string(),
+        )),
+        _ => None,
+    }
+}
+
+/// Whether this process may write in `folder`, for `rdm can-write`.
+pub fn can_write(folder: &Path) -> bool {
+    probe_write(folder).is_ok()
 }
 
 /// Create and remove an empty file in `folder`. Each probe has its own name,
@@ -75,12 +115,38 @@ fn probe_write_with(folder: &Path, remove: impl Fn(&Path) -> io::Result<()>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ipc::protocol::CODE_FOLDER_BLOCKED;
 
     #[test]
     fn a_probe_file_that_cannot_be_removed_still_counts_as_writable() {
         let dir = tempfile::tempdir().unwrap();
         let held = |_: &Path| Err(io::Error::new(io::ErrorKind::PermissionDenied, "in use"));
         assert!(probe_write_with(dir.path(), held).is_ok());
+    }
+
+    #[test]
+    fn a_blocked_folder_has_its_own_error_that_says_if_a_restart_is_enough() {
+        for restart in [false, true] {
+            let problem = FolderProblem::Blocked {
+                folder: PathBuf::from("Pictures"),
+                restart,
+            };
+            let err = blocked_error(&problem).expect("its own error");
+            assert_eq!(err.code, CODE_FOLDER_BLOCKED);
+            assert!(err.message.contains("Windows Security"), "{}", err.message);
+            let data = err.data.unwrap();
+            assert_eq!(data["path"], "Pictures");
+            assert_eq!(data["restart"], restart);
+        }
+        assert!(blocked_error(&FolderProblem::NotAFolder).is_none());
+    }
+
+    #[test]
+    fn a_folder_that_can_be_written_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(can_write(dir.path()));
+        assert!(!can_write(&dir.path().join("gone")));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     #[test]

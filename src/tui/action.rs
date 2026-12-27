@@ -71,6 +71,8 @@ pub enum Action {
     ConnectApps(Vec<AiApp>),
     /// Show the files that connect any AI app by hand.
     OpenConnectFiles,
+    /// Open Windows Security where an app is allowed into blocked folders.
+    OpenWindowsSecurity,
     /// Connecting a browser (done here, not by rdmd).
     Browser(BrowserRequest),
     Quit,

@@ -1,13 +1,13 @@
 use clap::{Parser, Subcommand, ValueEnum};
 use rustdm::browsers::{store, Browser};
-use rustdm::daemon::launch::{daemon_exe_path, spawn_detached};
-use rustdm::daemon::service::{daemon_holds_lock, DEFAULT_SETTLE_TIMEOUT};
+use rustdm::daemon::restart::{connect_or_start, restart, wait_until_stopped, STOP_TIMEOUT};
+use rustdm::daemon::service::daemon_holds_lock;
 use rustdm::daemon::speed::SpeedMeter;
 use rustdm::dirs::default_downloads_dir;
 use rustdm::engine::{
     build_client, download, resume_with_options, DownloadRequest, Outcome, PauseReason, Progress,
 };
-use rustdm::ipc::client::{connect_or_spawn, ClientError, DaemonClient, START_WAIT};
+use rustdm::ipc::client::{ClientError, DaemonClient};
 use rustdm::ipc::protocol::{
     AddDownloadParams, DaemonLimits, DownloadDefaults, DownloadSummary, QueuePosition,
     SetDefaultsParams, SetLimitsParams, ToolName,
@@ -30,14 +30,6 @@ use std::process::ExitCode;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-
-/// How long `rdm` waits for a daemon it started to begin listening.
-/// How often `rdm daemon stop` checks whether the daemon has exited.
-const STOP_POLL_INTERVAL: Duration = Duration::from_millis(100);
-/// Time `rdm daemon stop` allows on top of the daemon's own settle timeout.
-const STOP_GRACE: Duration = Duration::from_secs(5);
-/// How long a stopping daemon may take in all.
-const STOP_TIMEOUT: Duration = DEFAULT_SETTLE_TIMEOUT.saturating_add(STOP_GRACE);
 
 type CliResult = Result<(), Box<dyn Error + Send + Sync>>;
 
@@ -218,6 +210,10 @@ enum Commands {
     /// (the Windows setup runs this)
     #[command(hide = true)]
     Reconnect,
+    /// Whether rustdm may save in this folder; the daemon asks this of a new
+    /// rdm when Windows Security keeps it out
+    #[command(name = rustdm::folder_guard::CHECK_COMMAND, hide = true)]
+    CanWrite { folder: PathBuf },
     /// Add or remove the rustdm shortcut on the Desktop and in the Start menu
     Shortcut {
         #[command(subcommand)]
@@ -345,6 +341,13 @@ fn main() -> ExitCode {
         };
     }
     let cli = Cli::parse();
+    // Asked by the daemon, which reads the exit code only.
+    if let Some(Commands::CanWrite { folder }) = &cli.command {
+        return match rustdm::daemon::folder_check::can_write(folder) {
+            true => ExitCode::SUCCESS,
+            false => ExitCode::FAILURE,
+        };
+    }
     // The tray runs its own window loop, outside the async runtime.
     if matches!(cli.command, Some(Commands::Tray)) {
         return finish(rustdm::tray::run(endpoint_of(&cli)).map_err(Into::into));
@@ -563,6 +566,7 @@ async fn run(cli: Cli) -> CliResult {
         },
         Commands::Browser { action } => browser(action),
         Commands::Tray => rustdm::tray::run(endpoint).map_err(Into::into),
+        Commands::CanWrite { .. } => unreachable!("answered in main"),
         Commands::Mcp { action: None } => rustdm::mcp::serve_stdio(endpoint)
             .await
             .map_err(|e| e.to_string().into()),
@@ -763,23 +767,12 @@ fn report_outcome(verb: &str, outcome: Outcome) {
 /// Linux package was updated while it ran) is started again as this version;
 /// its downloads pause and go on.
 async fn start_daemon(endpoint: &IpcEndpoint) -> Result<DaemonClient, ClientError> {
-    let mut client = connect_or_spawn_daemon(endpoint).await?;
+    let mut client = connect_or_start(endpoint).await?;
     let runs = client.ping().await?.version;
     if !rustdm::update::is_newer(rustdm::VERSION, &runs) {
         return Ok(client);
     }
-    client.shutdown().await?;
-    wait_until_stopped(endpoint).await;
-    connect_or_spawn_daemon(endpoint).await
-}
-
-async fn connect_or_spawn_daemon(endpoint: &IpcEndpoint) -> Result<DaemonClient, ClientError> {
-    connect_or_spawn(
-        endpoint,
-        || spawn_detached(&daemon_exe_path()?, endpoint),
-        START_WAIT,
-    )
-    .await
+    restart(&mut client, endpoint).await
 }
 
 async fn add(endpoint: &IpcEndpoint, params: AddDownloadParams) -> CliResult {
@@ -964,19 +957,6 @@ async fn daemon_stop(endpoint: &IpcEndpoint) -> CliResult {
     }
     println!("rustdm stopped");
     Ok(())
-}
-
-/// The daemon holds its lock until downloads have saved state and it exits.
-/// False when it still does after `STOP_TIMEOUT`.
-async fn wait_until_stopped(endpoint: &IpcEndpoint) -> bool {
-    let deadline = Instant::now() + STOP_TIMEOUT;
-    while daemon_holds_lock(endpoint) {
-        if Instant::now() >= deadline {
-            return false;
-        }
-        tokio::time::sleep(STOP_POLL_INTERVAL).await;
-    }
-    true
 }
 
 fn browser(action: BrowserAction) -> CliResult {
