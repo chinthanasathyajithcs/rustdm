@@ -80,12 +80,24 @@ fn rebalance_shares(state: &DaemonState, now: Instant) {
 /// reported to the client (under the Add dialog's Folder field) instead of
 /// failing later in the table.
 pub(super) fn check_download_folder(folder: &std::path::Path) -> Result<(), RpcError> {
-    folder_check::check_folder(folder).map_err(|problem| match problem {
-        FolderProblem::CantWrite(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-            RpcError::permission_denied(folder)
-        }
-        other => RpcError::invalid_path(folder, &other.to_string()),
+    folder_check::check_folder(folder).map_err(|problem| {
+        folder_check::blocked_error(&problem).unwrap_or_else(|| match problem {
+            FolderProblem::CantWrite(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                RpcError::permission_denied(folder)
+            }
+            other => RpcError::invalid_path(folder, &other.to_string()),
+        })
     })
+}
+
+/// Refuse to go on in a folder Windows Security keeps rustdm out of, so the
+/// user is told how to allow it. Any other trouble with the folder is the
+/// download's own to report.
+fn refuse_blocked_folder(folder: &std::path::Path) -> Result<(), RpcError> {
+    match folder_check::check_folder(folder) {
+        Err(problem) => folder_check::blocked_error(&problem).map_or(Ok(()), Err),
+        Ok(()) => Ok(()),
+    }
 }
 
 /// A file name a client asked for must leave something once made safe.
@@ -758,6 +770,18 @@ impl DaemonCore {
     /// when a slot is free.
     pub fn resume_download(&self, id: &str) -> Result<DownloadSummary, RpcError> {
         let task_lock = self.get_task(id)?;
+        // The check touches the disk, so no lock is held for it.
+        let (stopped, folder) = {
+            let task = task_lock.lock().unwrap();
+            let stopped = matches!(
+                task.status,
+                DownloadStatus::Paused | DownloadStatus::Failed | DownloadStatus::Cancelled
+            );
+            (stopped, task.directory.clone())
+        };
+        if stopped {
+            refuse_blocked_folder(&folder)?;
+        }
         {
             let mut task = task_lock.lock().unwrap();
             match task.status {

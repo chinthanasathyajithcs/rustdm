@@ -2,6 +2,7 @@
 //! stack gets keys.
 
 pub mod add;
+pub mod blocked;
 pub mod confirm;
 pub mod connect;
 pub mod files;
@@ -17,6 +18,7 @@ use crate::tui::console_text::shown;
 use crate::tui::daemon_link::ActionError;
 use crate::tui::theme;
 use add::AddDialog;
+use blocked::BlockedDialog;
 use confirm::ConfirmDialog;
 use connect::ConnectDialog;
 use files::FilesDialog;
@@ -73,6 +75,7 @@ pub enum Dialog {
     // Boxed: it holds the lists of browsers and AI apps.
     Welcome(Box<WelcomeDialog>),
     Guide(GuideDialog),
+    Blocked(BlockedDialog),
 }
 
 impl Dialog {
@@ -88,6 +91,7 @@ impl Dialog {
             Dialog::Update(d) => d.handle_event(event),
             Dialog::Welcome(d) => d.handle_event(event),
             Dialog::Guide(d) => d.handle_event(event),
+            Dialog::Blocked(d) => d.handle_event(event),
         }
     }
 
@@ -103,6 +107,7 @@ impl Dialog {
             Dialog::Update(d) => d.click(target),
             Dialog::Welcome(d) => d.click(target),
             Dialog::Guide(d) => d.click(target),
+            Dialog::Blocked(d) => d.click(target),
         }
     }
 
@@ -119,6 +124,7 @@ impl Dialog {
             Dialog::Update(d) => d.render(frame, area),
             Dialog::Welcome(d) => d.render(frame, area),
             Dialog::Guide(d) => d.render(frame, area),
+            Dialog::Blocked(d) => d.render(frame, area),
         }
     }
 
@@ -134,7 +140,7 @@ impl Dialog {
             Dialog::Save(d) => d.set_error(err),
             Dialog::Update(d) => d.set_error(err),
             // Each app's answer is shown on its own row.
-            Dialog::Welcome(_) | Dialog::Guide(_) => {}
+            Dialog::Welcome(_) | Dialog::Guide(_) | Dialog::Blocked(_) => {}
         }
     }
 
@@ -150,7 +156,7 @@ impl Dialog {
             Dialog::Save(d) => d.is_pending(),
             Dialog::Update(d) => d.is_pending(),
             Dialog::Welcome(d) => d.is_pending(),
-            Dialog::Guide(_) => false,
+            Dialog::Guide(_) | Dialog::Blocked(_) => false,
         }
     }
 }

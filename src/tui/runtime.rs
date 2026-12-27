@@ -4,7 +4,9 @@ use crate::ipc::client::DaemonClient;
 use crate::ipc::transport::IpcEndpoint;
 use crate::mcp::install::AiApp;
 use crate::tui::action::{Action, ClaudeOp};
-use crate::tui::daemon_link::{find_in_background, listen_for_telemetry, perform, refresh};
+use crate::tui::daemon_link::{
+    find_in_background, listen_for_telemetry, perform, perform_with_restart, refresh,
+};
 use crate::tui::screens::logs;
 use crate::tui::state::{App, Screen};
 use crate::tui::window::{self, OwnWindow, Watch};
@@ -89,7 +91,7 @@ pub async fn run_app<B: Backend>(
                     }
                     Some(Action::BrowseFolder(start)) => pick_in_background(start, picked_tx.clone()),
                     Some(action) => {
-                        let result = perform(&mut client, &action).await;
+                        let result = perform_with_restart(&mut client, endpoint, &action).await;
                         let stopped = action == Action::StopDaemon && result.is_ok();
                         app.apply_outcome(result);
                         if matches!(action, Action::Claude(..)) {

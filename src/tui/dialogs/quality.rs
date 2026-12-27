@@ -3,10 +3,7 @@
 
 use super::{dialog_area, draw_box, put, render_buttons, DialogResult, DialogTarget};
 use crate::dirs::{full_folder, home_dir};
-use crate::ipc::protocol::{
-    ChooseQualityParams, DownloadDefaults, DownloadSummary, CODE_DESTINATION_EXISTS,
-    CODE_INVALID_PATH, CODE_PERMISSION_DENIED,
-};
+use crate::ipc::protocol::{ChooseQualityParams, DownloadDefaults, DownloadSummary};
 use crate::tui::action::Action;
 use crate::tui::console_text::shown;
 use crate::tui::daemon_link::ActionError;
@@ -241,11 +238,7 @@ impl QualityDialog {
     pub fn set_error(&mut self, err: &ActionError) {
         self.pending = false;
         self.error = Some(err.message.clone());
-        let folder_problem = matches!(
-            err.code,
-            Some(CODE_INVALID_PATH | CODE_PERMISSION_DENIED | CODE_DESTINATION_EXISTS)
-        );
-        if folder_problem {
+        if err.is_about_folder() {
             self.focus = QualityFocus::Folder;
         }
     }
@@ -622,7 +615,7 @@ mod tests {
         dialog.set_error(&crate::tui::daemon_link::ActionError {
             message: "no such folder".into(),
             code: Some(CODE_INVALID_PATH),
-            not_added: Vec::new(),
+            ..Default::default()
         });
         assert!(!dialog.is_pending());
         assert_eq!(dialog.error(), Some("no such folder"));

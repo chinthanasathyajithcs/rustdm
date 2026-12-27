@@ -3,7 +3,8 @@
 
 use crate::ipc::client::{ClientError, DaemonClient};
 use crate::ipc::protocol::{
-    AddDownloadParams, DownloadStatus, DownloadSummary, QueuePosition, TelemetryTick,
+    AddDownloadParams, DownloadStatus, DownloadSummary, QueuePosition, RpcError, TelemetryTick,
+    CODE_DESTINATION_EXISTS, CODE_FOLDER_BLOCKED, CODE_INVALID_PATH, CODE_PERMISSION_DENIED,
 };
 use crate::ipc::transport::IpcEndpoint;
 use crate::mcp::install::AiApp;
@@ -11,8 +12,10 @@ use crate::tools::display::tool_label;
 use crate::tui::action::Action;
 use crate::tui::action::ClaudeOp;
 use crate::tui::format::{format_speed_cap, status_label};
-use crate::tui::open_folder::open_folder;
+use crate::tui::open_folder::{open_folder, spawn_detached};
 use crate::tui::state::{App, Screen};
+use std::future::Future;
+use std::path::PathBuf;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
@@ -36,18 +39,57 @@ pub struct ActionError {
     pub message: String,
     pub code: Option<i32>,
     pub not_added: Vec<String>,
+    /// The folder Windows Security keeps rustdm out of, when that is why.
+    pub blocked: Option<BlockedFolder>,
+}
+
+/// A folder Windows Security keeps rustdm out of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlockedFolder {
+    pub path: PathBuf,
+    /// rustdm is allowed by now, and only has to start again.
+    pub restart: bool,
+}
+
+impl BlockedFolder {
+    fn of(err: &RpcError) -> Option<Self> {
+        let data = err
+            .data
+            .as_ref()
+            .filter(|_| err.code == CODE_FOLDER_BLOCKED)?;
+        Some(Self {
+            path: data["path"].as_str()?.into(),
+            restart: data["restart"].as_bool().unwrap_or(false),
+        })
+    }
+}
+
+impl ActionError {
+    /// Whether the folder is what the user has to change.
+    pub fn is_about_folder(&self) -> bool {
+        matches!(
+            self.code,
+            Some(
+                CODE_INVALID_PATH
+                    | CODE_PERMISSION_DENIED
+                    | CODE_DESTINATION_EXISTS
+                    | CODE_FOLDER_BLOCKED
+            )
+        )
+    }
 }
 
 impl From<ClientError> for ActionError {
     fn from(err: ClientError) -> Self {
-        let code = match &err {
-            ClientError::Rpc(e) => Some(e.code),
-            _ => None,
+        let (code, blocked) = match &err {
+            ClientError::Rpc(e) => (Some(e.code), BlockedFolder::of(e)),
+            _ => (None, None),
         };
         Self {
             message: err.to_string(),
             code,
-            not_added: Vec::new(),
+            blocked,
+            ..Self::default()
         }
     }
 }
@@ -153,6 +195,51 @@ pub(crate) async fn refresh(
     }
 }
 
+/// Carry out `action`. When Windows Security lets rustdm into the folder by
+/// now, but not the daemon that was running before that, the daemon is started
+/// again and the action repeated; downloads go on by themselves.
+pub(crate) async fn perform_with_restart(
+    client: &mut Option<DaemonClient>,
+    endpoint: &IpcEndpoint,
+    action: &Action,
+) -> Result<Outcome, ActionError> {
+    let restart = |mut old: DaemonClient| async move {
+        crate::daemon::restart::restart(&mut old, endpoint).await
+    };
+    perform_restarting_with(client, action, restart).await
+}
+
+/// `perform_with_restart`, starting the daemon again with `restart`, at most
+/// once.
+async fn perform_restarting_with<F>(
+    client: &mut Option<DaemonClient>,
+    action: &Action,
+    restart: impl FnOnce(DaemonClient) -> F,
+) -> Result<Outcome, ActionError>
+where
+    F: Future<Output = Result<DaemonClient, ClientError>>,
+{
+    let result = perform(client, action).await;
+    if !matches!(&result, Err(e) if e.blocked.as_ref().is_some_and(|b| b.restart)) {
+        return result;
+    }
+    // The connection ends with the daemon it is to. Should the new one not
+    // start, the next refresh tries to connect again.
+    let Some(old) = client.take() else {
+        return result;
+    };
+    *client = Some(restart(old).await?);
+    perform(client, action).await
+}
+
+fn open_windows_security() -> std::io::Result<()> {
+    if !cfg!(windows) {
+        return Err(std::io::Error::other("this is not Windows"));
+    }
+    let page = crate::folder_guard::SECURITY_PAGE;
+    spawn_detached("explorer".into(), vec![page.into()])
+}
+
 /// Ask the daemon to carry out `action`.
 pub(crate) async fn perform(
     client: &mut Option<DaemonClient>,
@@ -164,16 +251,22 @@ pub(crate) async fn perform(
             .map(|()| Outcome::default())
             .map_err(|e| ActionError {
                 message: format!("Couldn't open the folder: {e}"),
-                code: None,
-                not_added: Vec::new(),
+                ..Default::default()
             });
     }
     if matches!(action, Action::OpenConnectFiles) {
         return open_connect_files().map(message).map_err(|e| ActionError {
             message: format!("Couldn't open the connection files: {e}"),
-            code: None,
-            not_added: Vec::new(),
+            ..Default::default()
         });
+    }
+    if matches!(action, Action::OpenWindowsSecurity) {
+        return open_windows_security()
+            .map(|()| Outcome::default())
+            .map_err(|e| ActionError {
+                message: format!("Couldn't open Windows Security: {e}"),
+                ..Default::default()
+            });
     }
     // Setting Claude up edits Claude's own files; rdmd is not involved.
     if let Action::Claude(which, op) = action {
@@ -307,6 +400,7 @@ pub(crate) async fn perform(
         | Action::Claude(..)
         | Action::ConnectApps(_)
         | Action::OpenConnectFiles
+        | Action::OpenWindowsSecurity
         | Action::Browser(_)
         | Action::FindFiles(_)
         | Action::BrowseFolder(_) => return Ok(Outcome::default()),
@@ -390,6 +484,7 @@ async fn add_each(
             message,
             code: first.code,
             not_added,
+            blocked: first.blocked,
         });
     }
     let message = match added.as_slice() {
@@ -523,5 +618,71 @@ mod allow_all_tests {
                 crate::ipc::protocol::DownloadStatus::Waiting
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod blocked_folder_tests {
+    use super::*;
+    use crate::ipc::protocol::{RpcMessage, RpcResponse};
+    use crate::ipc::transport::IpcListener;
+    use std::path::Path;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    /// A daemon that turns every request down because of a blocked folder,
+    /// and a client connected to it.
+    async fn blocked_daemon(name: &str, restart: bool, asked: &Arc<AtomicUsize>) -> DaemonClient {
+        let endpoint = IpcEndpoint::test_endpoint(&format!("{name}_{}", std::process::id()));
+        let mut listener = IpcListener::bind(&endpoint).await.unwrap();
+        let asked = Arc::clone(asked);
+        tokio::spawn(async move {
+            let mut conn = listener.accept().await.unwrap();
+            while let Ok(Some(RpcMessage::Request(request))) = conn.recv().await {
+                asked.fetch_add(1, Ordering::SeqCst);
+                let folder = Path::new("Pictures");
+                let error = RpcError::folder_blocked(folder, restart, "blocked".into());
+                let _ = conn.send(&RpcResponse::error(request.id, error)).await;
+            }
+        });
+        DaemonClient::connect(&endpoint).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_allowed_folder_restarts_the_daemon_once_and_asks_again() {
+        let asked = Arc::new(AtomicUsize::new(0));
+        let old = blocked_daemon("blocked_old", true, &asked).await;
+        let new = blocked_daemon("blocked_new", true, &asked).await;
+        let restarts = AtomicUsize::new(0);
+        let mut client = Some(old);
+
+        let err = perform_restarting_with(&mut client, &Action::Pause("dl_1".into()), |_old| {
+            restarts.fetch_add(1, Ordering::SeqCst);
+            async { Ok(new) }
+        })
+        .await
+        .expect_err("the new daemon is turned away too");
+
+        assert_eq!(restarts.load(Ordering::SeqCst), 1, "never in a circle");
+        assert_eq!(asked.load(Ordering::SeqCst), 2, "asked again after it");
+        assert!(client.is_some(), "connected to the new daemon");
+        assert_eq!(err.blocked.unwrap().path, Path::new("Pictures"));
+    }
+
+    #[tokio::test]
+    async fn a_folder_still_blocked_leaves_the_daemon_running() {
+        let asked = Arc::new(AtomicUsize::new(0));
+        let mut client = Some(blocked_daemon("blocked_still", false, &asked).await);
+
+        let err =
+            perform_restarting_with(&mut client, &Action::Pause("dl_1".into()), |_old| async {
+                panic!("downloads must not be stopped for nothing")
+            })
+            .await
+            .expect_err("still blocked");
+
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        assert!(client.is_some());
+        assert!(err.is_about_folder());
     }
 }

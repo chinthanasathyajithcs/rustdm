@@ -292,7 +292,7 @@ fn a_daemon_rejection_shows_under_the_field() {
     app.apply_outcome(Err(ActionError {
         message: "folder: must be a full path".into(),
         code: Some(CODE_INVALID_PARAMS),
-        not_added: vec![],
+        ..Default::default()
     }));
     assert_eq!(
         app.settings.error.as_deref(),

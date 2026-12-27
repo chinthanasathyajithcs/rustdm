@@ -68,7 +68,9 @@ pub fn updated(
 /// daemon runs it before taking its state lock.
 pub fn check_folder(params: &SetDefaultsParams) -> Result<(), RpcError> {
     match &params.folder {
-        Some(folder) => folder_check::check_folder(folder).map_err(|e| field_error("folder", e)),
+        Some(folder) => folder_check::check_folder(folder).map_err(|problem| {
+            folder_check::blocked_error(&problem).unwrap_or_else(|| field_error("folder", problem))
+        }),
         None => Ok(()),
     }
 }

@@ -4,10 +4,7 @@
 
 use super::{dialog_area, draw_box, put, render_buttons, DialogResult, DialogTarget};
 use crate::dirs::{full_folder, home_dir};
-use crate::ipc::protocol::{
-    DownloadSummary, PlaceParams, CODE_DESTINATION_EXISTS, CODE_INVALID_PATH,
-    CODE_PERMISSION_DENIED,
-};
+use crate::ipc::protocol::{DownloadSummary, PlaceParams};
 use crate::tui::action::Action;
 use crate::tui::console_text::shown;
 use crate::tui::daemon_link::ActionError;
@@ -259,11 +256,7 @@ impl SaveDialog {
 
     pub fn set_error(&mut self, err: &ActionError) {
         self.pending = false;
-        let folder_problem = matches!(
-            err.code,
-            Some(CODE_INVALID_PATH | CODE_PERMISSION_DENIED | CODE_DESTINATION_EXISTS)
-        );
-        if folder_problem {
+        if err.is_about_folder() {
             self.folder_error = Some(err.message.clone());
             self.focus = SaveField::Folder;
         } else {

@@ -5,10 +5,7 @@ use super::{dialog_area, draw_box, put, render_buttons, DialogResult, DialogTarg
 use crate::dirs::{full_folder, home_dir};
 use crate::engine::MAX_CONNECTIONS;
 use crate::find::page::BROWSER_STEPS;
-use crate::ipc::protocol::{
-    AddDownloadParams, DownloadDefaults, CODE_DESTINATION_EXISTS, CODE_INVALID_PATH,
-    CODE_PERMISSION_DENIED,
-};
+use crate::ipc::protocol::{AddDownloadParams, DownloadDefaults};
 use crate::probe::names_a_page;
 use crate::tui::action::Action;
 use crate::tui::console_text::shown;
@@ -372,11 +369,7 @@ impl AddDialog {
                 self.fields[AddField::Url as usize] = TextField::default();
             }
         }
-        let folder_problem = matches!(
-            err.code,
-            Some(CODE_INVALID_PATH | CODE_PERMISSION_DENIED | CODE_DESTINATION_EXISTS)
-        );
-        if folder_problem {
+        if err.is_about_folder() {
             self.errors[AddField::Folder as usize] = Some(err.message.clone());
         } else {
             self.title_error = Some(err.message.clone());
@@ -704,6 +697,7 @@ mod tests {
             message: "1 of 3 not added: already downloading".into(),
             code: Some(CODE_DUPLICATE_DOWNLOAD),
             not_added: vec!["https://a/2".into()],
+            ..Default::default()
         });
         assert_eq!(dialog.urls(), vec!["https://a/2"]);
         assert_eq!(
@@ -720,6 +714,7 @@ mod tests {
             message: "no such folder".into(),
             code: Some(CODE_INVALID_PATH),
             not_added: vec!["https://a/1".into()],
+            ..Default::default()
         });
         assert_eq!(dialog.error(AddField::Folder), Some("no such folder"));
         assert_eq!(dialog.title_error(), None);

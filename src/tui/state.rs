@@ -9,6 +9,7 @@ use crate::ipc::protocol::{
 use crate::tui::action::Action;
 use crate::tui::daemon_link::{ActionError, Outcome};
 use crate::tui::dialogs::add::AddDialog;
+use crate::tui::dialogs::blocked::BlockedDialog;
 use crate::tui::dialogs::files::{note_text, FilesDialog};
 use crate::tui::dialogs::quality::QualityDialog;
 use crate::tui::dialogs::save::SaveDialog;
@@ -25,6 +26,9 @@ const LIST_GONE: &str = "That download is gone.";
 const LIST_CHOSEN: &str = "That video's quality was already chosen.";
 /// "Find files" read the page and found nothing to download.
 const NO_FILES_ON_PAGE: &str = "No downloadable files found on this page.";
+/// Shown by the folder that Windows Security blocks, once its steps are closed.
+pub(crate) const BLOCKED_HERE: &str =
+    "Windows blocks this folder. Once allowed, press Enter again.";
 /// Speed samples kept per download for the speed graph: about 30 s at 4 ticks a second.
 pub const SPEED_HISTORY_LEN: usize = 120;
 /// Notices kept for the Logs screen.
@@ -740,15 +744,34 @@ impl App {
     /// Show the result of an action: select what it names and report it.
     /// A dialog waiting on the action closes when it worked, and shows the
     /// error and stays open when it didn't. A Settings save works the same way.
+    /// A folder Windows Security blocks also opens the steps that allow
+    /// rustdm, over the dialog that asked for it.
     pub fn apply_outcome(&mut self, result: Result<Outcome, ActionError>) {
+        let blocked = result.as_ref().err().and_then(|e| e.blocked.clone());
+        self.show_outcome(result);
+        if let Some(blocked) = blocked {
+            let steps = BlockedDialog::new(&blocked.path);
+            self.dialogs.push(Dialog::Blocked(steps));
+        }
+    }
+
+    fn show_outcome(&mut self, result: Result<Outcome, ActionError>) {
         let waiting = self.dialogs.last().is_some_and(Dialog::is_pending);
+        // Where the folder was typed, the long text has no room; the steps say it.
+        let in_place = |e: ActionError| match e.blocked {
+            Some(_) => ActionError {
+                message: BLOCKED_HERE.to_string(),
+                ..e
+            },
+            None => e,
+        };
         match result {
             Err(e) if waiting => {
                 if let Some(dialog) = self.dialogs.last_mut() {
-                    dialog.set_error(&e);
+                    dialog.set_error(&in_place(e));
                 }
             }
-            Err(e) if self.settings.pending => self.settings.set_error(&e),
+            Err(e) if self.settings.pending => self.settings.set_error(&in_place(e)),
             Ok(outcome) => {
                 self.own_adds.extend(outcome.added);
                 if waiting {
@@ -1473,8 +1496,7 @@ mod tests {
         assert_eq!(app.selected.as_deref(), Some("dl_1"));
         app.apply_outcome(Err(ActionError {
             message: "boom".into(),
-            code: None,
-            not_added: vec![],
+            ..Default::default()
         }));
         assert_eq!(
             app.notice,

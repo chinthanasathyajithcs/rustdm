@@ -32,6 +32,9 @@ pub const CODE_INVALID_PATH: i32 = -32023;
 pub const CODE_PERMISSION_DENIED: i32 = -32024;
 pub const CODE_FILE_LOCKED: i32 = -32025;
 pub const CODE_CORRUPT_STATE_FILE: i32 = -32026;
+/// Windows Security keeps rustdm out of the folder; the data says which, and
+/// whether rustdm only has to start again.
+pub const CODE_FOLDER_BLOCKED: i32 = -32027;
 
 // --- Network & Protocol Error Codes (-32040..-32059) ---
 pub const CODE_NETWORK_ERROR: i32 = -32040;
@@ -263,7 +266,7 @@ impl RpcError {
     pub fn invalid_path(path: &std::path::Path, reason: &str) -> Self {
         Self::new(
             CODE_INVALID_PATH,
-            format!("Invalid destination path '{}': {}", path.display(), reason),
+            format!("Can't save in '{}': {}", path.display(), reason),
             Some(serde_json::json!({ "path": path.to_string_lossy(), "reason": reason })),
         )
     }
@@ -271,8 +274,17 @@ impl RpcError {
     pub fn permission_denied(path: &std::path::Path) -> Self {
         Self::new(
             CODE_PERMISSION_DENIED,
-            format!("Permission denied accessing '{}'", path.display()),
+            format!("rustdm isn't allowed to save in '{}'", path.display()),
             Some(serde_json::json!({ "path": path.to_string_lossy() })),
+        )
+    }
+
+    /// Windows Security keeps rustdm out of `path`; `message` says what to do.
+    pub fn folder_blocked(path: &std::path::Path, restart: bool, message: String) -> Self {
+        Self::new(
+            CODE_FOLDER_BLOCKED,
+            message,
+            Some(serde_json::json!({ "path": path.to_string_lossy(), "restart": restart })),
         )
     }
 

@@ -211,6 +211,18 @@ fn path_error(action: &str, path: &Path, err: std::io::Error) -> Error {
     ))
 }
 
+/// `path_error` for something new in `folder`, where Windows Security may be
+/// what stopped it.
+fn create_error(action: &str, path: &Path, folder: &Path, err: std::io::Error) -> Error {
+    if crate::folder_guard::is_block(&err) {
+        return Error::Io(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            crate::folder_guard::blocked_message(folder),
+        ));
+    }
+    path_error(action, path, err)
+}
+
 fn utc_date_str() -> String {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -286,15 +298,17 @@ pub async fn download(client: &reqwest::Client, req: DownloadRequest) -> Result<
     let state_p = state::state_path(&final_path);
 
     if let Some(folder) = final_path.parent() {
-        std::fs::create_dir_all(folder).map_err(|e| path_error("create folder", folder, e))?;
+        std::fs::create_dir_all(folder)
+            .map_err(|e| create_error("create folder", folder, folder, e))?;
     }
     if let Some(total) = probe_result.total {
         crate::disk::ensure_disk_space(&part_p, total, crate::disk::SAFETY_MARGIN_BYTES)?;
         req.progress.total.store(total, Ordering::SeqCst);
     }
 
+    let folder = final_path.parent().unwrap_or(&final_path);
     let part_file = PartFile::create(&part_p, probe_result.total)
-        .map_err(|e| path_error("create", &part_p, e))?;
+        .map_err(|e| create_error("create", &part_p, folder, e))?;
     let part_arc = Arc::new(part_file);
 
     let conns = if req.connections == 0 {
