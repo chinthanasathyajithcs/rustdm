@@ -7,7 +7,10 @@ use super::task::TaskRecord;
 use super::video_playlist::is_playlist_download;
 use crate::engine::{Outcome, Progress};
 use crate::error::Error;
-use crate::ipc::protocol::{ChooseQualityParams, DownloadStatus, DownloadSummary, RpcError};
+use crate::file_type::FileType;
+use crate::ipc::protocol::{
+    AddedBy, ChooseQualityParams, DownloadStatus, DownloadSummary, RpcError,
+};
 use crate::request_context::{ContextCookie, RequestContext};
 use crate::tools::display::getting_text;
 use crate::tools::{FetchCtx, Freshness, Installed, Tool, ToolError};
@@ -524,11 +527,21 @@ impl DaemonCore {
         if let Some(name) = &params.filename {
             check_file_name(name)?;
         }
-        let summary = {
+        let defaults = self.get_defaults();
+        let (summary, kind, folder) = {
             let mut rec = task.lock().unwrap();
             let index = chosen_index(&rec, &params.choice_id)?;
-            if let Some(folder) = params.destination {
-                rec.directory = folder;
+            let kind = FileType::of_choice(&params.choice_id);
+            match params.destination {
+                Some(folder) => rec.directory = folder,
+                // Offered as a video, but only its sound was picked.
+                None if kind == FileType::Music
+                    && rec.added_by == Some(AddedBy::Browser)
+                    && rec.directory == defaults.offered_folder(FileType::Video) =>
+                {
+                    rec.directory = defaults.offered_folder(FileType::Music);
+                }
+                None => {}
             }
             if params.filename.is_some() {
                 rec.requested_name = params.filename;
@@ -537,8 +550,11 @@ impl DaemonCore {
             if apply_choice(&mut rec, index) {
                 rec.requeue();
             }
-            rec.to_summary()
+            (rec.to_summary(), kind, rec.directory.clone())
         };
+        if params.remember {
+            self.remember_folder(kind, &folder);
+        }
         self.persist();
         self.schedule();
         Ok(summary)

@@ -11,6 +11,7 @@ pub mod dirs;
 pub mod disk;
 pub mod engine;
 pub mod error;
+pub mod file_type;
 pub mod find;
 pub mod folder_guard;
 pub mod home_network;

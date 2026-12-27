@@ -236,6 +236,7 @@ async fn several_qualities_wait_for_a_choice() {
             choice_id: "720-mp4".to_string(),
             destination: None,
             filename: None,
+            remember: false,
         })
         .unwrap();
     wait_for(&s.core, &added.id, DownloadStatus::Completed).await;

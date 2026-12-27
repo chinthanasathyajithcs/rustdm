@@ -138,7 +138,7 @@ rdm schedule dl_3 --start 00:00 --pause 06:00
 - **Queue:** set how many downloads run at once, and which come first.
 - **Speed:** cap everything together, or one download alone.
 - **Schedule:** start or pause a download by itself, at a time you set.
-- **Folders:** pick where each browser download goes, or have files sorted into Video, Music, Documents, Compressed and Programs.
+- **Folders:** pick where each browser download goes and have the folder remembered for each file type, or have files sorted into Images, Video, Music, Documents, Compressed and Programs.
 - **Network trouble:** slow connections are reopened, and busy servers are asked again politely. If your internet goes away, downloads wait for it and go on by themselves when it is back.
 - **Archives:** press `u` to unpack a download, also before it is finished. Settings can do it for every archive. `.rar` and `.7z` need [7-Zip](https://www.7-zip.org) (the `7zip` package on Linux).
 - **Videos:** the quality you pick, or only the sound. Streams that come in pieces (HLS and DASH) are joined into one file.

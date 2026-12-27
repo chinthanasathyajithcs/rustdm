@@ -509,6 +509,8 @@ impl DaemonCore {
             // Not touched until the user allows it (spec MCP1, 4.3): the folder
             // is checked then. It is kept worked out, as the user is shown it.
             Some(WaitReason::OutsideFolder { folder }) => directory = folder.clone(),
+            // Only offered so far; the folder the user picks is checked then.
+            Some(WaitReason::ChooseFolder) => {}
             _ => check_download_folder(&directory)?,
         }
         let validated = params.context.as_ref().map(sign_in::validate).transpose()?;

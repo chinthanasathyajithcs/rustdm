@@ -13,6 +13,7 @@ pub mod speed;
 pub mod update;
 pub mod welcome;
 
+use crate::file_type::FileType;
 use crate::tui::action::Action;
 use crate::tui::console_text::shown;
 use crate::tui::daemon_link::ActionError;
@@ -191,6 +192,39 @@ pub(crate) fn put(frame: &mut Frame, inner: Rect, row: u16, line: Line) {
         let rect = Rect::new(inner.x, inner.y + row, inner.width, 1);
         frame.render_widget(Paragraph::new(line), rect);
     }
+}
+
+/// "Remember this folder for this file type: Image", beside a tick.
+pub(crate) fn remember_text(kind: FileType) -> String {
+    format!("Remember this folder for this file type: {}", kind.label())
+}
+
+/// A line with its tick: "[x] …" or "[ ] …".
+pub(crate) fn tick_text(ticked: bool, text: &str) -> String {
+    let tick = if ticked { "[x]" } else { "[ ]" };
+    format!("{tick} {text}")
+}
+
+/// Draw a line with a tick on `row` of `inner`; its area if it fits.
+pub(crate) fn draw_tick(
+    frame: &mut Frame,
+    inner: Rect,
+    row: u16,
+    text: &str,
+    focused: bool,
+) -> Option<Rect> {
+    if row >= inner.height {
+        return None;
+    }
+    let style = if focused {
+        theme::FIELD_FOCUSED
+    } else {
+        theme::ACCENT
+    };
+    let width = (text.chars().count() as u16).min(inner.width);
+    let rect = Rect::new(inner.x, inner.y + row, width, 1);
+    frame.render_widget(Paragraph::new(text).style(style), rect);
+    Some(rect)
 }
 
 /// Buttons side by side on `row` of `inner` from column `x`, two cells apart.

@@ -1,7 +1,9 @@
 use crate::browsers::Browser;
+use crate::file_type::FileType;
 use crate::video::{ChosenQuality, VideoChoice};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 pub const JSONRPC_VERSION: &str = "2.0";
@@ -763,6 +765,10 @@ pub struct ChooseQualityParams {
     pub destination: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filename: Option<String>,
+    /// Offer its folder for the next videos (or music, for a sound-only
+    /// quality) too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub remember: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1010,6 +1016,9 @@ pub struct SavedDefaults {
     /// Every finished archive is unpacked. `None` means off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unpack_finished: Option<bool>,
+    /// The folder the user picked for each file type; see `DownloadDefaults`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub remembered: BTreeMap<FileType, PathBuf>,
 }
 
 fn yes() -> bool {
@@ -1045,6 +1054,31 @@ pub struct DownloadDefaults {
     /// Every finished archive is unpacked into a new folder beside it.
     #[serde(default)]
     pub unpack_finished: bool,
+    /// The folder the user picked for a file type and had remembered. Only
+    /// downloads the user starts go there, never an AI app's.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub remembered: BTreeMap<FileType, PathBuf>,
+}
+
+impl DownloadDefaults {
+    /// The folder for `kind` when the user picked none: the download folder,
+    /// or the one inside it for its type when sorting is on.
+    pub fn usual_folder(&self, kind: FileType) -> PathBuf {
+        match kind.sort_folder().filter(|_| self.sort_by_type) {
+            Some(sorted) => self.folder.join(sorted),
+            None => self.folder.clone(),
+        }
+    }
+
+    /// The folder to offer for `kind`: the remembered one while it is there (a
+    /// USB drive may be unplugged), else the usual one.
+    pub fn offered_folder(&self, kind: FileType) -> PathBuf {
+        self.remembered
+            .get(&kind)
+            .filter(|folder| folder.is_dir())
+            .cloned()
+            .unwrap_or_else(|| self.usual_folder(kind))
+    }
 }
 
 /// Fields left out keep their current value.
@@ -1084,6 +1118,9 @@ pub struct PlaceParams {
     pub connections: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_bytes_per_sec: Option<u64>,
+    /// Offer this folder for the next files of the same type too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub remember: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1510,6 +1547,7 @@ mod tests {
             choice_id: "1080-mp4".to_string(),
             destination: None,
             filename: None,
+            remember: false,
         };
         let json = serde_json::to_string(&params).unwrap();
         assert_eq!(json, r#"{"id":"dl_1","choice_id":"1080-mp4"}"#);

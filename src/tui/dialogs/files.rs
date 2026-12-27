@@ -449,6 +449,7 @@ mod tests {
             unpack_finished: false,
             ask_where_to_save: true,
             sort_by_type: false,
+            remembered: Default::default(),
         }
     }
 

@@ -324,6 +324,7 @@ async fn save_without_asking(summary: &DownloadSummary, endpoint: &IpcEndpoint) 
         filename: None,
         connections: None,
         max_bytes_per_sec: None,
+        remember: false,
     };
     let placed = async {
         let mut client = DaemonClient::connect(endpoint).await?;
@@ -420,6 +421,7 @@ async fn choose_quality(
         choice_id: choice_id.to_string(),
         destination: None,
         filename: None,
+        remember: false,
     };
     match client.choose_quality(params).await {
         Ok(summary) => HostReply::success(id, trimmed_status(&summary)),

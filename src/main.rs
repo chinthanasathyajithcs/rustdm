@@ -1127,6 +1127,7 @@ mod tests {
                 unpack_finished: false,
                 ask_where_to_save: true,
                 sort_by_type: false,
+                remembered: Default::default(),
             }),
             "Folder: /dl\nConnections: 8\nSpeed cap per download: unlimited\nShow AI downloads: on\nAsk where to save browser downloads: on\nSort by file type: off"
         );

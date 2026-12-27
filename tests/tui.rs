@@ -638,6 +638,7 @@ async fn plain_mode_says_how_to_choose_when_a_video_waits_for_a_quality() {
             choice_id: "720-mp4".to_string(),
             destination: None,
             filename: None,
+            remember: false,
         })
         .await
         .unwrap();
