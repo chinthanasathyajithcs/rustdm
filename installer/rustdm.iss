@@ -64,7 +64,6 @@ ChangesEnvironment=yes
 [Tasks]
 Name: "startmenu"; Description: "Create a Start menu shortcut"; GroupDescription: "Shortcuts:"
 Name: "desktop"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"
-Name: "path"; Description: "Make the rdm command available in PowerShell and Command Prompt"; GroupDescription: "Command line:"
 Name: "autostart"; Description: "Start rustdm automatically when you sign in to Windows"; GroupDescription: "Startup:"
 Name: "startnow"; Description: "Start rustdm in the background after installation"; GroupDescription: "Startup:"
 
@@ -248,7 +247,7 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
-    SetOnPath(WizardIsTaskSelected('path'));
+    SetOnPath(True);
 end;
 
 // Before files are replaced.
