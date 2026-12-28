@@ -4,9 +4,11 @@
 use crate::daemon::folder_check;
 use crate::dirs::default_downloads_dir;
 use crate::engine::{DEFAULT_CONNECTIONS, MAX_CONNECTIONS};
+use crate::file_type::FileType;
 use crate::ipc::protocol::{
     DownloadDefaults, RpcError, SavedDefaults, SetDefaultsParams, CODE_INVALID_PARAMS,
 };
+use std::path::Path;
 
 /// An invalid-params error whose message starts with the field at fault, so a
 /// client can show it under that field.
@@ -27,6 +29,7 @@ pub fn resolve(saved: &SavedDefaults) -> DownloadDefaults {
         sort_by_type: saved.sort_by_type.unwrap_or(false),
         keep_awake: saved.keep_awake.unwrap_or(true),
         unpack_finished: saved.unpack_finished.unwrap_or(false),
+        remembered: saved.remembered.clone(),
     }
 }
 
@@ -61,6 +64,7 @@ pub fn updated(
         sort_by_type: params.sort_by_type.or(saved.sort_by_type),
         keep_awake: params.keep_awake.or(saved.keep_awake),
         unpack_finished: params.unpack_finished.or(saved.unpack_finished),
+        remembered: saved.remembered.clone(),
     })
 }
 
@@ -75,9 +79,52 @@ pub fn check_folder(params: &SetDefaultsParams) -> Result<(), RpcError> {
     }
 }
 
+/// `saved` with `folder` remembered for files of type `kind`. The usual folder
+/// is not kept but forgotten, so that a change of it in Settings still counts.
+pub fn remembering(saved: &SavedDefaults, kind: FileType, folder: &Path) -> SavedDefaults {
+    let mut remembered = saved.remembered.clone();
+    if folder == resolve(saved).usual_folder(kind) {
+        remembered.remove(&kind);
+    } else {
+        remembered.insert(kind, folder.to_path_buf());
+    }
+    SavedDefaults {
+        remembered,
+        ..saved.clone()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_is_remembered_for_its_type_and_the_usual_one_forgets_it() {
+        let saved = SavedDefaults {
+            folder: Some("/dl".into()),
+            ..Default::default()
+        };
+        let image = remembering(&saved, FileType::Image, Path::new("/pics"));
+        let both = remembering(&image, FileType::Video, Path::new("/films"));
+        assert_eq!(both.remembered[&FileType::Image], Path::new("/pics"));
+        assert_eq!(both.remembered[&FileType::Video], Path::new("/films"));
+
+        let forgotten = remembering(&both, FileType::Image, Path::new("/dl"));
+        assert_eq!(forgotten.remembered.get(&FileType::Image), None);
+        assert_eq!(forgotten.remembered.len(), 1);
+    }
+
+    #[test]
+    fn another_setting_keeps_the_remembered_folders() {
+        let saved = remembering(
+            &SavedDefaults::default(),
+            FileType::Image,
+            Path::new("/pics"),
+        );
+        let changed = updated(&saved, ask_me(Some(true)), any_speed).unwrap();
+        assert_eq!(changed.remembered, saved.remembered);
+        assert_eq!(resolve(&changed).remembered, saved.remembered);
+    }
 
     fn any_speed(_: u64) -> Result<(), RpcError> {
         Ok(())

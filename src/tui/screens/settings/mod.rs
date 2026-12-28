@@ -725,7 +725,7 @@ fn render_field_block(
             SettingsField::AskBeforeAiDownloads => "every AI download waits for your OK",
             SettingsField::AiSlowsAnyDownload => "only the speed, never pause or cancel",
             SettingsField::AskWhereToSave => "browser downloads wait for you to pick a folder",
-            SettingsField::SortByType => "Video, Music, Documents, Compressed, Programs",
+            SettingsField::SortByType => "into Images, Video, Music and other folders",
             SettingsField::UnpackFinished => "archives, into a new folder beside them",
             SettingsField::KeepAwake => "for downloads running or due in 12 hours",
             _ => "opens rustdm when an AI app adds a download",

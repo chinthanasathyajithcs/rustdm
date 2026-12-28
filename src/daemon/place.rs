@@ -3,80 +3,62 @@
 //! folder for each file type when "Sort by file type" is on.
 
 use super::core::{check_download_folder, check_file_name, validate_speed, DaemonCore};
+use super::defaults;
+use super::task::TaskRecord;
 use crate::engine::MAX_CONNECTIONS;
+use crate::file_type::FileType;
 use crate::ipc::protocol::{
     AddDownloadParams, AddedBy, DownloadDefaults, DownloadStatus, DownloadSummary, PlaceParams,
     RpcError, WaitReason,
 };
+use crate::video::{parse_quality, Quality};
 use std::path::{Path, PathBuf};
 
-/// The type folders, each with the endings of the files that go in it.
-const TYPE_FOLDERS: [(&str, &[&str]); 5] = [
-    (
-        "Video",
-        &[
-            "mp4", "mkv", "webm", "avi", "mov", "m4v", "wmv", "flv", "ts",
-        ],
-    ),
-    (
-        "Music",
-        &["mp3", "flac", "wav", "m4a", "aac", "ogg", "opus", "wma"],
-    ),
-    (
-        "Documents",
-        &[
-            "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "epub", "odt", "ods", "csv",
-            "rtf",
-        ],
-    ),
-    (
-        "Compressed",
-        &["zip", "rar", "7z", "tar", "gz", "xz", "bz2", "zst", "tgz"],
-    ),
-    (
-        "Programs",
-        &[
-            "exe", "msi", "msix", "appx", "apk", "dmg", "deb", "rpm", "iso", "img",
-        ],
-    ),
-];
-
-/// The type folder for a file name or a link's last part, if its ending is
-/// one rustdm sorts.
-pub fn type_folder(filename: Option<&str>, url: &str) -> Option<&'static str> {
-    let from_link = url::Url::parse(url)
-        .ok()
-        .and_then(|u| u.path_segments()?.next_back().map(str::to_string));
-    let name = filename.map(str::to_string).or(from_link)?;
-    let ending = Path::new(&name).extension()?.to_str()?.to_ascii_lowercase();
-    TYPE_FOLDERS
-        .iter()
-        .find(|(_, endings)| endings.contains(&ending.as_str()))
-        .map(|(folder, _)| *folder)
+/// The type of the file a client asks for, from its name or the link's last
+/// part. A video page has no ending to go by, only the quality.
+pub fn type_of(params: &AddDownloadParams) -> FileType {
+    if is_video(params) {
+        if params.quality.as_deref().map(parse_quality) == Some(Ok(Quality::Audio)) {
+            return FileType::Music;
+        }
+        return FileType::of_choice(params.choice_id.as_deref().unwrap_or_default());
+    }
+    let from_link = || {
+        let link = url::Url::parse(&params.url).ok()?;
+        link.path_segments()?.next_back().map(str::to_string)
+    };
+    let name = params.filename.clone().or_else(from_link);
+    FileType::of_name(&name.unwrap_or_default())
 }
 
-/// The folder a new download goes into: the one it asks for, else the
-/// download folder, inside its type folder when sorting is on.
+/// The folder a new download goes into: the one it asks for, else the one the
+/// user had remembered for its type (for a browser's download only), else the
+/// usual one.
 pub fn folder_for(params: &AddDownloadParams, defaults: &DownloadDefaults) -> PathBuf {
     if let Some(asked) = &params.destination {
         return asked.clone();
     }
-    match type_folder(params.filename.as_deref(), &params.url) {
-        Some(kind) if defaults.sort_by_type => defaults.folder.join(kind),
-        _ => defaults.folder.clone(),
+    let kind = type_of(params);
+    match params.added_by {
+        Some(AddedBy::Browser) => defaults.offered_folder(kind),
+        _ => defaults.usual_folder(kind),
     }
 }
 
-/// A plain file from the browser waits for the user to pick its folder when
-/// "Ask where to save" is on. A video goes on to its quality list: the
-/// browser sends one with a page title, a picked quality, or a stream link.
-pub fn browser_wait(params: &AddDownloadParams, defaults: &DownloadDefaults) -> Option<WaitReason> {
-    let video = params.choice_id.is_some()
+/// The browser sends a video with a page title, a picked quality, or a stream
+/// link.
+fn is_video(params: &AddDownloadParams) -> bool {
+    params.choice_id.is_some()
         || params.quality.is_some()
         || params.page == Some(true)
         || params.context.as_ref().is_some_and(|c| c.title.is_some())
-        || is_stream_link(&params.url);
-    let plain_file = !video && params.destination.is_none();
+        || is_stream_link(&params.url)
+}
+
+/// A plain file from the browser waits for the user to pick its folder when
+/// "Ask where to save" is on. A video goes on to its quality list.
+pub fn browser_wait(params: &AddDownloadParams, defaults: &DownloadDefaults) -> Option<WaitReason> {
+    let plain_file = !is_video(params) && params.destination.is_none();
     (params.added_by == Some(AddedBy::Browser) && defaults.ask_where_to_save && plain_file)
         .then_some(WaitReason::ChooseFolder)
 }
@@ -103,17 +85,15 @@ impl DaemonCore {
         // It touches the disk, so before any lock.
         check_download_folder(&p.folder)?;
         let task_lock = self.get_task(&p.id)?;
-        {
+        let kind = {
             let mut task = task_lock.lock().unwrap();
-            let waits_for_folder = task.status == DownloadStatus::Waiting
-                && task.wait_reason == Some(WaitReason::ChooseFolder);
-            if !waits_for_folder {
+            if !waits_for_folder(&task) {
                 return Err(RpcError::invalid_params(format!(
                     "{} is not waiting for a folder",
                     p.id
                 )));
             }
-            task.directory = p.folder;
+            task.directory = p.folder.clone();
             if let Some(name) = p.filename {
                 task.requested_name = Some(name.clone());
                 task.filename = name;
@@ -126,12 +106,33 @@ impl DaemonCore {
             }
             task.wait_reason = None;
             task.requeue();
+            FileType::of_name(&task.filename)
+        };
+        if p.remember {
+            self.remember_folder(kind, &p.folder);
         }
         self.persist();
         self.schedule();
         let summary = task_lock.lock().unwrap().to_summary();
         Ok(summary)
     }
+
+    /// Remember `folder` for files of type `kind`, and offer it for those that
+    /// already wait for their folder. The caller saves the state.
+    pub(super) fn remember_folder(&self, kind: FileType, folder: &Path) {
+        let mut state = self.state.lock().unwrap();
+        state.defaults = defaults::remembering(&state.defaults, kind, folder);
+        for task in state.in_order() {
+            let mut task = task.lock().unwrap();
+            if waits_for_folder(&task) && FileType::of_name(&task.filename) == kind {
+                task.directory = folder.to_path_buf();
+            }
+        }
+    }
+}
+
+fn waits_for_folder(task: &TaskRecord) -> bool {
+    task.status == DownloadStatus::Waiting && task.wait_reason == Some(WaitReason::ChooseFolder)
 }
 
 #[cfg(test)]
@@ -150,6 +151,7 @@ mod tests {
             unpack_finished: false,
             ask_where_to_save: ask,
             sort_by_type: sort,
+            remembered: Default::default(),
         }
     }
 
@@ -161,21 +163,67 @@ mod tests {
     }
 
     #[test]
-    fn files_sort_by_their_ending_from_the_name_or_the_link() {
+    fn the_type_comes_from_the_name_or_the_link() {
+        let named = |name: &str, url: &str| {
+            type_of(&AddDownloadParams {
+                filename: Some(name.into()),
+                ..add(url)
+            })
+        };
+        assert_eq!(type_of(&add("https://x.org/a/movie.MKV")), FileType::Video);
         assert_eq!(
-            type_folder(None, "https://x.org/a/movie.MKV"),
-            Some("Video")
+            type_of(&add("https://x.org/setup.exe?v=2")),
+            FileType::Program
         );
+        assert_eq!(type_of(&add("https://x.org/page")), FileType::Other);
+        assert_eq!(named("song.mp3", "https://x.org/get?id=1"), FileType::Music);
+        assert_eq!(named("notes.xyz", "https://x.org/a.zip"), FileType::Other);
+    }
+
+    #[test]
+    fn a_video_page_is_a_video_and_its_sound_alone_is_music() {
+        let page = add("https://video.example/watch?v=1");
+        let choice = |id: &str| AddDownloadParams {
+            choice_id: Some(id.into()),
+            ..page.clone()
+        };
+        assert_eq!(type_of(&choice("1080p-mp4")), FileType::Video);
+        assert_eq!(type_of(&choice("audio-webm")), FileType::Music);
+        let quality = |text: &str| AddDownloadParams {
+            quality: Some(text.into()),
+            ..page.clone()
+        };
+        assert_eq!(type_of(&quality("best")), FileType::Video);
+        assert_eq!(type_of(&quality("audio")), FileType::Music);
+    }
+
+    #[test]
+    fn a_remembered_folder_is_for_the_browsers_downloads_of_that_type() {
+        let pics = tempfile::tempdir().unwrap();
+        let gone = pics.path().join("unplugged");
+        let remembering = DownloadDefaults {
+            remembered: [
+                (FileType::Image, pics.path().to_path_buf()),
+                (FileType::Program, gone),
+            ]
+            .into(),
+            ..defaults(false, true)
+        };
+        let from = |by: Option<AddedBy>, url: &str| AddDownloadParams {
+            added_by: by,
+            ..add(url)
+        };
+        let browser = |url: &str| folder_for(&from(Some(AddedBy::Browser), url), &remembering);
+        assert_eq!(browser("https://x.org/a.jpg"), pics.path());
+        assert_eq!(browser("https://x.org/a.png"), pics.path());
+        assert_eq!(browser("https://x.org/a.zip"), PathBuf::from("/dl"));
         assert_eq!(
-            type_folder(Some("song.mp3"), "https://x.org/get?id=1"),
-            Some("Music")
+            browser("https://x.org/setup.exe"),
+            PathBuf::from("/dl"),
+            "a folder that is gone is not offered"
         );
-        assert_eq!(
-            type_folder(None, "https://x.org/setup.exe?v=2"),
-            Some("Programs")
-        );
-        assert_eq!(type_folder(None, "https://x.org/page"), None);
-        assert_eq!(type_folder(Some("notes.xyz"), "https://x.org/a.zip"), None);
+        let ai = from(Some(AddedBy::Ai), "https://x.org/a.jpg");
+        assert_eq!(folder_for(&ai, &remembering), PathBuf::from("/dl"));
     }
 
     #[test]

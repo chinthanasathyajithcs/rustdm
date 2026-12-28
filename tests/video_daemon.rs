@@ -6,6 +6,7 @@ use rustdm::daemon::task::MAX_AUTO_RETRIES;
 use rustdm::daemon::DaemonCore;
 use rustdm::engine::build_client;
 use rustdm::error::web_page_with_cookies_message;
+use rustdm::file_type::FileType;
 use rustdm::ipc::protocol::{
     AddDownloadParams, CancelDownloadParams, ChooseQualityParams, DownloadStatus, DownloadSummary,
     RpcId, RpcRequest, CODE_INVALID_PARAMS, CODE_INVALID_PATH,
@@ -778,6 +779,7 @@ fn choose(id: &str, choice_id: &str) -> ChooseQualityParams {
         choice_id: choice_id.to_string(),
         destination: None,
         filename: None,
+        remember: false,
     }
 }
 
@@ -893,6 +895,23 @@ async fn choose_refuses_an_unknown_quality() {
         s.core.get_status(&waiting.id).unwrap().status,
         DownloadStatus::Choosing
     );
+}
+
+#[tokio::test]
+async fn a_folder_remembered_for_videos_is_offered_for_the_next_one() {
+    let s = setup().await;
+    let films = s.folder.path().join("films");
+    std::fs::create_dir(&films).unwrap();
+    let waiting = choosing(&s, "/watch").await;
+    let mut picked = choose(&waiting.id, "720-mp4");
+    picked.destination = Some(films.clone());
+    picked.remember = true;
+
+    s.core.choose_quality(picked).unwrap();
+
+    let defaults = s.core.get_defaults();
+    assert_eq!(defaults.offered_folder(FileType::Video), films);
+    assert_eq!(defaults.offered_folder(FileType::Music), defaults.folder);
 }
 
 #[tokio::test]

@@ -2,8 +2,12 @@
 //! where it goes (typed, or picked with Browse), its name, and Start, Later
 //! or Cancel. Start closes it; the download goes on in the list.
 
-use super::{dialog_area, draw_box, put, render_buttons, DialogResult, DialogTarget};
+use super::{
+    dialog_area, draw_box, draw_tick, put, remember_text, render_buttons, tick_text, DialogResult,
+    DialogTarget,
+};
 use crate::dirs::{full_folder, home_dir};
+use crate::file_type::FileType;
 use crate::ipc::protocol::{DownloadSummary, PlaceParams};
 use crate::tui::action::Action;
 use crate::tui::console_text::shown;
@@ -26,24 +30,31 @@ pub const BROWSE_KEY: KeyCode = KeyCode::F(4);
 const CANCEL_KEY: KeyCode = KeyCode::F(8);
 const BROWSE_LABEL: &str = "[ Browse… ]";
 const DIALOG_WIDTH: u16 = 76;
-/// Borders, message, name, size, gap, two rows per field, the tick and its
-/// hint, a gap and the buttons.
-const DIALOG_HEIGHT: u16 = 2 + 12;
+/// Borders, message, name, size, gap, two rows per field, the two ticks and
+/// their hint, a gap and the buttons.
+const DIALOG_HEIGHT: u16 = 2 + 13;
 const LABEL_WIDTH: u16 = 9;
 const ROW_FOLDER: u16 = 4;
 const ROW_NAME: u16 = 6;
-const ROW_TICK: u16 = 8;
-const ROW_BUTTONS: u16 = 11;
+const ROW_REMEMBER: u16 = 8;
+const ROW_STOP_ASKING: u16 = 9;
+const ROW_BUTTONS: u16 = 12;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SaveField {
     Folder,
     Name,
+    Remember,
     StopAsking,
 }
 
 impl SaveField {
-    const ALL: [SaveField; 3] = [SaveField::Folder, SaveField::Name, SaveField::StopAsking];
+    const ALL: [SaveField; 4] = [
+        SaveField::Folder,
+        SaveField::Name,
+        SaveField::Remember,
+        SaveField::StopAsking,
+    ];
 }
 
 #[derive(Clone, Debug)]
@@ -54,6 +65,8 @@ pub struct SaveDialog {
     about: String,
     folder: TextField,
     file_name: TextField,
+    /// Offer this folder for the next files of the same type too.
+    remember: bool,
     stop_asking: bool,
     focus: SaveField,
     folder_error: Option<String>,
@@ -89,6 +102,7 @@ impl SaveDialog {
             about: about(d),
             folder: TextField::new(&d.destination.display().to_string()),
             file_name: TextField::new(&d.filename),
+            remember: true,
             stop_asking: false,
             focus: SaveField::Folder,
             folder_error: None,
@@ -144,7 +158,7 @@ impl SaveDialog {
                 match self.focus {
                     SaveField::Folder => self.folder.paste(text),
                     SaveField::Name => self.file_name.paste(text),
-                    SaveField::StopAsking => {}
+                    SaveField::Remember | SaveField::StopAsking => {}
                 }
                 DialogResult::Used
             }
@@ -155,13 +169,9 @@ impl SaveDialog {
     pub fn click(&mut self, target: DialogTarget) -> DialogResult {
         match target {
             DialogTarget::Field(i) => {
-                match SaveField::ALL.get(i) {
-                    Some(SaveField::StopAsking) => {
-                        self.focus = SaveField::StopAsking;
-                        self.stop_asking = !self.stop_asking;
-                    }
-                    Some(field) => self.focus = *field,
-                    None => {}
+                if let Some(field) = SaveField::ALL.get(i) {
+                    self.focus = *field;
+                    self.turn_tick();
                 }
                 DialogResult::Used
             }
@@ -184,18 +194,26 @@ impl SaveDialog {
             KeyCode::Char('x') if ctrl => return self.cancel(),
             KeyCode::Tab | KeyCode::Down => self.move_focus(1),
             KeyCode::BackTab | KeyCode::Up => self.move_focus(SaveField::ALL.len() - 1),
-            KeyCode::Char(' ') if self.focus == SaveField::StopAsking => {
-                self.stop_asking = !self.stop_asking;
-            }
+            KeyCode::Char(' ') if self.turn_tick() => {}
             _ => {
                 match self.focus {
                     SaveField::Folder => self.folder.handle_key(key),
                     SaveField::Name => self.file_name.handle_key(key),
-                    SaveField::StopAsking => false,
+                    SaveField::Remember | SaveField::StopAsking => false,
                 };
             }
         }
         DialogResult::Used
+    }
+
+    /// Tick or untick the line the cursor is on; false when it is a field.
+    fn turn_tick(&mut self) -> bool {
+        match self.focus {
+            SaveField::Remember => self.remember = !self.remember,
+            SaveField::StopAsking => self.stop_asking = !self.stop_asking,
+            SaveField::Folder | SaveField::Name => return false,
+        }
+        true
     }
 
     fn move_focus(&mut self, step: usize) {
@@ -248,6 +266,7 @@ impl SaveDialog {
                 id: self.id.clone(),
                 folder,
                 filename: Some(name.to_string()),
+                remember: self.remember,
                 ..PlaceParams::default()
             },
             stop_asking: self.stop_asking,
@@ -316,31 +335,33 @@ impl SaveDialog {
         }
         self.under(frame, inner, ROW_NAME + 1, self.name_error.as_deref(), "");
 
-        let tick = if self.stop_asking { "[x]" } else { "[ ]" };
-        let style = if self.focus == SaveField::StopAsking && !self.pending {
-            theme::FIELD_FOCUSED
-        } else {
-            theme::ACCENT
-        };
-        let text = format!("{tick} Don't ask again: start browser downloads right away");
-        put(
-            frame,
-            inner,
-            ROW_TICK,
-            Line::from(Span::styled(text.clone(), style)),
-        );
-        if ROW_TICK < inner.height {
-            let width = (text.chars().count() as u16).min(inner.width);
-            hits.push((
-                Rect::new(inner.x, inner.y + ROW_TICK, width, 1),
-                DialogTarget::Field(2),
-            ));
+        let kind = FileType::of_name(self.file_name.text().trim());
+        let ticks = [
+            (
+                ROW_REMEMBER,
+                SaveField::Remember,
+                tick_text(self.remember, &remember_text(kind)),
+            ),
+            (
+                ROW_STOP_ASKING,
+                SaveField::StopAsking,
+                tick_text(
+                    self.stop_asking,
+                    "Don't ask again: start browser downloads right away",
+                ),
+            ),
+        ];
+        for (at, (row, field, text)) in (2..).zip(ticks) {
+            let focused = self.focus == field && !self.pending;
+            if let Some(rect) = draw_tick(frame, inner, row, &text, focused) {
+                hits.push((rect, DialogTarget::Field(at)));
+            }
         }
         let hint = "    Space ticks it · Settings can turn asking back on";
         put(
             frame,
             inner,
-            ROW_TICK + 1,
+            ROW_STOP_ASKING + 1,
             Line::from(Span::styled(hint, theme::DIM)),
         );
 
@@ -482,6 +503,25 @@ mod tests {
     }
 
     #[test]
+    fn the_folder_is_remembered_unless_unticked() {
+        let remember_of = |d: &mut SaveDialog| match d.handle_event(&key(KeyCode::Enter)) {
+            DialogResult::Submit(Action::Place { params, .. }) => params.remember,
+            other => panic!("{other:?}"),
+        };
+        assert!(remember_of(&mut SaveDialog::new(&waiting())));
+
+        let mut by_key = SaveDialog::new(&waiting());
+        by_key.handle_event(&key(KeyCode::Tab));
+        by_key.handle_event(&key(KeyCode::Tab));
+        by_key.handle_event(&key(KeyCode::Char(' ')));
+        assert!(!remember_of(&mut by_key));
+
+        let mut by_click = SaveDialog::new(&waiting());
+        by_click.click(DialogTarget::Field(2));
+        assert!(!remember_of(&mut by_click));
+    }
+
+    #[test]
     fn browse_asks_for_the_picker_and_takes_its_answer() {
         let mut d = SaveDialog::new(&waiting());
         assert_eq!(
@@ -536,7 +576,8 @@ mod tests {
             "6.0 GiB · releases.example",
             "Save to",
             "[ Browse… ]",
-            "Don't ask again",
+            "[x] Remember this folder for this file type: Program",
+            "[ ] Don't ask again",
             "[ Enter Start ]",
             "[ Esc Later ]",
             "[ Ctrl+X Cancel ]",
@@ -546,6 +587,8 @@ mod tests {
         assert!(hits
             .iter()
             .any(|(_, t)| *t == DialogTarget::Key(BROWSE_KEY)));
-        assert!(hits.iter().any(|(_, t)| *t == DialogTarget::Field(2)));
+        for tick in [2, 3] {
+            assert!(hits.iter().any(|(_, t)| *t == DialogTarget::Field(tick)));
+        }
     }
 }

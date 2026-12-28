@@ -257,6 +257,7 @@ async fn two_streams_download_one_after_the_other_in_capped_requests() {
             choice_id: "1080-mp4".to_string(),
             destination: None,
             filename: None,
+            remember: false,
         })
         .unwrap();
     assert_eq!(chosen.status, DownloadStatus::Queued);

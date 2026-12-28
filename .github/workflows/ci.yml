@@ -91,7 +91,7 @@ jobs:
           $command = (Get-Content "$app\ai-apps\mcp.json" -Raw | ConvertFrom-Json).mcpServers.rustdm.command
           if ($command -ne "$app\rdm.exe") { throw "mcp.json runs $command" }
 
-      # `rdm` works in a terminal, and the rest of the PATH stays as it was.
+      # `rdm` works in a terminal without any option, and the rest of the PATH stays as it was.
       - name: Install, move and remove rustdm
         if: matrix.os == 'windows-latest'
         shell: pwsh
@@ -107,7 +107,7 @@ jobs:
           $mine = '%USERPROFILE%\my tools;C:\other'
           Set-ItemProperty HKCU:\Environment Path $mine -Type ExpandString
           foreach ($time in 1, 2) {
-            Run $setup.FullName @('/CURRENTUSER', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/TASKS="path"', "/DIR=$app")
+            Run $setup.FullName @('/CURRENTUSER', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/TASKS=""', "/DIR=$app")
             if ((UserPath) -ne "$mine;$app") { throw "after setup ${time}: $(UserPath)" }
           }
           $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User')

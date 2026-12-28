@@ -1,8 +1,12 @@
 //! The quality list: the qualities a video page offers, with the folder and
 //! file name the video will be saved under.
 
-use super::{dialog_area, draw_box, put, render_buttons, DialogResult, DialogTarget};
+use super::{
+    dialog_area, draw_box, draw_tick, put, remember_text, render_buttons, tick_text, DialogResult,
+    DialogTarget,
+};
 use crate::dirs::{full_folder, home_dir};
+use crate::file_type::FileType;
 use crate::ipc::protocol::{ChooseQualityParams, DownloadDefaults, DownloadSummary};
 use crate::tui::action::Action;
 use crate::tui::console_text::shown;
@@ -19,10 +23,13 @@ use ratatui::Frame;
 use std::path::Path;
 
 const NO_NAME: &str = "Enter a file name";
+/// What a quality can give: a video, or its sound only.
+const VIDEO_TYPES: [FileType; 2] = [FileType::Video, FileType::Music];
 const DIALOG_WIDTH: u16 = 76;
 const LABEL_WIDTH: u16 = 8;
-/// Rows that are not quality rows: the title, Folder, Name, the message and the buttons.
-const FIXED_ROWS: u16 = 5;
+/// Rows that are not quality rows: the title, Folder, Name, the tick, the message
+/// and the buttons.
+const FIXED_ROWS: u16 = 6;
 /// A row this tall or taller is marked "(4K)".
 const FOUR_K_HEIGHT: u32 = 2160;
 /// "WebM", the longest container name.
@@ -34,10 +41,16 @@ pub enum QualityFocus {
     List,
     Folder,
     Name,
+    Remember,
 }
 
 impl QualityFocus {
-    const ALL: [QualityFocus; 3] = [QualityFocus::List, QualityFocus::Folder, QualityFocus::Name];
+    const ALL: [QualityFocus; 4] = [
+        QualityFocus::List,
+        QualityFocus::Folder,
+        QualityFocus::Name,
+        QualityFocus::Remember,
+    ];
 
     fn shifted(self, step: usize) -> Self {
         let at = Self::ALL.iter().position(|f| *f == self).unwrap_or(0);
@@ -55,7 +68,12 @@ pub struct QualityDialog {
     focus: QualityFocus,
     folder: TextField,
     name: TextField,
-    /// What the fields held when the dialog opened; only a change is sent.
+    /// Offer this folder for the next videos, or music, too.
+    remember: bool,
+    /// The folders offered for a video and for its sound only, when the user
+    /// gave this download none of its own.
+    offered: Option<[String; 2]>,
+    /// What the download itself holds; only a change is sent.
     start_folder: String,
     start_name: String,
     error: Option<String>,
@@ -81,7 +99,16 @@ impl QualityDialog {
         let name = Path::new(&summary.filename)
             .file_stem()
             .map_or_else(|| summary.filename.clone(), |s| s.to_string_lossy().into());
-        Some(Self {
+        let offered = defaults
+            .filter(|d| {
+                let own = &summary.destination;
+                own.as_os_str().is_empty()
+                    || VIDEO_TYPES
+                        .iter()
+                        .any(|k| *own == d.usual_folder(*k) || *own == d.offered_folder(*k))
+            })
+            .map(|d| VIDEO_TYPES.map(|kind| d.offered_folder(kind).display().to_string()));
+        let mut dialog = Self {
             id: summary.id.clone(),
             title: video.title.clone(),
             duration_secs: video.duration_secs,
@@ -92,9 +119,38 @@ impl QualityDialog {
             name: TextField::new(&name),
             start_folder: folder,
             start_name: name,
+            remember: true,
+            offered,
             error: None,
             pending: false,
-        })
+        };
+        dialog.offer_folder();
+        Some(dialog)
+    }
+
+    /// The type of file the highlighted quality gives.
+    fn kind(&self) -> FileType {
+        FileType::of_choice(&self.highlighted().id)
+    }
+
+    /// Put the folder offered for the highlighted quality in the field, unless
+    /// the user has typed another one.
+    fn offer_folder(&mut self) {
+        let Some(offered) = &self.offered else {
+            return;
+        };
+        let at = VIDEO_TYPES.iter().position(|k| *k == self.kind());
+        let shown = self.folder.text();
+        let untouched = shown == self.start_folder || offered.iter().any(|f| f == shown);
+        if let Some(folder) = at.map(|i| &offered[i]).filter(|f| untouched && *f != shown) {
+            self.folder = TextField::new(folder);
+        }
+    }
+
+    /// Highlight the quality at this position.
+    fn highlight(&mut self, at: usize) {
+        self.cursor = at.min(self.choices.len() - 1);
+        self.offer_folder();
     }
 
     pub fn id(&self) -> &str {
@@ -140,7 +196,7 @@ impl QualityDialog {
             }
             Event::Paste(text) if !self.pending => {
                 match self.focus {
-                    QualityFocus::List => {}
+                    QualityFocus::List | QualityFocus::Remember => {}
                     QualityFocus::Folder => self.folder.paste(text),
                     QualityFocus::Name => self.name.paste(text),
                 }
@@ -157,7 +213,7 @@ impl QualityDialog {
             }
             _ if self.pending => DialogResult::Used,
             DialogTarget::Row(i) if i < self.choices.len() => {
-                self.cursor = i;
+                self.highlight(i);
                 self.focus = QualityFocus::List;
                 DialogResult::Used
             }
@@ -169,6 +225,11 @@ impl QualityDialog {
                 self.focus = QualityFocus::Name;
                 DialogResult::Used
             }
+            DialogTarget::Field(2) => {
+                self.focus = QualityFocus::Remember;
+                self.remember = !self.remember;
+                DialogResult::Used
+            }
             _ => DialogResult::Used,
         }
     }
@@ -178,15 +239,18 @@ impl QualityDialog {
         match key.code {
             KeyCode::Esc => return DialogResult::Close,
             KeyCode::Enter => return self.submit(),
-            KeyCode::Up => self.cursor = self.cursor.saturating_sub(1),
-            KeyCode::Down => self.cursor = (self.cursor + 1).min(last),
+            KeyCode::Up => self.highlight(self.cursor.saturating_sub(1)),
+            KeyCode::Down => self.highlight(self.cursor + 1),
             KeyCode::Tab => self.focus = self.focus.shifted(1),
             KeyCode::BackTab => self.focus = self.focus.shifted(QualityFocus::ALL.len() - 1),
-            KeyCode::Home if self.focus == QualityFocus::List => self.cursor = 0,
-            KeyCode::End if self.focus == QualityFocus::List => self.cursor = last,
+            KeyCode::Home if self.focus == QualityFocus::List => self.highlight(0),
+            KeyCode::End if self.focus == QualityFocus::List => self.highlight(last),
+            KeyCode::Char(' ') if self.focus == QualityFocus::Remember => {
+                self.remember = !self.remember;
+            }
             _ => {
                 match self.focus {
-                    QualityFocus::List => false,
+                    QualityFocus::List | QualityFocus::Remember => false,
                     QualityFocus::Folder => self.folder.handle_key(key),
                     QualityFocus::Name => self.name.handle_key(key),
                 };
@@ -214,7 +278,9 @@ impl QualityDialog {
     /// included only when the user changed them.
     fn params(&self) -> Result<ChooseQualityParams, (QualityFocus, String)> {
         let folder = self.folder.text().trim();
-        let destination = if folder == self.start_folder {
+        // rustdm picks the folder again for sound only, so that is always said.
+        let unchanged = folder == self.start_folder && self.kind() == FileType::Video;
+        let destination = if unchanged {
             None
         } else {
             let home = home_dir();
@@ -231,6 +297,7 @@ impl QualityDialog {
             choice_id: self.highlighted().id.clone(),
             destination,
             filename: (name != self.start_name).then(|| name.to_string()),
+            remember: self.remember,
         })
     }
 
@@ -274,6 +341,11 @@ impl QualityDialog {
                 hits.push((rect, DialogTarget::Field(i)));
             }
         }
+        let text = tick_text(self.remember, &remember_text(self.kind()));
+        let focused = self.focus == QualityFocus::Remember && !self.pending;
+        if let Some(rect) = draw_tick(frame, inner, folder_row + 2, &text, focused) {
+            hits.push((rect, DialogTarget::Field(2)));
+        }
         let message = match (&self.error, self.pending) {
             (Some(err), _) => Span::styled(shown(err).into_owned(), theme::ERROR),
             (None, true) => Span::styled("Starting…", theme::MUTED),
@@ -281,11 +353,11 @@ impl QualityDialog {
                 Span::styled("Up and Down choose · Tab moves to the fields", theme::DIM)
             }
         };
-        put(frame, inner, folder_row + 2, Line::from(message));
+        put(frame, inner, folder_row + 3, Line::from(message));
         hits.extend(render_buttons(
             frame,
             inner,
-            folder_row + 3,
+            folder_row + 4,
             inner.x,
             &[
                 ("[ Enter Download ]", KeyCode::Enter, theme::BUTTON_ADD),
@@ -415,6 +487,103 @@ pub fn row_text(choice: &VideoChoice, label_width: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Settings whose download folder is `usual`, with a folder remembered for
+    /// videos and one for music, and a video that waits in `usual`.
+    fn with_remembered(folders: &tempfile::TempDir) -> (DownloadDefaults, DownloadSummary) {
+        let at = |name: &str| folders.path().join(name);
+        for name in ["usual", "films", "songs"] {
+            std::fs::create_dir(at(name)).unwrap();
+        }
+        let saved = crate::ipc::protocol::SavedDefaults {
+            folder: Some(at("usual")),
+            remembered: [
+                (FileType::Video, at("films")),
+                (FileType::Music, at("songs")),
+            ]
+            .into(),
+            ..Default::default()
+        };
+        let waiting = DownloadSummary {
+            destination: at("usual"),
+            ..choosing_summary("dl_1")
+        };
+        (crate::daemon::defaults::resolve(&saved), waiting)
+    }
+
+    fn sent(dialog: &mut QualityDialog) -> ChooseQualityParams {
+        match dialog.handle_event(&key(KeyCode::Enter)) {
+            DialogResult::Submit(Action::ChooseQuality(params)) => params,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_remembered_folder_follows_the_quality() {
+        let folders = tempfile::tempdir().unwrap();
+        let (defaults, waiting) = with_remembered(&folders);
+        let mut dialog = QualityDialog::new(&waiting, Some(&defaults)).unwrap();
+        let shown = |d: &QualityDialog| PathBuf::from(d.folder_text());
+        assert_eq!(shown(&dialog), folders.path().join("films"));
+
+        dialog.handle_event(&key(KeyCode::End));
+        assert_eq!(dialog.kind(), FileType::Music);
+        assert_eq!(shown(&dialog), folders.path().join("songs"));
+        dialog.handle_event(&key(KeyCode::Home));
+        assert_eq!(shown(&dialog), folders.path().join("films"));
+
+        let params = sent(&mut dialog);
+        assert_eq!(params.destination, Some(folders.path().join("films")));
+        assert!(params.remember);
+    }
+
+    #[test]
+    fn a_folder_of_its_own_stays_whatever_is_remembered() {
+        let folders = tempfile::tempdir().unwrap();
+        let (defaults, waiting) = with_remembered(&folders);
+        // Typed in the Add box, before the qualities were known.
+        let own = DownloadSummary {
+            destination: folders.path().join("mine"),
+            ..waiting.clone()
+        };
+        let mut dialog = QualityDialog::new(&own, Some(&defaults)).unwrap();
+        dialog.handle_event(&key(KeyCode::End));
+        assert_eq!(dialog.folder_text(), own.destination.display().to_string());
+
+        // Typed here.
+        let mut dialog = QualityDialog::new(&waiting, Some(&defaults)).unwrap();
+        dialog.handle_event(&key(KeyCode::Tab));
+        dialog.handle_event(&Event::Paste("-other".into()));
+        let typed = dialog.folder_text().to_string();
+        dialog.handle_event(&key(KeyCode::Down));
+        dialog.click(DialogTarget::Row(0));
+        assert_eq!(dialog.folder_text(), typed);
+    }
+
+    #[test]
+    fn the_tick_names_the_type_and_can_be_cleared() {
+        let mut dialog = QualityDialog::new(&choosing_summary("dl_1"), None).unwrap();
+        let drawn = |d: &QualityDialog| {
+            let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+            terminal
+                .draw(|f| {
+                    d.render(f, Rect::new(0, 0, 100, 30));
+                })
+                .unwrap();
+            screen_text(&terminal)
+        };
+        let text = drawn(&dialog);
+        assert!(
+            text.contains("[x] Remember this folder for this file type: Video"),
+            "{text}"
+        );
+        dialog.handle_event(&key(KeyCode::End));
+        assert!(drawn(&dialog).contains("this file type: Music"));
+        dialog.handle_event(&key(KeyCode::BackTab));
+        dialog.handle_event(&key(KeyCode::Char(' ')));
+        assert!(drawn(&dialog).contains("[ ] Remember this folder"));
+        assert!(!dialog.remember);
+    }
     use crate::ipc::protocol::{ChooseQualityParams, CODE_INVALID_PATH};
     use crate::tui::dialogs::Dialog;
     use crate::tui::state::test_support::{choosing_summary, sample_app, screen_text};
@@ -422,6 +591,7 @@ mod tests {
     use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use ratatui::layout::Rect;
     use ratatui::Terminal;
+    use std::path::PathBuf;
 
     fn key(code: KeyCode) -> Event {
         Event::Key(KeyEvent::new(code, KeyModifiers::NONE))
@@ -516,6 +686,7 @@ mod tests {
                 choice_id: "1080-mp4".into(),
                 destination: None,
                 filename: None,
+                remember: true,
             }
         );
         assert!(dialog.is_pending());
