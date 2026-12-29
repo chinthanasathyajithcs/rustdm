@@ -1,5 +1,6 @@
-//! "Update available": opens by itself once a newer rustdm is out. "Later"
-//! is remembered for that version; Settings still shows it.
+//! "Update available": opens by itself once a newer rustdm is out, and leads
+//! to its download page. "Later" is remembered for that version; Settings
+//! still shows it.
 
 use super::{dialog_area, draw_box, put, render_buttons, DialogResult, DialogTarget};
 use crate::tui::action::Action;
@@ -15,16 +16,13 @@ use ratatui::Frame;
 const WIDTH: u16 = 64;
 /// Lines of "what's new" at most; the release page has the rest.
 const NOTE_LINES: usize = 5;
-/// On Windows rustdm installs it; elsewhere the user gets the new package.
-const UPDATE: &str = if cfg!(windows) {
-    "[ Enter Update now ]"
-} else {
-    "[ Enter Open the download page ]"
-};
+const HOW: &str = " Install it over this one. Your downloads and settings stay.";
+const OPEN: &str = "[ Enter Open the download page ]";
 
 #[derive(Clone, Debug)]
 pub struct UpdateDialog {
     version: String,
+    page: String,
     notes: Vec<String>,
     error: Option<String>,
     pending: bool,
@@ -34,6 +32,7 @@ impl UpdateDialog {
     pub fn new(newer: &Release) -> Self {
         Self {
             version: newer.version.clone(),
+            page: newer.page(),
             notes: note_lines(&newer.notes, usize::from(WIDTH) - 4),
             error: None,
             pending: false,
@@ -59,7 +58,7 @@ impl UpdateDialog {
             KeyCode::Esc => DialogResult::Close,
             KeyCode::Enter if !self.pending => {
                 self.pending = true;
-                DialogResult::Submit(Action::UpdateRustdm(false))
+                DialogResult::Submit(Action::OpenPage(self.page.clone()))
             }
             _ => DialogResult::Used,
         }
@@ -80,8 +79,9 @@ impl UpdateDialog {
     }
 
     pub fn render(&self, frame: &mut Frame, area: Rect) -> Vec<(Rect, DialogTarget)> {
-        // The versions, what's new, a line for an error, and the buttons.
-        let height = self.notes.len() as u16 + 5;
+        // The versions, what's new, how to install it, a line for an error,
+        // and the buttons.
+        let height = self.notes.len() as u16 + 6;
         let area = dialog_area(area, WIDTH, height);
         let inner = draw_box(frame, area, "Update available");
         let versions = format!(
@@ -96,12 +96,14 @@ impl UpdateDialog {
             put(frame, inner, row, Line::from(note));
             row += 1;
         }
+        put(frame, inner, row, Line::from(HOW));
+        row += 1;
         if let Some(error) = &self.error {
             let error = Span::styled(format!(" {}", shown(error)), theme::ERROR);
             put(frame, inner, row, Line::from(error));
         }
         let buttons = [
-            (UPDATE, KeyCode::Enter, theme::ACCENT),
+            (OPEN, KeyCode::Enter, theme::ACCENT),
             ("[ Esc Later ]", KeyCode::Esc, theme::ACCENT),
         ];
         render_buttons(frame, inner, row + 1, inner.x + 1, &buttons)
@@ -151,8 +153,6 @@ mod tests {
         Release {
             version: version.to_string(),
             notes: "## What's new\n\n- Faster downloads\n* Small fixes\n".to_string(),
-            setup_url: String::new(),
-            sum_url: String::new(),
         }
     }
 
@@ -183,7 +183,8 @@ mod tests {
             "What's new",
             "Faster downloads",
             "Small fixes",
-            UPDATE,
+            HOW,
+            OPEN,
             "[ Esc Later ]",
         ] {
             assert!(text.contains(part), "{part} in {text}");
@@ -191,7 +192,7 @@ mod tests {
         assert!(!text.contains("##"), "{text}");
         assert_eq!(
             press(&mut app, KeyCode::Enter),
-            Some(Action::UpdateRustdm(false))
+            Some(Action::OpenPage(release("9.0.0").page()))
         );
         assert_eq!(press(&mut app, KeyCode::Enter), None, "only once");
     }
@@ -212,17 +213,17 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_update_says_why_and_can_be_tried_again() {
+    fn a_page_that_does_not_open_says_why_and_can_be_tried_again() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = started(&dir.path().join("p.json"), "9.0.0");
         press(&mut app, KeyCode::Enter);
         app.apply_outcome(Err(ActionError {
-            message: "Couldn't start the update: no".to_string(),
+            message: "Couldn't open the page: no".to_string(),
             ..Default::default()
         }));
         let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
         terminal.draw(|f| render(f, &mut app)).unwrap();
-        assert!(screen_text(&terminal).contains("Couldn't start the update: no"));
+        assert!(screen_text(&terminal).contains("Couldn't open the page: no"));
         assert!(press(&mut app, KeyCode::Enter).is_some());
     }
 

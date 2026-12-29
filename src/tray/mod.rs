@@ -1,15 +1,17 @@
 //! The tray icon (phase 3c): `rdm tray` sits in the Windows notification
 //! area while rdmd runs. Its tooltip says what is downloading; its menu opens
 //! the dashboard, pauses or resumes everything, or quits rustdm; Windows shows
-//! a notification when a download finishes or fails. This module holds what
-//! does not depend on Windows; `win` draws it.
+//! a notification when a download finishes or fails, and when a newer rustdm
+//! is out. This module holds what does not depend on Windows; `win` draws it.
 
+use crate::daemon::queue_store::{default_data_dir, DATA_DIR_ENV};
 use crate::ipc::client::DaemonClient;
 use crate::ipc::protocol::{DownloadStatus, DownloadSummary};
 use crate::ipc::transport::IpcEndpoint;
 use crate::tui::format::format_speed;
 use std::collections::HashMap;
-use std::time::Duration;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -20,6 +22,8 @@ mod win;
 pub const POLL_EVERY: Duration = Duration::from_secs(2);
 /// The tray closes when rdmd has been gone this long.
 pub const GONE_AFTER: Duration = Duration::from_secs(6);
+/// How often the tray reads whether rdmd found a newer rustdm.
+const UPDATE_LOOK_EVERY: Duration = Duration::from_secs(60);
 /// Windows cuts a tooltip at 127 characters.
 const TIP_CHARS: usize = 127;
 
@@ -38,6 +42,8 @@ pub struct Note {
     pub title: String,
     pub text: String,
     pub failed: bool,
+    /// The web page a click on it opens.
+    pub page: Option<String>,
 }
 
 /// "rustdm · 2 downloading · 1.5 MiB/s", or "rustdm · nothing downloading".
@@ -96,6 +102,7 @@ fn note_for(d: &DownloadSummary) -> Option<Note> {
             title: "Downloaded".to_string(),
             text: d.filename.clone(),
             failed: false,
+            page: None,
         }),
         DownloadStatus::Failed => Some(Note {
             title: "Download failed".to_string(),
@@ -104,8 +111,43 @@ fn note_for(d: &DownloadSummary) -> Option<Note> {
                 None => d.filename.clone(),
             },
             failed: true,
+            page: None,
         }),
         _ => None,
+    }
+}
+
+/// rustdm's data folder, where rdmd writes what it found.
+fn data_dir() -> PathBuf {
+    std::env::var_os(DATA_DIR_ENV).map_or_else(default_data_dir, PathBuf::from)
+}
+
+/// Notices when rdmd found a newer rustdm, once for each version.
+struct UpdateWatcher {
+    data_dir: PathBuf,
+    next: Instant,
+}
+
+impl UpdateWatcher {
+    fn new(data_dir: PathBuf, now: Instant) -> Self {
+        Self {
+            data_dir,
+            next: now,
+        }
+    }
+
+    fn look(&mut self, now: Instant) -> Option<Note> {
+        if now < self.next {
+            return None;
+        }
+        self.next = now + UPDATE_LOOK_EVERY;
+        let newer = crate::update::to_notify(&self.data_dir, crate::VERSION)?;
+        Some(Note {
+            title: format!("rustdm {} is out", newer.version),
+            text: "Click to open the download page.".to_string(),
+            failed: false,
+            page: Some(newer.page()),
+        })
     }
 }
 
@@ -250,6 +292,7 @@ mod tests {
                 title: "Download failed".into(),
                 text: "dl_2.bin: link needs sign-in (HTTP 401)".into(),
                 failed: true,
+                page: None,
             }]
         );
         let mut watcher = Watcher::default();
@@ -257,6 +300,30 @@ mod tests {
         let done = watcher.look(&[summary("dl_5", DownloadStatus::Completed)]);
         assert_eq!(done[0].title, "Downloaded");
         assert_eq!(done[0].text, "dl_5.bin");
+    }
+
+    #[test]
+    fn a_newer_rustdm_makes_one_note_that_opens_its_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let start = Instant::now();
+        let mut watcher = UpdateWatcher::new(dir.path().to_path_buf(), start);
+        assert_eq!(watcher.look(start), None, "nothing found yet");
+
+        let newer = crate::update::Release {
+            version: "99.0.0".into(),
+            notes: String::new(),
+        };
+        crate::update::UpdateState {
+            newer: Some(newer.clone()),
+            ..Default::default()
+        }
+        .save(dir.path())
+        .unwrap();
+        assert_eq!(watcher.look(start + POLL_EVERY), None, "not every poll");
+        let note = watcher.look(start + UPDATE_LOOK_EVERY).unwrap();
+        assert_eq!(note.title, "rustdm 99.0.0 is out");
+        assert_eq!(note.page, Some(newer.page()));
+        assert_eq!(watcher.look(start + UPDATE_LOOK_EVERY * 2), None, "once");
     }
 
     #[test]

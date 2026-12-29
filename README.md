@@ -144,7 +144,7 @@ rdm schedule dl_3 --start 00:00 --pause 06:00
 - **Videos:** the quality you pick, or only the sound. Streams that come in pieces (HLS and DASH) are joined into one file.
 - **Tray icon:** see what is downloading, pause or resume everything, and get a notification when a download finishes or fails.
 - **Browsers:** turn catching off for any site, or pause it for a while.
-- **Updates:** rustdm looks for a new version once a day and tells you when you open it. On Windows, press `Enter` there or type `rdm update` to install it; `rdm update --undo` goes back.
+- **Updates:** rustdm looks for a new version once a day and tells you with a notification. It opens the download page; install the new version over the old one, and your downloads and settings stay.
 </details>
 
 ## Install
@@ -222,7 +222,7 @@ Want something else? [Tell me what you'd use it for](https://github.com/chinthan
 You need [Rust](https://rustup.rs) (stable).
 
 ```bash
-cargo build --release          # rdm (the whole program) in target/release
+cargo build --release          # rdm (the whole program) in target/release; on Windows also rustdm.exe, which opens it in its own window
 cargo test --features testing  # the whole test suite, against local test servers
 ```
 

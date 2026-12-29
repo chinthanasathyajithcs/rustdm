@@ -57,7 +57,7 @@ pub async fn run_app<B: Backend>(
     if let Some(newer) = &app.newer_rustdm {
         let version = &newer.version;
         app.notify(
-            format!("rustdm {version} is out: Settings (s) → rustdm, u to update."),
+            format!("rustdm {version} is out: Settings (s) → rustdm, u to download it."),
             false,
         );
     }
