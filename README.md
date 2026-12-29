@@ -144,7 +144,7 @@ rdm schedule dl_3 --start 00:00 --pause 06:00
 - **Videos:** the quality you pick, or only the sound. Streams that come in pieces (HLS and DASH) are joined into one file.
 - **Tray icon:** see what is downloading, pause or resume everything, and get a notification when a download finishes or fails.
 - **Browsers:** turn catching off for any site, or pause it for a while.
-- **Updates:** rustdm looks for a new version once a day and tells you with a notification. It opens the download page; install the new version over the old one, and your downloads and settings stay.
+- **Updates:** rustdm looks for a new version once a day and tells you with a notification, again every week until you update. It opens the download page; install the new version over the old one, and your downloads and settings stay.
 </details>
 
 ## Install

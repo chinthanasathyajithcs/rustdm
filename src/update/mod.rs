@@ -23,8 +23,11 @@ pub const FIRST_CHECK_AFTER: Duration = Duration::from_secs(60);
 /// rdmd looks at least this often whether a check is due.
 const LONGEST_WAIT_SECS: u64 = 60 * 60;
 const STATE_FILE: &str = "update.json";
-/// Names the version the tray has shown a notification for. A file of its
-/// own: rdmd writes `update.json`, the tray writes this one.
+/// How long after a notification the tray shows it again, for someone who
+/// never opens the dashboard and so never sees its message.
+pub const REMIND_AFTER_SECS: u64 = 7 * 24 * 60 * 60;
+/// The version the tray last showed a notification for, and when ("0.2.0
+/// 1798524241"). A file of its own: rdmd writes `update.json`, the tray this.
 const NOTIFIED_FILE: &str = "update-notified";
 /// A release record is a few tens of KiB.
 const RELEASE_CAP_BYTES: usize = 1024 * 1024;
@@ -130,17 +133,19 @@ impl UpdateState {
     }
 }
 
-/// The newer release to show a notification for, once for each version: it is
-/// noted down as shown. Not returned when that fails, or it would come again
-/// at every look.
-pub fn to_notify(data_dir: &Path, current: &str) -> Option<Release> {
+/// The newer release to show a notification for: when it is new, then once a
+/// week until it is installed. It is noted down as shown. Not returned when
+/// that fails, or it would come again at every look.
+pub fn to_notify(data_dir: &Path, current: &str, now: u64) -> Option<Release> {
     let newer = UpdateState::load(data_dir).newer_than(current)?.clone();
     let file = data_dir.join(NOTIFIED_FILE);
-    let shown = std::fs::read_to_string(&file).unwrap_or_default();
-    if shown.trim() == newer.version {
-        return None;
+    let noted = std::fs::read_to_string(&file).unwrap_or_default();
+    if let Some((version, at)) = parse_notified(&noted) {
+        if version == newer.version && now.saturating_sub(at) < REMIND_AFTER_SECS {
+            return None;
+        }
     }
-    match std::fs::write(&file, &newer.version) {
+    match std::fs::write(&file, format!("{} {now}", newer.version)) {
         Ok(()) => Some(newer),
         Err(e) => {
             tracing::warn!("couldn't note the update notification: {e}");
@@ -176,6 +181,12 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
 
 pub fn setup_name(version: &str) -> String {
     format!("rustdm-setup-{}.exe", version.trim_start_matches('v'))
+}
+
+/// The version and the time in `NOTIFIED_FILE`.
+fn parse_notified(text: &str) -> Option<(&str, u64)> {
+    let (version, at) = text.trim().split_once(' ')?;
+    Some((version, at.parse().ok()?))
 }
 
 /// Whether a release's file is the one to install on this system.
@@ -387,15 +398,27 @@ mod tests {
     }
 
     #[test]
-    fn a_version_is_notified_about_once() {
+    fn a_version_is_notified_about_when_it_is_new_and_then_once_a_week() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(to_notify(dir.path(), "0.1.0"), None, "nothing found yet");
+        let start = 1_000_000;
+        let version = |current: &str, now: u64| {
+            to_notify(dir.path(), current, now).map(|release| release.version)
+        };
+        assert_eq!(version("0.1.0", start), None, "nothing found yet");
         found("0.2.0").save(dir.path()).unwrap();
-        assert_eq!(to_notify(dir.path(), "0.2.0"), None, "already that version");
-        assert_eq!(to_notify(dir.path(), "0.1.0").unwrap().version, "0.2.0");
-        assert_eq!(to_notify(dir.path(), "0.1.0"), None, "shown before");
+        assert_eq!(version("0.2.0", start), None, "already that version");
+        assert_eq!(version("0.1.0", start).as_deref(), Some("0.2.0"));
+        assert_eq!(version("0.1.0", start + REMIND_AFTER_SECS - 1), None);
+
+        let week_later = start + REMIND_AFTER_SECS;
+        assert_eq!(version("0.1.0", week_later).as_deref(), Some("0.2.0"));
+        assert_eq!(version("0.1.0", week_later + 60), None, "reminded just now");
+        let updated = week_later + REMIND_AFTER_SECS;
+        assert_eq!(version("0.2.0", updated), None, "installed meanwhile");
+
         found("0.3.0").save(dir.path()).unwrap();
-        assert_eq!(to_notify(dir.path(), "0.1.0").unwrap().version, "0.3.0");
+        let next = version("0.1.0", week_later + 120);
+        assert_eq!(next.as_deref(), Some("0.3.0"), "a new one at once");
     }
 
     #[test]

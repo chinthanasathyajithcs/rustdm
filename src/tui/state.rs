@@ -163,6 +163,8 @@ pub struct HitMap {
     pub dialog: Vec<(Rect, DialogTarget)>,
     /// One row per field on the Settings screen.
     pub settings: Vec<(Rect, SettingsField)>,
+    /// The notice in the footer and the page it opens, when it has one.
+    pub notice: Option<(Rect, String)>,
     /// The Downloads screen's details panel, when it is shown.
     pub details: Option<DetailsLayout>,
 }
@@ -184,6 +186,8 @@ pub struct DetailsLayout {
 pub struct Notice {
     pub text: String,
     pub is_error: bool,
+    /// The web page a click on it opens.
+    pub page: Option<String>,
 }
 
 pub struct App {
@@ -338,6 +342,27 @@ impl App {
             welcomed: self.welcomed,
             guided: self.guided,
         }
+    }
+
+    /// What rdmd's daily check says now. A version that is news here is told
+    /// in the footer. No window opens by itself: the user may be in the middle
+    /// of something; it comes when the dashboard is opened next.
+    pub fn set_newer_rustdm(&mut self, newer: Option<crate::update::Release>) {
+        let known = self.newer_rustdm.as_ref().map(|r| r.version.clone());
+        if let Some(newer) = newer
+            .as_ref()
+            .filter(|r| Some(&r.version) != known.as_ref())
+        {
+            self.show_notice(Notice {
+                text: format!(
+                    "rustdm {} is out: click here to get it, or see Settings (s).",
+                    newer.version
+                ),
+                is_error: false,
+                page: Some(newer.page()),
+            });
+        }
+        self.newer_rustdm = newer;
     }
 
     /// Open "Update available" if a newer rustdm is out and "Later" wasn't
@@ -629,10 +654,14 @@ impl App {
     }
 
     pub fn notify(&mut self, text: impl Into<String>, is_error: bool) {
-        let notice = Notice {
+        self.show_notice(Notice {
             text: text.into(),
             is_error,
-        };
+            page: None,
+        });
+    }
+
+    fn show_notice(&mut self, notice: Notice) {
         if self.history.len() == NOTICE_HISTORY {
             self.history.pop_front();
         }
@@ -1502,7 +1531,8 @@ mod tests {
             app.notice,
             Some(Notice {
                 text: "boom".into(),
-                is_error: true
+                is_error: true,
+                page: None,
             })
         );
     }

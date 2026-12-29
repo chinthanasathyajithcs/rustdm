@@ -122,7 +122,7 @@ fn data_dir() -> PathBuf {
     std::env::var_os(DATA_DIR_ENV).map_or_else(default_data_dir, PathBuf::from)
 }
 
-/// Notices when rdmd found a newer rustdm, once for each version.
+/// Notices when rdmd found a newer rustdm, and reminds of it once a week.
 struct UpdateWatcher {
     data_dir: PathBuf,
     next: Instant,
@@ -141,7 +141,8 @@ impl UpdateWatcher {
             return None;
         }
         self.next = now + UPDATE_LOOK_EVERY;
-        let newer = crate::update::to_notify(&self.data_dir, crate::VERSION)?;
+        let now_unix = crate::tools::release::now_unix();
+        let newer = crate::update::to_notify(&self.data_dir, crate::VERSION, now_unix)?;
         Some(Note {
             title: format!("rustdm {} is out", newer.version),
             text: "Click to open the download page.".to_string(),

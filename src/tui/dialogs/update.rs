@@ -227,6 +227,60 @@ mod tests {
         assert!(press(&mut app, KeyCode::Enter).is_some());
     }
 
+    fn draw(app: &mut App) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal.draw(|f| render(f, app)).unwrap();
+        screen_text(&terminal)
+    }
+
+    fn click(app: &mut App, column: u16, row: u16) -> Option<Action> {
+        use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+        let mouse = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        };
+        handle_event(app, &Event::Mouse(mouse))
+    }
+
+    #[test]
+    fn an_open_dashboard_tells_a_new_version_in_the_footer_only() {
+        let mut app = App::default();
+        app.set_newer_rustdm(None);
+        assert_eq!(app.notice, None);
+        app.set_newer_rustdm(Some(release("9.0.0")));
+        assert!(app.dialogs.is_empty(), "nothing opens over the user's work");
+        assert!(draw(&mut app).contains("rustdm 9.0.0 is out: click here"));
+
+        // Known now: a later message is not pushed aside by it again.
+        app.notify("Added dl_1", false);
+        app.set_newer_rustdm(Some(release("9.0.0")));
+        assert_eq!(app.notice.as_ref().unwrap().text, "Added dl_1");
+        app.set_newer_rustdm(Some(release("9.1.0")));
+        assert!(draw(&mut app).contains("rustdm 9.1.0 is out"));
+    }
+
+    #[test]
+    fn a_click_on_the_footer_message_opens_the_page() {
+        let mut app = App::default();
+        app.set_newer_rustdm(Some(release("9.0.0")));
+        draw(&mut app);
+        let (area, page) = app.hits.notice.clone().unwrap();
+        assert_eq!((area.y, page), (29, release("9.0.0").page()));
+        let open = Some(Action::OpenPage(release("9.0.0").page()));
+        assert_eq!(click(&mut app, area.x, 29), open);
+        assert_eq!(click(&mut app, area.right() - 1, 29), open);
+        assert_eq!(click(&mut app, area.right(), 29), None, "beside the text");
+
+        app.help_open = true;
+        assert_eq!(click(&mut app, area.x, 29), None, "Help covers it");
+        app.help_open = false;
+        app.notify("Added dl_1", false);
+        draw(&mut app);
+        assert_eq!(click(&mut app, area.x, 29), None, "another message");
+    }
+
     #[test]
     fn with_nothing_newer_there_is_no_window() {
         let dir = tempfile::tempdir().unwrap();

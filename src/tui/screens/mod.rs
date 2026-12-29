@@ -19,6 +19,7 @@ use ratatui::crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
 };
 use ratatui::layout::{Constraint, Layout, Position, Rect};
+use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
@@ -55,6 +56,11 @@ pub fn handle_event(app: &mut App, event: &Event) -> Option<Action> {
                 if let Some(screen) = hit(&app.hits.screens, at) {
                     show(app, screen);
                     return None;
+                }
+                if let Some((area, page)) = &app.hits.notice {
+                    if area.contains(at) && !app.help_open {
+                        return Some(Action::OpenPage(page.clone()));
+                    }
                 }
             }
             on_screen(app, event)
@@ -175,7 +181,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
         Screen::Settings => settings::render(frame, app, body),
         Screen::Logs => logs::render(frame, app, body),
     }
-    render_footer(frame, app, footer);
+    app.hits.notice = render_footer(frame, app, footer);
     if app.help_open {
         help::render_overlay(frame, app.screen, area);
     }
@@ -244,8 +250,10 @@ fn daemon_status(app: &App) -> Vec<Span<'static>> {
 }
 
 /// The footer: a prompt while one is open, else the latest notice, else the
-/// keys for the current screen that fit.
-fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
+/// keys for the current screen that fit. Returns where a notice that opens a
+/// web page was drawn, and the page.
+fn render_footer(frame: &mut Frame, app: &App, area: Rect) -> Option<(Rect, String)> {
+    let mut link = None;
     let line = match &app.notice {
         Some(notice) => {
             let style = if notice.is_error {
@@ -253,10 +261,16 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
             } else {
                 theme::SUCCESS
             };
-            Line::from(Span::styled(
-                console_text::shown(&notice.text).into_owned(),
-                style,
-            ))
+            let text = console_text::shown(&notice.text).into_owned();
+            let style = match &notice.page {
+                Some(page) => {
+                    let width = (text.chars().count() as u16).min(area.width);
+                    link = Some((Rect { width, ..area }, page.clone()));
+                    style.add_modifier(Modifier::UNDERLINED)
+                }
+                None => style,
+            };
+            Line::from(Span::styled(text, style))
         }
         None => Line::from(footer_spans(&keys_that_fit(
             help::keys(app.screen),
@@ -264,6 +278,7 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
         ))),
     };
     frame.render_widget(Paragraph::new(line), area);
+    link
 }
 
 /// "a Add · p Pause" with each key picked out from what it does.
