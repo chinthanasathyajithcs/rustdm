@@ -59,7 +59,10 @@ fn the_starter_opens_rdm_in_a_window_even_when_its_output_is_taken() {
     let report = dir.path().join(REPORT);
     let until = Instant::now() + Duration::from_secs(30);
     while !report.is_file() {
-        assert!(Instant::now() < until, "rdm.exe did not start");
+        assert!(
+            Instant::now() < until,
+            "rdm.exe did not start; is a rustdm dashboard open?"
+        );
         std::thread::sleep(Duration::from_millis(100));
     }
     let said = std::fs::read_to_string(&report).unwrap();

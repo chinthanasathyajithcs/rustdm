@@ -52,16 +52,15 @@ fn dashboard_opener(endpoint: IpcEndpoint) -> tools::Opener {
 /// Open `rdm`'s dashboard in a window of its own: a console on Windows, the
 /// user's terminal elsewhere. Also used by the browser host.
 pub fn open_dashboard(rdm: &std::path::Path, endpoint: &IpcEndpoint) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        // Tests and test builds open no terminals unless asked to.
-        if cfg!(feature = "testing") && std::env::var_os("RUSTDM_OPEN_DASHBOARD").is_none() {
-            return Ok(());
-        }
-        crate::terminal::open_dashboard(rdm, &endpoint.to_string())
+    // Tests and test builds open no windows unless asked to: one left open
+    // would be brought forward in place of a new one.
+    if cfg!(feature = "testing") && std::env::var_os("RUSTDM_OPEN_DASHBOARD").is_none() {
+        return Ok(());
     }
+    #[cfg(unix)]
+    return crate::terminal::open_dashboard(rdm, &endpoint.to_string());
     #[cfg(windows)]
-    open_console_dashboard(rdm, endpoint)
+    return open_console_dashboard(rdm, endpoint);
 }
 
 #[cfg(windows)]
