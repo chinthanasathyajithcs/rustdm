@@ -190,16 +190,19 @@ impl Link {
     }
 
     fn write(&self, target: &Target, at: &Path) -> io::Result<()> {
-        let exe = wide(&target.exe);
-        let host = wide(&target.host);
-        let arguments: Vec<u16> = target.arguments().encode_utf16().chain([0]).collect();
+        let icon = wide(&target.icon);
+        let program = wide(&target.program);
+        let arguments: Vec<u16> = target.arguments.encode_utf16().chain([0]).collect();
         let dir = wide(&target.working_dir);
         let description: Vec<u16> = DESCRIPTION.encode_utf16().chain([0]).collect();
         let at = wide(at);
         let l = self.links();
         // SAFETY: every string is NUL-terminated and outlives its call.
         unsafe {
-            check((l.set_path)(self.link, host.as_ptr()), "setting the target")?;
+            check(
+                (l.set_path)(self.link, program.as_ptr()),
+                "setting the target",
+            )?;
             check(
                 (l.set_arguments)(self.link, arguments.as_ptr()),
                 "setting the arguments",
@@ -213,7 +216,7 @@ impl Link {
                 "setting the description",
             )?;
             check(
-                (l.set_icon_location)(self.link, exe.as_ptr(), 0),
+                (l.set_icon_location)(self.link, icon.as_ptr(), 0),
                 "setting the icon",
             )?;
             check(
@@ -439,6 +442,21 @@ mod tests {
             remove_in(folders).unwrap().is_empty(),
             "removing twice is quiet"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_shortcut_to_the_starter_names_its_rdm() {
+        let dir = temp_place("starter");
+        for name in ["rdm.exe", "rustdm.exe"] {
+            std::fs::write(dir.join(name), b"").unwrap();
+        }
+        let rdm = dir.join("rdm.exe");
+        let folders = vec![(Place::Desktop, dir.clone())];
+        install_in(folders.clone(), Target::for_exe(&rdm)).unwrap();
+        let found = status_in(folders).unwrap();
+        assert!(same_file(found[0].points_to.as_deref().unwrap(), &rdm));
+        assert!(found[0].own_window);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
