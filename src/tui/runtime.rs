@@ -10,7 +10,9 @@ use crate::tui::daemon_link::{
 use crate::tui::screens::logs;
 use crate::tui::state::{App, Screen};
 use crate::tui::window::{self, OwnWindow, Watch};
-use crate::tui::{screens, TuiResult, CLAUDE_INTERVAL, REFRESH_INTERVAL};
+use crate::tui::{
+    screens, TuiResult, BLINK_INTERVAL, CLAUDE_INTERVAL, REFRESH_INTERVAL, UPDATE_INTERVAL,
+};
 use ratatui::backend::Backend;
 use ratatui::crossterm::event::Event;
 use ratatui::Terminal;
@@ -41,6 +43,9 @@ pub async fn run_app<B: Backend>(
     let (picked_tx, mut picked_rx) = mpsc::channel(1);
     let (connected_tx, mut connected_rx) = mpsc::channel(1);
     let mut refresh_timer = tokio::time::interval(REFRESH_INTERVAL);
+    let mut blink_timer = tokio::time::interval(BLINK_INTERVAL);
+    // It rests most of the time: no catching up when it is used again.
+    blink_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     // Load the list before the first frame, so it never starts empty and early
     // keys have a download to act on.
     refresh(&mut client, endpoint, &mut app).await;
@@ -51,16 +56,8 @@ pub async fn run_app<B: Backend>(
         app.notify(text, false);
     }
     let data_dir = crate::daemon::queue_store::default_data_dir();
-    app.newer_rustdm = crate::update::UpdateState::load(&data_dir)
-        .newer_than(crate::VERSION)
-        .cloned();
-    if let Some(newer) = &app.newer_rustdm {
-        let version = &newer.version;
-        app.notify(
-            format!("rustdm {version} is out: Settings (s) → rustdm, u to update."),
-            false,
-        );
-    }
+    app.set_newer_rustdm(newer_rustdm(&data_dir));
+    let mut update_read = Instant::now();
 
     app.find_browsers(&data_dir);
     app.offer_welcome();
@@ -124,6 +121,7 @@ pub async fn run_app<B: Backend>(
                 app.refresh_claude();
                 app.app_connected(which, &answer);
             }
+            _ = blink_timer.tick(), if app.has_to_blink() => app.blink_step += 1,
             _ = refresh_timer.tick() => {
                 refresh(&mut client, endpoint, &mut app).await;
                 read_page(&mut client, endpoint, &mut app, &found_tx).await;
@@ -140,6 +138,10 @@ pub async fn run_app<B: Backend>(
                     app.update_welcome();
                     claude_read = Instant::now();
                 }
+                if update_read.elapsed() >= UPDATE_INTERVAL {
+                    app.set_newer_rustdm(newer_rustdm(&data_dir));
+                    update_read = Instant::now();
+                }
                 if app.shows_browsers() {
                     app.refresh_browsers(&data_dir, crate::tools::release::now_unix());
                 }
@@ -149,6 +151,13 @@ pub async fn run_app<B: Backend>(
     };
     telemetry.abort();
     result
+}
+
+/// The newer rustdm rdmd's daily check found, if there is one.
+fn newer_rustdm(data_dir: &Path) -> Option<crate::update::Release> {
+    crate::update::UpdateState::load(data_dir)
+        .newer_than(crate::VERSION)
+        .cloned()
 }
 
 /// The folder picker blocks until the user is done, so it runs on a thread

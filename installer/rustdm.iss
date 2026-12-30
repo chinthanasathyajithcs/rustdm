@@ -6,10 +6,8 @@
 ; setup keeps the mode of the install it finds. The download queue and
 ; settings live in each user's data folder; uninstalling asks whether to
 ; delete them too.
-; `rdm update` runs a newer setup with /VERYSILENT: the tasks chosen the first
-; time are used again, but the steps that ask something (Claude Desktop's
-; extension window) only run when someone is watching. For an all-users
-; install Windows still shows its admin prompt once.
+; An update is a newer setup run over this one: the tasks chosen the first
+; time are ticked again, and the queue and settings stay.
 
 #ifndef AppVersion
   #define AppVersion "0.1.0"
@@ -47,7 +45,7 @@ OutputBaseFilename=rustdm-setup-{#AppVersion}
 SetupIconFile=..\assets\icon\rustdm.ico
 UninstallDisplayIcon={app}\rdm.exe
 UninstallDisplayName={#AppName}
-; The folder holds rdm.exe, extension\, ai-apps\, LICENSE.txt and uninstall\ only.
+; The folder holds rustdm.exe, rdm.exe, extension\, ai-apps\, LICENSE.txt and uninstall\ only.
 UninstallFilesDir={app}\uninstall
 LicenseFile=..\LICENSE
 Compression=lzma2/ultra64
@@ -69,8 +67,10 @@ Name: "startnow"; Description: "Start rustdm in the background after installatio
 
 [Files]
 ; rdm.exe is the whole program: the dashboard, the daemon (`rdm daemon run`),
-; the tray icon (`rdm tray`) and the browser host.
+; the tray icon (`rdm tray`) and the browser host. rustdm.exe opens its
+; dashboard in a window of its own, with rustdm's icon on the taskbar.
 Source: "{#BinDir}\rdm.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#BinDir}\rustdm.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\extension\*"; DestDir: "{app}\extension"; Excludes: "test\*,node_modules\*,package.json,package-lock.json"; Flags: recursesubdirs ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 
@@ -92,10 +92,8 @@ Type: files; Name: "{autodesktop}\rustdm.lnk"; Tasks: not desktop; Check: not Wi
 Type: files; Name: "{autostartup}\rustdm.lnk"; Tasks: not autostart; Check: not WizardSilent
 
 [Icons]
-; Through the console host, so the dashboard opens in a window of its own
-; with rustdm's icon (as `rdm shortcut install` does).
-Name: "{autoprograms}\rustdm"; Filename: "{sys}\conhost.exe"; Parameters: """{app}\rdm.exe"""; WorkingDir: "{app}"; IconFilename: "{app}\rdm.exe"; Tasks: startmenu
-Name: "{autodesktop}\rustdm"; Filename: "{sys}\conhost.exe"; Parameters: """{app}\rdm.exe"""; WorkingDir: "{app}"; IconFilename: "{app}\rdm.exe"; Tasks: desktop
+Name: "{autoprograms}\rustdm"; Filename: "{app}\rustdm.exe"; WorkingDir: "{app}"; Tasks: startmenu
+Name: "{autodesktop}\rustdm"; Filename: "{app}\rustdm.exe"; WorkingDir: "{app}"; Tasks: desktop
 ; In the Startup folder, so Windows lists it under Startup apps, where the
 ; user can turn it off. Its console closes again at once.
 Name: "{autostartup}\rustdm"; Filename: "{app}\rdm.exe"; Parameters: "daemon start"; WorkingDir: "{app}"; Flags: runminimized; Tasks: autostart
@@ -113,7 +111,7 @@ Filename: "{app}\rdm.exe"; Parameters: "reconnect"; Flags: runhidden runasorigin
 ; Never as an administrator: when the setup was started as one, rustdm is
 ; left for the user to open (see RunsAsUser).
 Filename: "{app}\rdm.exe"; Parameters: "daemon start"; Flags: runhidden nowait runasoriginaluser; Tasks: startnow; Check: RunsAsUser
-Filename: "{sys}\conhost.exe"; Parameters: """{app}\rdm.exe"""; WorkingDir: "{app}"; Description: "Launch rustdm"; Flags: postinstall nowait skipifsilent runasoriginaluser; Check: RunsAsUser
+Filename: "{app}\rustdm.exe"; WorkingDir: "{app}"; Description: "Launch rustdm"; Flags: postinstall nowait skipifsilent runasoriginaluser; Check: RunsAsUser
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\ai-apps"
@@ -135,7 +133,7 @@ begin
   Pattern := Dir + '\*';
   StringChangeEx(Pattern, '''', '''''', True);
   Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-    '-NoProfile -NonInteractive -Command "Get-Process rdm,rdmd,rdm-nmhost,rdm-tray -ErrorAction SilentlyContinue' +
+    '-NoProfile -NonInteractive -Command "Get-Process rustdm,rdm,rdmd,rdm-nmhost,rdm-tray -ErrorAction SilentlyContinue' +
     ' | Where-Object { $_.Path -like ''' + Pattern + ''' } | Stop-Process -Force"',
     '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;

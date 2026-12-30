@@ -2,7 +2,9 @@
 //! window owns the icon and its menu; a second thread asks rdmd for the list
 //! every few seconds and carries out the menu's commands.
 
-use super::{apply, tooltip, Command, Note, Watcher, GONE_AFTER, POLL_EVERY};
+use super::{
+    apply, data_dir, tooltip, Command, Note, UpdateWatcher, Watcher, GONE_AFTER, POLL_EVERY,
+};
 use crate::ipc::client::DaemonClient;
 use crate::ipc::transport::IpcEndpoint;
 use std::ffi::c_void;
@@ -138,6 +140,8 @@ const WM_APP: u32 = 0x8000;
 const WM_TRAY: u32 = WM_APP + 1;
 /// The poller has a new tooltip or notes.
 const WM_REFRESH: u32 = WM_APP + 2;
+/// The shown notification was clicked.
+const NIN_BALLOONUSERCLICK: u32 = 0x0405;
 const NIM_ADD: u32 = 0;
 const NIM_MODIFY: u32 = 1;
 const NIM_DELETE: u32 = 2;
@@ -176,6 +180,8 @@ struct View {
 /// Shared between the window procedure and the poller.
 struct Shared {
     view: Mutex<View>,
+    /// The web page of the notification shown last, if it has one.
+    page: Mutex<Option<String>>,
     commands: Mutex<mpsc::Sender<Command>>,
     endpoint: IpcEndpoint,
     taskbar_created: u32,
@@ -307,6 +313,16 @@ fn open_dashboard(shared: &Shared) {
     }
 }
 
+/// The notification was clicked: open its web page, if it has one.
+fn open_note_page(shared: &Shared) {
+    let page = shared.page.lock().unwrap().take();
+    if let Some(page) = page {
+        if let Err(e) = crate::tui::open_folder::open_web_page(&page) {
+            tracing::warn!("tray could not open {page}: {e}");
+        }
+    }
+}
+
 fn act(window: Hwnd, command: Command) {
     let Some(shared) = SHARED.get() else {
         return;
@@ -333,6 +349,11 @@ unsafe extern "system" fn window_proc(
     match message {
         WM_TRAY => match lparam as u32 {
             WM_LBUTTONUP => act(window, Command::Open),
+            NIN_BALLOONUSERCLICK => {
+                if let Some(shared) = SHARED.get() {
+                    open_note_page(shared);
+                }
+            }
             WM_RBUTTONUP => {
                 if let Some(command) = pick_from_menu(window) {
                     act(window, command);
@@ -346,6 +367,7 @@ unsafe extern "system" fn window_proc(
                 set_tip(window, &view.tip);
                 for note in &view.notes {
                     show_note(window, note);
+                    shared.page.lock().unwrap().clone_from(&note.page);
                 }
             }
         }
@@ -382,6 +404,7 @@ fn poll(window: usize, endpoint: IpcEndpoint, commands: mpsc::Receiver<Command>)
         unsafe { PostMessageW(window as Hwnd, message, 0, 0) };
     };
     let mut watcher = Watcher::default();
+    let mut updates = UpdateWatcher::new(data_dir(), Instant::now());
     let mut gone_since: Option<Instant> = None;
     let mut last_tip = String::new();
     loop {
@@ -407,7 +430,8 @@ fn poll(window: usize, endpoint: IpcEndpoint, commands: mpsc::Receiver<Command>)
         match list {
             Some(list) => {
                 gone_since = None;
-                let notes = watcher.look(&list);
+                let mut notes = watcher.look(&list);
+                notes.extend(updates.look(Instant::now()));
                 let tip = tooltip(&list);
                 if tip != last_tip || !notes.is_empty() {
                     if let Some(shared) = SHARED.get() {
@@ -445,6 +469,7 @@ pub fn run(endpoint: IpcEndpoint) -> Result<(), String> {
     let taskbar = wide("TaskbarCreated");
     let shared = Shared {
         view: Mutex::new(View::default()),
+        page: Mutex::new(None),
         commands: Mutex::new(send),
         endpoint: endpoint.clone(),
         // SAFETY: the name ends in a zero.

@@ -12,7 +12,7 @@ use crate::tools::display::tool_label;
 use crate::tui::action::Action;
 use crate::tui::action::ClaudeOp;
 use crate::tui::format::{format_speed_cap, status_label};
-use crate::tui::open_folder::{open_folder, spawn_detached};
+use crate::tui::open_folder::{open_folder, open_web_page, spawn_detached};
 use crate::tui::state::{App, Screen};
 use std::future::Future;
 use std::path::PathBuf;
@@ -254,6 +254,14 @@ pub(crate) async fn perform(
                 ..Default::default()
             });
     }
+    if let Action::OpenPage(page) = action {
+        return open_web_page(page)
+            .map(|()| message("The download page opens in your browser".to_string()))
+            .map_err(|e| ActionError {
+                message: format!("Couldn't open {page}: {e}"),
+                ..Default::default()
+            });
+    }
     if matches!(action, Action::OpenConnectFiles) {
         return open_connect_files().map(message).map_err(|e| ActionError {
             message: format!("Couldn't open the connection files: {e}"),
@@ -355,22 +363,6 @@ pub(crate) async fn perform(
                 info.installed.as_deref().unwrap_or("-")
             )));
         }
-        Action::UpdateRustdm(undo) => {
-            let (started, text) = if cfg!(windows) || *undo {
-                let started = crate::update::open_window(*undo);
-                (started, "rustdm's update runs in its own window")
-            } else {
-                let started = crate::update::open_release_page();
-                (started, "The download page opens in your browser")
-            };
-            return match started {
-                Ok(()) => Ok(message(text.to_string())),
-                Err(e) => Err(ActionError {
-                    message: format!("Couldn't start the update: {e}"),
-                    ..Default::default()
-                }),
-            };
-        }
         Action::StopDaemon => {
             conn.shutdown().await?;
             return Ok(message("rustdm stopped".to_string()));
@@ -397,6 +389,7 @@ pub(crate) async fn perform(
         }
         Action::Quit
         | Action::OpenFolder(_)
+        | Action::OpenPage(_)
         | Action::Claude(..)
         | Action::ConnectApps(_)
         | Action::OpenConnectFiles

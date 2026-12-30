@@ -28,6 +28,7 @@ pub mod retry;
 pub mod scan;
 pub mod scheduler;
 pub mod shortcut;
+pub mod starter;
 pub mod state;
 pub mod template;
 pub mod terminal;

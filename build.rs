@@ -1,5 +1,6 @@
-//! Gives the Windows program (rdm.exe, which is also the daemon, tray and
-//! browser host) the rustdm icon and the name Explorer and Task Manager show. Other systems build without it.
+//! Gives the Windows programs (rdm.exe, which is also the daemon, tray and
+//! browser host, and its starter rustdm.exe) the rustdm icon and the name
+//! Explorer and Task Manager show. Other systems build without it.
 
 const ICON: &str = "assets/icon/rustdm.ico";
 

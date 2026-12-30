@@ -15,6 +15,7 @@ use crate::tui::dialogs::{Dialog, DialogResult};
 use crate::tui::format::format_speed;
 use crate::tui::state::{App, Screen, Tab};
 use crate::tui::theme;
+use crate::tui::widgets::new_version;
 use ratatui::crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
 };
@@ -55,6 +56,11 @@ pub fn handle_event(app: &mut App, event: &Event) -> Option<Action> {
                 if let Some(screen) = hit(&app.hits.screens, at) {
                     show(app, screen);
                     return None;
+                }
+                if let Some((area, page)) = &app.hits.new_version {
+                    if area.contains(at) && !app.help_open {
+                        return Some(Action::OpenPage(page.clone()));
+                    }
                 }
             }
             on_screen(app, event)
@@ -170,6 +176,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
 
     app.hits = Default::default();
     app.hits.screens = render_header(frame, app, header);
+    app.hits.new_version = render_new_version(frame, app, header);
     match app.screen {
         Screen::Downloads => downloads::render(frame, app, body),
         Screen::Settings => settings::render(frame, app, body),
@@ -217,6 +224,16 @@ fn render_header(frame: &mut Frame, app: &App, area: Rect) -> Vec<(Rect, Screen)
     spans.extend(daemon_status(app));
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
     hits
+}
+
+/// The new version's button, over the end of the status if that is long: the
+/// screen names stay. Returns where it is and the page it opens.
+fn render_new_version(frame: &mut Frame, app: &App, header: Rect) -> Option<(Rect, String)> {
+    let newer = app.newer_rustdm.as_ref()?;
+    let names_end = app.hits.screens.last().map_or(0, |(name, _)| name.right());
+    let place = new_version::place(newer, header, names_end)?;
+    new_version::render(frame, newer, app.blink_step, place);
+    Some((place, newer.page()))
 }
 
 fn daemon_status(app: &App) -> Vec<Span<'static>> {

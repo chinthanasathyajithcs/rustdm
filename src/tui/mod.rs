@@ -49,6 +49,10 @@ pub use runtime::run_app;
 pub const REFRESH_INTERVAL: Duration = Duration::from_millis(500);
 /// How often Settings looks where the AI apps have rustdm set up.
 pub const CLAUDE_INTERVAL: Duration = Duration::from_secs(3);
+/// How often the dashboard reads whether rdmd found a newer rustdm.
+pub const UPDATE_INTERVAL: Duration = Duration::from_secs(60);
+/// How long each step of the new version's blinks takes.
+pub const BLINK_INTERVAL: Duration = Duration::from_millis(350);
 /// How often plain mode prints rows that changed.
 pub const PLAIN_INTERVAL: Duration = Duration::from_secs(1);
 

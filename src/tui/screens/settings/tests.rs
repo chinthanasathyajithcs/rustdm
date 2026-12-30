@@ -636,29 +636,30 @@ fn the_list_scrolls_so_the_selected_row_shows_at_80_by_24() {
 }
 
 #[test]
-fn the_rustdm_row_shows_a_newer_version_and_u_and_b_update_or_go_back() {
+fn the_rustdm_row_shows_a_newer_version_and_u_opens_its_page() {
     let mut app = settings_app();
-    app.newer_rustdm = Some(crate::update::Release {
+    app.settings.selected = SettingsField::Rustdm;
+    assert_eq!(
+        send(&mut app, key(KeyCode::Char('u'))),
+        Some(Action::OpenPage(crate::update::newest_page())),
+        "with nothing newer, the newest release"
+    );
+    let newer = crate::update::Release {
         version: "9.0.0".into(),
         notes: String::new(),
-        setup_url: String::new(),
-        sum_url: String::new(),
-    });
-    app.settings.selected = SettingsField::Rustdm;
+    };
+    app.newer_rustdm = Some(newer.clone());
     let text = draw(&mut app);
     assert!(
         text.contains(&format!("{} · 9.0.0 is out", crate::VERSION)),
         "{text}"
     );
-    assert!(text.contains("u Update · b Go back"), "{text}");
+    assert!(text.contains("u Open the download page"), "{text}");
     assert_eq!(
         send(&mut app, key(KeyCode::Char('u'))),
-        Some(Action::UpdateRustdm(false))
+        Some(Action::OpenPage(newer.page()))
     );
-    assert_eq!(
-        send(&mut app, key(KeyCode::Char('b'))),
-        Some(Action::UpdateRustdm(true))
-    );
+    assert_eq!(send(&mut app, key(KeyCode::Char('b'))), None);
     assert_eq!(send(&mut app, key(KeyCode::Enter)), None);
 }
 

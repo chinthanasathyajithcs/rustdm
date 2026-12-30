@@ -16,6 +16,7 @@ use crate::tui::dialogs::save::SaveDialog;
 use crate::tui::dialogs::{Dialog, DialogTarget};
 use crate::tui::screens::logs::LogsState;
 use crate::tui::screens::settings::{SettingsField, SettingsState};
+use crate::tui::widgets::new_version;
 use ratatui::layout::Rect;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -163,6 +164,8 @@ pub struct HitMap {
     pub dialog: Vec<(Rect, DialogTarget)>,
     /// One row per field on the Settings screen.
     pub settings: Vec<(Rect, SettingsField)>,
+    /// The new version's button in the header, and the page it opens.
+    pub new_version: Option<(Rect, String)>,
     /// The Downloads screen's details panel, when it is shown.
     pub details: Option<DetailsLayout>,
 }
@@ -243,6 +246,8 @@ pub struct App {
     pub browsers_not_offered: bool,
     /// A newer rustdm, as rdmd's daily check last found.
     pub newer_rustdm: Option<crate::update::Release>,
+    /// How far the new version's button is through its blinks.
+    pub blink_step: u8,
     /// The version "Later" was said to (see `prefs`).
     pub update_later: Option<String>,
     /// The welcome page was answered (see `prefs`).
@@ -296,6 +301,7 @@ impl Default for App {
             extension_folder: None,
             browsers_not_offered: false,
             newer_rustdm: None,
+            blink_step: 0,
             update_later: None,
             welcomed: false,
             guided: false,
@@ -338,6 +344,24 @@ impl App {
             welcomed: self.welcomed,
             guided: self.guided,
         }
+    }
+
+    /// What rdmd's daily check says now. No window opens for it here: the user
+    /// may be in the middle of something.
+    pub fn set_newer_rustdm(&mut self, newer: Option<crate::update::Release>) {
+        if newer != self.newer_rustdm {
+            self.newer_rustdm = newer;
+            self.blink_step = 0;
+        }
+    }
+
+    /// Whether the new version's button still has to blink. It waits while
+    /// Help or a dialog is in front of it.
+    pub fn has_to_blink(&self) -> bool {
+        self.newer_rustdm.is_some()
+            && self.blink_step < new_version::LAST_STEP
+            && !self.help_open
+            && self.dialogs.is_empty()
     }
 
     /// Open "Update available" if a newer rustdm is out and "Later" wasn't
@@ -1502,7 +1526,7 @@ mod tests {
             app.notice,
             Some(Notice {
                 text: "boom".into(),
-                is_error: true
+                is_error: true,
             })
         );
     }

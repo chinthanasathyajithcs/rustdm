@@ -1,14 +1,15 @@
 //! The tray icon on Linux desktops: a StatusNotifierItem (ksni, over D-Bus),
 //! which KDE, Xfce, Cinnamon, MATE and others show, and GNOME with its
 //! AppIndicator extension. The same menu and tooltip as on Windows; a
-//! download that finishes or fails shows a notification through the
-//! desktop's `notify-send`, when it has one. Where the desktop shows no tray,
+//! download that finishes or fails, or a newer rustdm, shows a notification
+//! through the desktop's `notify-send`, when it has one. Where the desktop shows no tray,
 //! or not yet (its panel can start after rustdm at login), this goes on
 //! without an icon: the notifications still come, and the icon appears once
 //! there is a tray.
 
-use super::{apply, tooltip, Command, Note, Watcher, GONE_AFTER, POLL_EVERY};
-use crate::daemon::queue_store::{default_data_dir, DATA_DIR_ENV};
+use super::{
+    apply, data_dir, tooltip, Command, Note, UpdateWatcher, Watcher, GONE_AFTER, POLL_EVERY,
+};
 use crate::ipc::client::DaemonClient;
 use crate::ipc::transport::IpcEndpoint;
 use ksni::TrayMethods;
@@ -92,6 +93,7 @@ async fn serve(endpoint: IpcEndpoint) -> Result<(), String> {
         .await
         .map_err(|e| format!("no tray icon on this desktop: {e}"))?;
     let mut watcher = Watcher::default();
+    let mut updates = UpdateWatcher::new(data_dir(), Instant::now());
     let mut gone_since: Option<Instant> = None;
     let mut every = tokio::time::interval(POLL_EVERY);
     loop {
@@ -123,6 +125,10 @@ async fn serve(endpoint: IpcEndpoint) -> Result<(), String> {
                         for note in watcher.look(&list) {
                             notify(&note);
                         }
+                        if let Some(note) = updates.look(Instant::now()) {
+                            // Waits for a click, so on a thread of its own.
+                            std::thread::spawn(move || notify_with_page(&note));
+                        }
                         let tip = tooltip(&list);
                         handle.update(move |tray: &mut RustdmTray| tray.tip = tip).await;
                     }
@@ -149,7 +155,7 @@ struct Turn {
 
 impl Turn {
     fn take() -> std::io::Result<Self> {
-        let folder = std::env::var_os(DATA_DIR_ENV).map_or_else(default_data_dir, PathBuf::from);
+        let folder = data_dir();
         std::fs::create_dir_all(&folder)?;
         let turn = Self {
             file: folder.join("tray.pid"),
@@ -186,6 +192,43 @@ fn notify(note: &Note) {
     }
 }
 
+/// What `notify-send` prints when the notification was clicked.
+const CLICKED: &str = "default";
+
+/// Show `note`, wait until it is clicked or gone, and open its page on a
+/// click. A `notify-send` before 0.8 (Ubuntu 22.04, Debian 11) knows no
+/// clicks and fails: the note then says to open rustdm instead.
+fn notify_with_page(note: &Note) {
+    let Some(page) = &note.page else {
+        return notify(note);
+    };
+    let shown = std::process::Command::new("notify-send")
+        .arg(format!("--action={CLICKED}=Open"))
+        .args(notify_args(note))
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output();
+    match shown {
+        Ok(done) if done.status.success() => {
+            if was_clicked(&done.stdout) {
+                if let Err(e) = crate::tui::open_folder::open_web_page(page) {
+                    tracing::warn!("tray could not open {page}: {e}");
+                }
+            }
+        }
+        _ => notify(&Note {
+            text: "Open rustdm to download it.".to_string(),
+            ..note.clone()
+        }),
+    }
+}
+
+fn was_clicked(printed: &[u8]) -> bool {
+    String::from_utf8_lossy(printed)
+        .lines()
+        .any(|line| line.trim() == CLICKED)
+}
+
 /// `notify-send`'s arguments for `note`.
 pub fn notify_args(note: &Note) -> Vec<String> {
     let mut args = vec!["--app-name=rustdm".to_string(), "--icon=rustdm".to_string()];
@@ -211,11 +254,19 @@ mod tests {
     }
 
     #[test]
+    fn only_the_name_of_the_click_counts_as_one() {
+        assert!(was_clicked(b"default\n"));
+        assert!(!was_clicked(b""), "closed, or gone by itself");
+        assert!(!was_clicked(b"2\n"));
+    }
+
+    #[test]
     fn a_failure_is_urgent_and_a_title_never_reads_as_an_option() {
         let note = Note {
             title: "-rf.zip failed".to_string(),
             text: "link expired".to_string(),
             failed: true,
+            page: None,
         };
         assert_eq!(
             notify_args(&note),

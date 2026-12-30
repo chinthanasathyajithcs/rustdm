@@ -60,7 +60,7 @@ pub enum SettingsField {
     Brave,
     Chromium,
     Vivaldi,
-    /// rustdm itself: `u` updates it, `b` goes back to the version before.
+    /// rustdm itself: `u` opens the download page.
     Rustdm,
     /// The helper tools; these rows are not edited, they take `u` and `b`.
     YtDlp,
@@ -501,8 +501,10 @@ fn on_key(app: &mut App, key: &KeyEvent) -> Option<Action> {
             let which = app.settings.selected.claude()?;
             return claude_key(app, which, c);
         }
-        KeyCode::Char(c @ ('u' | 'b')) if app.settings.selected == SettingsField::Rustdm => {
-            return Some(Action::UpdateRustdm(c == 'b'));
+        KeyCode::Char('u') if app.settings.selected == SettingsField::Rustdm => {
+            let newer = app.newer_rustdm.as_ref();
+            let page = newer.map_or_else(crate::update::newest_page, |r| r.page());
+            return Some(Action::OpenPage(page));
         }
         KeyCode::Char('u') => return app.settings.selected.tool().map(Action::UpdateTool),
         KeyCode::Char('b') => return app.settings.selected.tool().map(Action::RollbackTool),
@@ -706,7 +708,7 @@ fn render_field_block(
     }
     if selected && field == SettingsField::Rustdm {
         let indent = Span::raw(" ".repeat((INDENT + LABEL_WIDTH) as usize));
-        let hint = Span::styled("u Update · b Go back to the version before", theme::DIM);
+        let hint = Span::styled("u Open the download page", theme::DIM);
         put_line(frame, rows, Line::from(vec![indent, hint]));
     }
     if field == SettingsField::OtherAiApps {

@@ -14,6 +14,11 @@ path = "src/lib.rs"
 name = "rdm"
 path = "src/main.rs"
 
+# What the Windows shortcuts open: starts rdm.exe in a window of its own.
+[[bin]]
+name = "rustdm"
+path = "src/bin/rustdm.rs"
+
 [[bin]]
 name = "rdm-test-tool"
 path = "src/bin/rdm-test-tool.rs"

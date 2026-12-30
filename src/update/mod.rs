@@ -1,14 +1,11 @@
-//! Keeping rustdm itself up to date (phase 4b). rdmd asks GitHub once a day
-//! whether a newer release is out and writes the answer to `update.json` in
-//! the data folder, where the dashboard reads it. `rdm update` downloads that
-//! release's setup file, checks its SHA-256, keeps this version's setup file
-//! for `rdm update --undo`, and runs the setup.
+//! Telling the user that a newer rustdm is out. rdmd asks GitHub once a day
+//! and writes the answer to `update.json` in the data folder; the tray shows a
+//! notification and the dashboard a message. Nothing is installed from here:
+//! both open the release's page, where the user downloads the new setup file
+//! or package.
 //!
-//! A release carries `rustdm-setup-<version>.exe` and, beside it,
-//! `rustdm-setup-<version>.exe.sha256` (the hex hash, optionally followed by
-//! the file name).
-
-pub mod cli;
+//! A release is told about once it has been out for `TELL_AFTER_SECS`, so one
+//! taken back soon after is never offered. GitHub's pre-releases never are.
 
 use crate::tools::version;
 use serde::{Deserialize, Serialize};
@@ -19,14 +16,21 @@ use std::time::Duration;
 pub const REPO: &str = "chinthanasathyajithcs/rustdm";
 /// How often rdmd asks.
 pub const CHECK_EVERY_SECS: u64 = 24 * 60 * 60;
+/// How long a release has to be out before anyone is told.
+pub const TELL_AFTER_SECS: u64 = 16 * 60 * 60;
 /// rdmd waits this long after starting before its first look.
 pub const FIRST_CHECK_AFTER: Duration = Duration::from_secs(60);
+/// rdmd looks at least this often whether a check is due.
+const LONGEST_WAIT_SECS: u64 = 60 * 60;
 const STATE_FILE: &str = "update.json";
-const UPDATES_FOLDER: &str = "updates";
-/// A release record is a few tens of KiB; a setup file some tens of MiB.
+/// How long after a notification the tray shows it again, for someone who
+/// never opens the dashboard and so never sees its message.
+pub const REMIND_AFTER_SECS: u64 = 7 * 24 * 60 * 60;
+/// The version the tray last showed a notification for, and when ("0.2.0
+/// 1798524241"). A file of its own: rdmd writes `update.json`, the tray this.
+const NOTIFIED_FILE: &str = "update-notified";
+/// A release record is a few tens of KiB.
 const RELEASE_CAP_BYTES: usize = 1024 * 1024;
-const SETUP_CAP_BYTES: u64 = 256 * 1024 * 1024;
-const SUM_CAP_BYTES: usize = 4 * 1024;
 /// "What's new" is cut to this many characters.
 const NOTES_CHARS: usize = 2000;
 
@@ -34,8 +38,6 @@ const NOTES_CHARS: usize = 2000;
 #[derive(Debug, Clone)]
 pub struct Sources {
     pub api_base: String,
-    /// Setup files must come from under here.
-    pub download_base: String,
     pub repo: String,
 }
 
@@ -43,20 +45,40 @@ impl Sources {
     pub fn github() -> Self {
         Self {
             api_base: crate::tools::pins::GITHUB_API.to_string(),
-            download_base: crate::tools::pins::GITHUB_DOWNLOADS.to_string(),
             repo: REPO.to_string(),
         }
     }
 }
 
-/// A newer release, and where its setup file is.
+/// A newer release.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Release {
     pub version: String,
     /// What's new, as the release says it (cut short).
     pub notes: String,
-    pub setup_url: String,
-    pub sum_url: String,
+}
+
+impl Release {
+    /// The page with its files.
+    pub fn page(&self) -> String {
+        format!("https://github.com/{REPO}/releases/tag/v{}", self.version)
+    }
+}
+
+/// The page with the newest release's files.
+pub fn newest_page() -> String {
+    format!("https://github.com/{REPO}/releases/latest")
+}
+
+/// What GitHub's newest release means for the rustdm that asks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Latest {
+    NothingNewer,
+    /// There is a newer one, to tell about from this time on.
+    NotYet {
+        until: u64,
+    },
+    Newer(Release),
 }
 
 /// What rdmd last found, kept in `update.json`.
@@ -67,9 +89,9 @@ pub struct UpdateState {
     /// A release newer than the rustdm that looked, if there was one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub newer: Option<Release>,
-    /// The setup file of the version before the last update, for undo.
+    /// When a release that was too young has been out long enough.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub previous_setup: Option<PathBuf>,
+    pub look_again_unix: Option<u64>,
 }
 
 impl UpdateState {
@@ -94,8 +116,41 @@ impl UpdateState {
             .filter(|r| is_newer(&r.version, current))
     }
 
-    pub fn is_stale(&self, now: u64) -> bool {
+    /// The last look is a day old, or a young release has come of age.
+    pub fn is_due(&self, now: u64) -> bool {
         now.saturating_sub(self.checked_unix) >= CHECK_EVERY_SECS
+            || self.look_again_unix.is_some_and(|at| now >= at)
+    }
+
+    /// How long rdmd may sleep before it asks `is_due` again.
+    fn wait_from(&self, now: u64) -> Duration {
+        let wait = self
+            .look_again_unix
+            .and_then(|at| at.checked_sub(now))
+            .filter(|&secs| secs > 0)
+            .unwrap_or(LONGEST_WAIT_SECS);
+        Duration::from_secs(wait.min(LONGEST_WAIT_SECS))
+    }
+}
+
+/// The newer release to show a notification for: when it is new, then once a
+/// week until it is installed. It is noted down as shown. Not returned when
+/// that fails, or it would come again at every look.
+pub fn to_notify(data_dir: &Path, current: &str, now: u64) -> Option<Release> {
+    let newer = UpdateState::load(data_dir).newer_than(current)?.clone();
+    let file = data_dir.join(NOTIFIED_FILE);
+    let noted = std::fs::read_to_string(&file).unwrap_or_default();
+    if let Some((version, at)) = parse_notified(&noted) {
+        if version == newer.version && now.saturating_sub(at) < REMIND_AFTER_SECS {
+            return None;
+        }
+    }
+    match std::fs::write(&file, format!("{} {now}", newer.version)) {
+        Ok(()) => Some(newer),
+        Err(e) => {
+            tracing::warn!("couldn't note the update notification: {e}");
+            None
+        }
     }
 }
 
@@ -128,9 +183,25 @@ pub fn setup_name(version: &str) -> String {
     format!("rustdm-setup-{}.exe", version.trim_start_matches('v'))
 }
 
+/// The version and the time in `NOTIFIED_FILE`.
+fn parse_notified(text: &str) -> Option<(&str, u64)> {
+    let (version, at) = text.trim().split_once(' ')?;
+    Some((version, at.parse().ok()?))
+}
+
+/// Whether a release's file is the one to install on this system.
+fn installs_here(file: &str, version: &str) -> bool {
+    if cfg!(windows) {
+        file == setup_name(version)
+    } else {
+        file.ends_with(".deb") || file.ends_with(".rpm")
+    }
+}
+
 #[derive(Deserialize)]
 struct ApiRelease {
     tag_name: String,
+    published_at: String,
     #[serde(default)]
     body: Option<String>,
     #[serde(default)]
@@ -140,16 +211,15 @@ struct ApiRelease {
 #[derive(Deserialize)]
 struct ApiAsset {
     name: String,
-    browser_download_url: String,
 }
 
-/// GET `url`, reading at most `cap` bytes; `None` when GitHub has no such
-/// thing (404), as before rustdm's first release.
-async fn get_capped(
-    client: &reqwest::Client,
-    url: &str,
-    cap: usize,
-) -> Result<Option<Vec<u8>>, String> {
+/// GitHub's record of the newest release; `None` before there is one.
+async fn newest(client: &reqwest::Client, sources: &Sources) -> Result<Option<ApiRelease>, String> {
+    let url = format!(
+        "{}/repos/{}/releases/latest",
+        sources.api_base.trim_end_matches('/'),
+        sources.repo
+    );
     let mut response = client
         .get(url)
         .header(reqwest::header::ACCEPT, "application/vnd.github+json")
@@ -165,249 +235,105 @@ async fn get_capped(
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
         body.extend_from_slice(&chunk);
-        if body.len() > cap {
+        if body.len() > RELEASE_CAP_BYTES {
             return Err("GitHub's answer is far too big".to_string());
         }
     }
-    Ok(Some(body))
+    serde_json::from_slice(&body)
+        .map(Some)
+        .map_err(|_| "GitHub's release record is unreadable".to_string())
 }
 
-/// The release tagged `tag`, or the latest one.
-async fn release(
-    client: &reqwest::Client,
-    sources: &Sources,
-    tag: Option<&str>,
-) -> Result<Option<Release>, String> {
-    let which = match tag {
-        Some(tag) => format!("tags/{tag}"),
-        None => "latest".to_string(),
-    };
-    let url = format!(
-        "{}/repos/{}/releases/{which}",
-        sources.api_base.trim_end_matches('/'),
-        sources.repo
-    );
-    // No release yet (or none with that tag): nothing to install.
-    let Some(body) = get_capped(client, &url, RELEASE_CAP_BYTES).await? else {
-        return Ok(None);
-    };
-    let found: ApiRelease =
-        serde_json::from_slice(&body).map_err(|_| "GitHub's release record is unreadable")?;
-    let allowed = format!(
-        "{}/{}/releases/download/",
-        sources.download_base.trim_end_matches('/'),
-        sources.repo
-    );
-    let asset = |name: &str| {
-        found
-            .assets
-            .iter()
-            .find(|a| a.name == name)
-            .map(|a| a.browser_download_url.clone())
-            .filter(|url| url.starts_with(&allowed))
-    };
-    let setup = setup_name(&found.tag_name);
-    let (Some(setup_url), Some(sum_url)) = (asset(&setup), asset(&format!("{setup}.sha256")))
-    else {
-        // A release without a Windows setup (or its hash) is none to install.
-        return Ok(None);
-    };
-    Ok(Some(Release {
-        version: found.tag_name.trim_start_matches('v').to_string(),
-        notes: found
-            .body
-            .unwrap_or_default()
-            .trim()
-            .chars()
-            .take(NOTES_CHARS)
-            .collect(),
-        setup_url,
-        sum_url,
-    }))
-}
-
-/// The latest release when it is newer than `current`.
-pub async fn latest_newer(
+/// Ask GitHub for its newest release and compare it with `current`.
+pub async fn latest(
     client: &reqwest::Client,
     sources: &Sources,
     current: &str,
-) -> Result<Option<Release>, String> {
-    Ok(release(client, sources, None)
-        .await?
-        .filter(|r| is_newer(&r.version, current)))
-}
-
-/// The release of `version` itself (for undo), if it has a setup file.
-pub async fn release_of(
-    client: &reqwest::Client,
-    sources: &Sources,
-    version: &str,
-) -> Result<Option<Release>, String> {
-    release(client, sources, Some(&format!("v{version}"))).await
-}
-
-/// The hash in a `.sha256` file: its first word, 64 hex characters.
-fn parse_sum(text: &str) -> Option<String> {
-    let word = text.split_whitespace().next()?.to_ascii_lowercase();
-    (word.len() == 64 && word.bytes().all(|b| b.is_ascii_hexdigit())).then_some(word)
-}
-
-/// Download `release`'s setup file into `folder`, checking it against its
-/// published SHA-256. A file that doesn't match is deleted.
-pub async fn fetch_setup(
-    client: &reqwest::Client,
-    release: &Release,
-    folder: &Path,
-) -> Result<PathBuf, String> {
-    let sum_text = get_capped(client, &release.sum_url, SUM_CAP_BYTES)
-        .await?
-        .ok_or("the release's SHA-256 file is missing")?;
-    let want = parse_sum(&String::from_utf8_lossy(&sum_text))
-        .ok_or("the release's SHA-256 file isn't a SHA-256")?;
-    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-    let path = folder.join(setup_name(&release.version));
-    let mut response = client
-        .get(&release.setup_url)
-        .send()
-        .await
-        .map_err(|e| format!("couldn't download the setup file: {e}"))?;
-    if !response.status().is_success() {
-        return Err(format!(
-            "the setup file answered {}",
-            response.status().as_u16()
-        ));
-    }
-    let mut file = std::fs::File::create(&path).map_err(|e| e.to_string())?;
-    let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
-    let mut size = 0u64;
-    while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
-        size += chunk.len() as u64;
-        if size > SETUP_CAP_BYTES {
-            drop(file);
-            let _ = std::fs::remove_file(&path);
-            return Err("the setup file is far too big".to_string());
-        }
-        hash.update(&chunk);
-        std::io::Write::write_all(&mut file, &chunk).map_err(|e| e.to_string())?;
-    }
-    drop(file);
-    let got: String = hash
-        .finish()
-        .as_ref()
+    now: u64,
+) -> Result<Latest, String> {
+    let Some(found) = newest(client, sources).await? else {
+        return Ok(Latest::NothingNewer);
+    };
+    let version = found.tag_name.trim_start_matches('v').to_string();
+    let has_file = found
+        .assets
         .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    if got != want {
-        let _ = std::fs::remove_file(&path);
-        return Err("the setup file doesn't match its SHA-256; it was deleted".to_string());
+        .any(|file| installs_here(&file.name, &version));
+    if !is_newer(&version, current) || !has_file {
+        return Ok(Latest::NothingNewer);
     }
-    Ok(path)
-}
-
-pub fn updates_folder(data_dir: &Path) -> PathBuf {
-    data_dir.join(UPDATES_FOLDER)
-}
-
-/// Start a setup file without questions; it closes rustdm, installs, and
-/// starts rdmd again. Not waited for. Windows only.
-pub fn run_setup(setup: &Path) -> std::io::Result<()> {
-    if !cfg!(windows) {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "updates install on Windows only",
-        ));
+    let out_since = found
+        .published_at
+        .parse::<jiff::Timestamp>()
+        .ok()
+        .and_then(|at| u64::try_from(at.as_second()).ok())
+        .ok_or("GitHub's release record has an unreadable date")?;
+    let until = out_since.saturating_add(TELL_AFTER_SECS);
+    if now < until {
+        return Ok(Latest::NotYet { until });
     }
-    std::process::Command::new(setup)
-        .args([
-            "/VERYSILENT",
-            "/SUPPRESSMSGBOXES",
-            "/NORESTART",
-            "/CLOSEAPPLICATIONS",
-        ])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map(|_| ())
+    let notes = found.body.unwrap_or_default();
+    Ok(Latest::Newer(Release {
+        version,
+        notes: notes.trim().chars().take(NOTES_CHARS).collect(),
+    }))
 }
 
-/// Show the newest release in the user's browser, for systems where its
-/// package is installed by hand.
-pub fn open_release_page() -> std::io::Result<()> {
-    crate::tui::open_folder::spawn_detached("xdg-open".into(), vec![release_page().into()])
-}
-
-/// The page with the newest release's files.
-pub fn release_page() -> String {
-    format!("https://github.com/{REPO}/releases/latest")
-}
-
-/// Run `rdm update` (or `rdm update --undo`) in a console window of its
-/// own, which waits for Enter at the end. Windows only.
-pub fn open_window(undo: bool) -> std::io::Result<()> {
-    if !cfg!(windows) {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "updates install on Windows only",
-        ));
-    }
-    let rdm = crate::mcp::install::this_rdm()?;
-    let folder = rdm.parent().map(Path::to_path_buf).unwrap_or_default();
-    let mut command = std::process::Command::new("cmd");
-    command
-        .args(["/C", "start", "", "/D"])
-        .arg(folder)
-        .arg(crate::console::this_host_exe())
-        .arg(&rdm)
-        .arg("update");
-    if undo {
-        command.arg("--undo");
-    }
-    crate::console::keep_std_handles_to_self();
-    command
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map(|_| ())
-}
-
-/// rdmd's daily look: when the last one is a day old, ask GitHub and save
-/// the answer. Errors are only logged; the next look tries again.
-pub async fn check_if_due(data_dir: &Path, sources: &Sources) {
-    let now = crate::tools::release::now_unix();
-    let mut state = UpdateState::load(data_dir);
-    if !state.is_stale(now) {
+/// rdmd's look: when a check is due, ask GitHub and save the answer. Errors
+/// are only logged; the next look tries again.
+pub async fn check_if_due(data_dir: &Path, sources: &Sources, now: u64) {
+    if !UpdateState::load(data_dir).is_due(now) {
         return;
     }
     let client = crate::engine::build_client();
-    match latest_newer(&client, sources, crate::VERSION).await {
-        Ok(newer) => {
-            if let Some(r) = &newer {
-                tracing::info!("rustdm {} is out", r.version);
-            }
-            state.newer = newer;
-            state.checked_unix = now;
-            if let Err(e) = state.save(data_dir) {
-                tracing::warn!("couldn't save the update check: {e}");
-            }
+    let (newer, look_again_unix) = match latest(&client, sources, crate::VERSION, now).await {
+        Ok(Latest::NothingNewer) => (None, None),
+        Ok(Latest::NotYet { until }) => (None, Some(until)),
+        Ok(Latest::Newer(release)) => {
+            tracing::info!("rustdm {} is out", release.version);
+            (Some(release), None)
         }
-        Err(e) => tracing::warn!("update check failed: {e}"),
+        Err(e) => {
+            tracing::warn!("update check failed: {e}");
+            return;
+        }
+    };
+    let state = UpdateState {
+        checked_unix: now,
+        newer,
+        look_again_unix,
+    };
+    if let Err(e) = state.save(data_dir) {
+        tracing::warn!("couldn't save the update check: {e}");
     }
 }
 
-/// Look every hour whether the daily check is due, for as long as rdmd runs.
+/// Look every hour whether a check is due, and right when a young release has
+/// been out long enough, for as long as rdmd runs.
 pub async fn keep_checking(data_dir: PathBuf, sources: Sources) {
+    use crate::tools::release::now_unix;
     tokio::time::sleep(FIRST_CHECK_AFTER).await;
     loop {
-        check_if_due(&data_dir, &sources).await;
-        tokio::time::sleep(Duration::from_secs(60 * 60)).await;
+        check_if_due(&data_dir, &sources, now_unix()).await;
+        let wait = UpdateState::load(&data_dir).wait_from(now_unix());
+        tokio::time::sleep(wait).await;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn found(version: &str) -> UpdateState {
+        UpdateState {
+            checked_unix: 1_000,
+            newer: Some(Release {
+                version: version.into(),
+                notes: "Faster".into(),
+            }),
+            look_again_unix: None,
+        }
+    }
 
     #[test]
     fn only_a_higher_version_is_newer() {
@@ -432,37 +358,67 @@ mod tests {
     }
 
     #[test]
-    fn a_sum_file_gives_its_first_word_as_the_hash() {
-        let hash = "A".repeat(64);
-        assert_eq!(
-            parse_sum(&format!("{hash}  rustdm-setup-0.2.0.exe\n")),
-            Some("a".repeat(64))
-        );
-        assert_eq!(parse_sum("not a hash"), None);
-        assert_eq!(parse_sum(""), None);
-    }
-
-    #[test]
     fn the_state_survives_a_save_and_says_when_a_check_is_due() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(UpdateState::load(dir.path()), UpdateState::default());
-        let state = UpdateState {
-            checked_unix: 1_000,
-            newer: Some(Release {
-                version: "0.2.0".into(),
-                notes: "Faster".into(),
-                setup_url: "u".into(),
-                sum_url: "s".into(),
-            }),
-            previous_setup: None,
-        };
+        let state = found("0.2.0");
         state.save(dir.path()).unwrap();
         let again = UpdateState::load(dir.path());
         assert_eq!(again, state);
-        assert!(!again.is_stale(1_000 + CHECK_EVERY_SECS - 1));
-        assert!(again.is_stale(1_000 + CHECK_EVERY_SECS));
+        assert!(!again.is_due(1_000 + CHECK_EVERY_SECS - 1));
+        assert!(again.is_due(1_000 + CHECK_EVERY_SECS));
         assert!(again.newer_than("0.1.0").is_some());
         assert!(again.newer_than("0.2.0").is_none(), "already that version");
+    }
+
+    #[test]
+    fn a_state_of_a_version_that_installed_updates_is_still_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = r#"{"checked_unix": 5, "previous_setup": "C:\\s.exe",
+            "newer": {"version": "0.2.0", "notes": "", "setup_url": "u", "sum_url": "s"}}"#;
+        std::fs::write(dir.path().join(STATE_FILE), old).unwrap();
+        let state = UpdateState::load(dir.path());
+        assert_eq!(state.checked_unix, 5);
+        assert_eq!(state.newer.unwrap().version, "0.2.0");
+    }
+
+    #[test]
+    fn rdmd_sleeps_an_hour_or_until_a_young_release_is_ready() {
+        let waiting = |at| UpdateState {
+            look_again_unix: Some(at),
+            ..UpdateState::default()
+        };
+        let hour = Duration::from_secs(LONGEST_WAIT_SECS);
+        assert_eq!(UpdateState::default().wait_from(1_000), hour);
+        assert_eq!(waiting(1_600).wait_from(1_000), Duration::from_secs(600));
+        assert_eq!(waiting(90_000).wait_from(1_000), hour);
+        // Already past, as after a failed check: not again at once.
+        assert_eq!(waiting(1_000).wait_from(1_000), hour);
+        assert_eq!(waiting(900).wait_from(1_000), hour);
+    }
+
+    #[test]
+    fn a_version_is_notified_about_when_it_is_new_and_then_once_a_week() {
+        let dir = tempfile::tempdir().unwrap();
+        let start = 1_000_000;
+        let version = |current: &str, now: u64| {
+            to_notify(dir.path(), current, now).map(|release| release.version)
+        };
+        assert_eq!(version("0.1.0", start), None, "nothing found yet");
+        found("0.2.0").save(dir.path()).unwrap();
+        assert_eq!(version("0.2.0", start), None, "already that version");
+        assert_eq!(version("0.1.0", start).as_deref(), Some("0.2.0"));
+        assert_eq!(version("0.1.0", start + REMIND_AFTER_SECS - 1), None);
+
+        let week_later = start + REMIND_AFTER_SECS;
+        assert_eq!(version("0.1.0", week_later).as_deref(), Some("0.2.0"));
+        assert_eq!(version("0.1.0", week_later + 60), None, "reminded just now");
+        let updated = week_later + REMIND_AFTER_SECS;
+        assert_eq!(version("0.2.0", updated), None, "installed meanwhile");
+
+        found("0.3.0").save(dir.path()).unwrap();
+        let next = version("0.1.0", week_later + 120);
+        assert_eq!(next.as_deref(), Some("0.3.0"), "a new one at once");
     }
 
     #[test]

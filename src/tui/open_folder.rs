@@ -34,6 +34,22 @@ pub fn open_folder(path: &Path) -> io::Result<()> {
     spawn_detached(command, args)
 }
 
+/// Show a web page in the user's browser without waiting for it.
+pub fn open_web_page(page: &str) -> io::Result<()> {
+    spawn_detached(page_opener().into(), vec![page.into()])
+}
+
+/// The program that hands a web address to the user's browser.
+fn page_opener() -> &'static str {
+    if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    }
+}
+
 /// `path` if its folder exists. Otherwise the first folder on the way to it
 /// that is missing, so the one above that (which exists) is opened: a queued
 /// download's folder is only made when it starts, and Explorer opens Documents

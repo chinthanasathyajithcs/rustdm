@@ -5,6 +5,7 @@
 //! program's. Everything here outside `windows.rs` is plain path logic that is
 //! tested on every platform.
 
+use crate::starter;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -37,13 +38,15 @@ impl Place {
 /// What a shortcut points at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
-    /// The `rdm.exe` that opens the dashboard; its own icon is the shortcut's.
-    pub exe: PathBuf,
+    /// The program the shortcut starts, so that the dashboard gets a window
+    /// and a taskbar button of its own: the starter beside `rdm.exe`, or the
+    /// console host for an `rdm.exe` that stands alone.
+    pub program: PathBuf,
+    pub arguments: String,
+    /// The program whose icon the shortcut shows.
+    pub icon: PathBuf,
     /// The folder the dashboard starts in: the one holding `rdm.exe`.
     pub working_dir: PathBuf,
-    /// The console host the shortcut runs `exe` in, so the dashboard gets a
-    /// window and a taskbar button of its own.
-    pub host: PathBuf,
 }
 
 impl Target {
@@ -52,29 +55,36 @@ impl Target {
             Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
             _ => PathBuf::from("."),
         };
+        let (program, arguments, icon) = match starter::starter_beside(exe) {
+            Some(starter) => (starter.clone(), String::new(), starter),
+            None => (
+                crate::console::this_host_exe(),
+                format!("\"{}\"", exe.display()),
+                exe.to_path_buf(),
+            ),
+        };
         Target {
-            exe: exe.to_path_buf(),
+            program,
+            arguments,
+            icon,
             working_dir,
-            host: crate::console::this_host_exe(),
         }
-    }
-
-    /// The shortcut's arguments: the console host runs this command line.
-    pub fn arguments(&self) -> String {
-        format!("\"{}\"", self.exe.display())
     }
 }
 
-/// What a shortcut with this path and these arguments opens, and whether it
-/// opens it in a window of its own (through the console host).
+/// The `rdm.exe` a shortcut with this path and these arguments opens, and
+/// whether it opens it in a window of its own (through the starter or the
+/// console host).
 pub fn opened_exe(path: &Path, arguments: &str) -> (PathBuf, bool) {
     // Split on both slashes: the path is a Windows one, read on any system in tests.
     let text = path.to_string_lossy();
     let name = text.rsplit(['\\', '/']).next().unwrap_or_default();
-    let through_host = name.eq_ignore_ascii_case("conhost.exe");
-    if through_host {
+    if name.eq_ignore_ascii_case("conhost.exe") {
         let exe = arguments.trim().trim_matches('"');
         (PathBuf::from(exe), true)
+    } else if name.eq_ignore_ascii_case(starter::STARTER_FILE) {
+        let folder = &text[..text.len() - name.len()];
+        (PathBuf::from(format!("{folder}rdm.exe")), true)
     } else {
         (path.to_path_buf(), false)
     }
@@ -88,7 +98,7 @@ pub struct Found {
     /// `None` when there is no shortcut there; otherwise what it points at,
     /// which is empty if Windows could not read the shortcut.
     pub points_to: Option<PathBuf>,
-    /// It opens rdm through the console host, in a window of its own.
+    /// It opens rdm in a window of its own, not in a terminal's tab.
     pub own_window: bool,
 }
 
@@ -224,17 +234,35 @@ mod tests {
     }
 
     #[test]
-    fn the_shortcut_opens_rdm_in_the_console_host_with_rdms_icon() {
-        let target = Target::for_exe(Path::new(r"C:\rustdm\rdm.exe"));
-        assert_eq!(
-            target.host.file_name().unwrap().to_ascii_lowercase(),
-            "conhost.exe"
-        );
-        assert_eq!(target.arguments(), r#""C:\rustdm\rdm.exe""#);
+    fn the_shortcut_opens_the_starter_in_rdms_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let starter = dir.path().join("rustdm.exe");
+        std::fs::write(&starter, b"").unwrap();
+        let target = Target::for_exe(&dir.path().join("rdm.exe"));
+        assert_eq!(target.program, starter);
+        assert_eq!(target.icon, starter);
+        assert_eq!(target.arguments, "");
+        assert_eq!(target.working_dir, dir.path());
     }
 
     #[test]
-    fn a_shortcut_through_the_console_host_names_the_rdm_it_runs() {
+    fn an_rdm_that_stands_alone_opens_in_the_console_host() {
+        let exe = Path::new(r"C:\no starter here\rdm.exe");
+        let target = Target::for_exe(exe);
+        assert_eq!(
+            target.program.file_name().unwrap().to_ascii_lowercase(),
+            "conhost.exe"
+        );
+        assert_eq!(target.arguments, r#""C:\no starter here\rdm.exe""#);
+        assert_eq!(target.icon, exe);
+    }
+
+    #[test]
+    fn a_shortcut_names_the_rdm_it_runs() {
+        assert_eq!(
+            opened_exe(Path::new(r"C:\rustdm\rustdm.exe"), ""),
+            (PathBuf::from(r"C:\rustdm\rdm.exe"), true)
+        );
         assert_eq!(
             opened_exe(
                 Path::new(r"C:\Windows\System32\CONHOST.EXE"),
@@ -267,7 +295,6 @@ mod tests {
     #[test]
     fn the_target_starts_in_the_folder_that_holds_rdm() {
         let target = Target::for_exe(Path::new("/opt/rdm/rdm.exe"));
-        assert_eq!(target.exe, PathBuf::from("/opt/rdm/rdm.exe"));
         assert_eq!(target.working_dir, PathBuf::from("/opt/rdm"));
     }
 

@@ -46,7 +46,8 @@ jobs:
       - name: Run tests
         run: cargo test --features testing
 
-      # A build to try by hand: rdm.exe is the whole program (daemon, tray and browser host too).
+      # A build to try by hand: rdm.exe is the whole program (daemon, tray and
+      # browser host too), rustdm.exe opens its dashboard in a window.
       - name: Build Windows programs
         if: matrix.os == 'windows-latest'
         run: cargo build --release --bins
@@ -58,6 +59,7 @@ jobs:
           name: rdm-windows
           path: |
             target/release/rdm.exe
+            target/release/rustdm.exe
           if-no-files-found: error
           retention-days: 14
 
@@ -106,9 +108,14 @@ jobs:
           function UserPath { (Get-Item HKCU:\Environment).GetValue('Path', '', 'DoNotExpandEnvironmentNames') }
           $mine = '%USERPROFILE%\my tools;C:\other'
           Set-ItemProperty HKCU:\Environment Path $mine -Type ExpandString
+          # What an update must leave alone: the download list and the settings.
+          $data = Join-Path $env:LOCALAPPDATA 'rustdm'
+          New-Item -ItemType Directory -Force $data | Out-Null
+          Set-Content "$data\kept.txt" 'mine'
           foreach ($time in 1, 2) {
             Run $setup.FullName @('/CURRENTUSER', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/TASKS=""', "/DIR=$app")
             if ((UserPath) -ne "$mine;$app") { throw "after setup ${time}: $(UserPath)" }
+            if ((Get-Content "$data\kept.txt") -ne 'mine') { throw "setup ${time} changed the data folder" }
           }
           $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User')
           if ((Get-Command rdm).Source -ne "$app\rdm.exe") { throw 'rdm is not found' }
@@ -131,7 +138,8 @@ jobs:
             if (-not (Test-Path $link)) { throw "$link is missing" }
             $made = $shell.CreateShortcut($link)
             "$link runs $($made.TargetPath) $($made.Arguments)"
-            if ("$($made.TargetPath) $($made.Arguments)" -notlike "*$new\rdm.exe*") { throw "$link runs something else" }
+            $want = if ($link -like '*Startup*') { "$new\rdm.exe daemon start" } else { "$new\rustdm.exe" }
+            if ("$($made.TargetPath) $($made.Arguments)".Trim() -ne $want) { throw "$link does not run $want" }
           }
           if (Test-Path "$app\rdm.exe") { throw 'the first copy is still there' }
           $status = & "$new\rdm.exe" browser status
