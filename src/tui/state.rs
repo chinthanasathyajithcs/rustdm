@@ -237,6 +237,8 @@ pub struct App {
     /// Index of the first visible table row.
     pub table_offset: usize,
     pub notice: Option<Notice>,
+    /// How many columns a notice that opens a web page has moved.
+    pub notice_moved: usize,
     /// Where Claude is set up to use rustdm (the Settings screen's Claude rows).
     pub claude: Vec<crate::mcp::install::PlaceReport>,
     /// The browsers on this computer, and when each one's extension was heard.
@@ -295,6 +297,7 @@ impl Default for App {
             page_ask: None,
             table_offset: 0,
             notice: None,
+            notice_moved: 0,
             claude: Vec::new(),
             browsers: Vec::new(),
             extension_folder: None,
@@ -667,6 +670,14 @@ impl App {
         }
         self.history.push_back(notice.clone());
         self.notice = Some(notice);
+        self.notice_moved = 0;
+    }
+
+    /// Whether the footer's message moves: one that opens a web page does, to
+    /// be noticed. It rests while Help or a dialog is in front of it.
+    pub fn notice_moves(&self) -> bool {
+        let opens_page = self.notice.as_ref().is_some_and(|n| n.page.is_some());
+        opens_page && !self.help_open && self.dialogs.is_empty()
     }
 
     pub fn select_tab(&mut self, tab: Tab) {

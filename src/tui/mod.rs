@@ -51,6 +51,8 @@ pub const REFRESH_INTERVAL: Duration = Duration::from_millis(500);
 pub const CLAUDE_INTERVAL: Duration = Duration::from_secs(3);
 /// How often the dashboard reads whether rdmd found a newer rustdm.
 pub const UPDATE_INTERVAL: Duration = Duration::from_secs(60);
+/// How often a footer message that opens a web page moves by one column.
+pub const SLIDE_INTERVAL: Duration = Duration::from_millis(150);
 /// How often plain mode prints rows that changed.
 pub const PLAIN_INTERVAL: Duration = Duration::from_secs(1);
 

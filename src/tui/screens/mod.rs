@@ -19,7 +19,7 @@ use ratatui::crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
 };
 use ratatui::layout::{Constraint, Layout, Position, Rect};
-use ratatui::style::Modifier;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
@@ -262,15 +262,15 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) -> Option<(Rect, Stri
                 theme::SUCCESS
             };
             let text = console_text::shown(&notice.text).into_owned();
-            let style = match &notice.page {
+            match &notice.page {
                 Some(page) => {
-                    let width = (text.chars().count() as u16).min(area.width);
-                    link = Some((Rect { width, ..area }, page.clone()));
-                    style.add_modifier(Modifier::UNDERLINED)
+                    // All of the line: words that move are hard to hit.
+                    link = Some((area, page.clone()));
+                    let style = style.add_modifier(Modifier::UNDERLINED);
+                    moving_line(&text, area.width as usize, app.notice_moved, style)
                 }
-                None => style,
-            };
-            Line::from(Span::styled(text, style))
+                None => Line::from(Span::styled(text, style)),
+            }
         }
         None => Line::from(footer_spans(&keys_that_fit(
             help::keys(app.screen),
@@ -279,6 +279,29 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) -> Option<(Rect, Stri
     };
     frame.render_widget(Paragraph::new(line), area);
     link
+}
+
+/// Empty columns between the end of a moving message and its start.
+const MOVING_GAP: usize = 8;
+
+/// `text` after moving `moved` columns to the left on a line `width` columns
+/// wide. What leaves on the left comes back on the right, so a message longer
+/// than the line can be read too.
+fn moving_line(text: &str, width: usize, moved: usize, style: Style) -> Line<'static> {
+    let mut belt: Vec<Option<char>> = text.chars().map(Some).collect();
+    belt.resize((belt.len() + MOVING_GAP).max(width), None);
+    let start = moved % belt.len();
+    belt.rotate_left(start);
+    let spans = belt[..width]
+        .chunk_by(|a, b| a.is_some() == b.is_some())
+        .map(|run| {
+            let piece: String = run.iter().map(|c| c.unwrap_or(' ')).collect();
+            match run[0] {
+                Some(_) => Span::styled(piece, style),
+                None => Span::raw(piece),
+            }
+        });
+    Line::from_iter(spans)
 }
 
 /// "a Add · p Pause" with each key picked out from what it does.

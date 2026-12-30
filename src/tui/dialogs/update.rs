@@ -262,6 +262,48 @@ mod tests {
     }
 
     #[test]
+    fn the_footer_message_moves_and_comes_back_on_the_right() {
+        const TEXT: &str = "rustdm 9.0.0 is out: click here to get it, or see Settings (s).";
+        let mut app = App::default();
+        app.set_newer_rustdm(Some(release("9.0.0")));
+        assert!(app.notice_moves());
+        let footer = |app: &mut App, width: u16| {
+            let mut terminal = Terminal::new(TestBackend::new(width, 30)).unwrap();
+            terminal.draw(|f| render(f, app)).unwrap();
+            screen_text(&terminal).lines().nth(29).unwrap().to_string()
+        };
+        assert!(footer(&mut app, 100).starts_with(TEXT), "readable at once");
+        app.notice_moved = 7;
+        let moved = footer(&mut app, 100);
+        assert!(moved.starts_with("9.0.0 is out"), "{moved}");
+        assert!(moved.ends_with("rustdm "), "{moved}");
+        app.notice_moved = 100;
+        assert!(footer(&mut app, 100).starts_with(TEXT), "once around");
+
+        // A window narrower than the message shows all of it in turn.
+        app.notice_moved = 40;
+        assert!(footer(&mut app, 40).starts_with("t, or see Settings (s)."));
+    }
+
+    #[test]
+    fn the_footer_message_rests_behind_other_things_and_others_never_move() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::with_prefs(&dir.path().join("p.json"));
+        app.set_newer_rustdm(Some(release("9.0.0")));
+        app.help_open = true;
+        assert!(!app.notice_moves(), "Help is open");
+        app.help_open = false;
+        app.offer_update();
+        assert!(!app.notice_moves(), "a dialog is open");
+        app.dialogs.clear();
+        app.notice_moved = 5;
+        app.notify("Added dl_1", false);
+        assert!(!app.notice_moves());
+        app.set_newer_rustdm(Some(release("9.1.0")));
+        assert_eq!(app.notice_moved, 0, "a new message starts at the left");
+    }
+
+    #[test]
     fn a_click_on_the_footer_message_opens_the_page() {
         let mut app = App::default();
         app.set_newer_rustdm(Some(release("9.0.0")));
@@ -269,9 +311,10 @@ mod tests {
         let (area, page) = app.hits.notice.clone().unwrap();
         assert_eq!((area.y, page), (29, release("9.0.0").page()));
         let open = Some(Action::OpenPage(release("9.0.0").page()));
+        assert_eq!(area.width, 100, "the words move, so all of the line");
         assert_eq!(click(&mut app, area.x, 29), open);
         assert_eq!(click(&mut app, area.right() - 1, 29), open);
-        assert_eq!(click(&mut app, area.right(), 29), None, "beside the text");
+        assert_eq!(click(&mut app, area.x, 28), None, "above the line");
 
         app.help_open = true;
         assert_eq!(click(&mut app, area.x, 29), None, "Help covers it");
