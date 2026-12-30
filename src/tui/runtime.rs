@@ -11,7 +11,7 @@ use crate::tui::screens::logs;
 use crate::tui::state::{App, Screen};
 use crate::tui::window::{self, OwnWindow, Watch};
 use crate::tui::{
-    screens, TuiResult, CLAUDE_INTERVAL, REFRESH_INTERVAL, SLIDE_INTERVAL, UPDATE_INTERVAL,
+    screens, TuiResult, BLINK_INTERVAL, CLAUDE_INTERVAL, REFRESH_INTERVAL, UPDATE_INTERVAL,
 };
 use ratatui::backend::Backend;
 use ratatui::crossterm::event::Event;
@@ -43,9 +43,9 @@ pub async fn run_app<B: Backend>(
     let (picked_tx, mut picked_rx) = mpsc::channel(1);
     let (connected_tx, mut connected_rx) = mpsc::channel(1);
     let mut refresh_timer = tokio::time::interval(REFRESH_INTERVAL);
-    let mut slide_timer = tokio::time::interval(SLIDE_INTERVAL);
-    // It stands still most of the time: no catching up when it is used again.
-    slide_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut blink_timer = tokio::time::interval(BLINK_INTERVAL);
+    // It rests most of the time: no catching up when it is used again.
+    blink_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     // Load the list before the first frame, so it never starts empty and early
     // keys have a download to act on.
     refresh(&mut client, endpoint, &mut app).await;
@@ -121,7 +121,7 @@ pub async fn run_app<B: Backend>(
                 app.refresh_claude();
                 app.app_connected(which, &answer);
             }
-            _ = slide_timer.tick(), if app.notice_moves() => app.notice_moved += 1,
+            _ = blink_timer.tick(), if app.has_to_blink() => app.blink_step += 1,
             _ = refresh_timer.tick() => {
                 refresh(&mut client, endpoint, &mut app).await;
                 read_page(&mut client, endpoint, &mut app, &found_tx).await;

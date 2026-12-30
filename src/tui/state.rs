@@ -16,6 +16,7 @@ use crate::tui::dialogs::save::SaveDialog;
 use crate::tui::dialogs::{Dialog, DialogTarget};
 use crate::tui::screens::logs::LogsState;
 use crate::tui::screens::settings::{SettingsField, SettingsState};
+use crate::tui::widgets::new_version;
 use ratatui::layout::Rect;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -163,8 +164,8 @@ pub struct HitMap {
     pub dialog: Vec<(Rect, DialogTarget)>,
     /// One row per field on the Settings screen.
     pub settings: Vec<(Rect, SettingsField)>,
-    /// The notice in the footer and the page it opens, when it has one.
-    pub notice: Option<(Rect, String)>,
+    /// The new version's button in the header, and the page it opens.
+    pub new_version: Option<(Rect, String)>,
     /// The Downloads screen's details panel, when it is shown.
     pub details: Option<DetailsLayout>,
 }
@@ -186,8 +187,6 @@ pub struct DetailsLayout {
 pub struct Notice {
     pub text: String,
     pub is_error: bool,
-    /// The web page a click on it opens.
-    pub page: Option<String>,
 }
 
 pub struct App {
@@ -237,8 +236,6 @@ pub struct App {
     /// Index of the first visible table row.
     pub table_offset: usize,
     pub notice: Option<Notice>,
-    /// How many columns a notice that opens a web page has moved.
-    pub notice_moved: usize,
     /// Where Claude is set up to use rustdm (the Settings screen's Claude rows).
     pub claude: Vec<crate::mcp::install::PlaceReport>,
     /// The browsers on this computer, and when each one's extension was heard.
@@ -249,6 +246,8 @@ pub struct App {
     pub browsers_not_offered: bool,
     /// A newer rustdm, as rdmd's daily check last found.
     pub newer_rustdm: Option<crate::update::Release>,
+    /// How far the new version's button is through its blinks.
+    pub blink_step: u8,
     /// The version "Later" was said to (see `prefs`).
     pub update_later: Option<String>,
     /// The welcome page was answered (see `prefs`).
@@ -297,12 +296,12 @@ impl Default for App {
             page_ask: None,
             table_offset: 0,
             notice: None,
-            notice_moved: 0,
             claude: Vec::new(),
             browsers: Vec::new(),
             extension_folder: None,
             browsers_not_offered: false,
             newer_rustdm: None,
+            blink_step: 0,
             update_later: None,
             welcomed: false,
             guided: false,
@@ -347,25 +346,22 @@ impl App {
         }
     }
 
-    /// What rdmd's daily check says now. A version that is news here is told
-    /// in the footer. No window opens by itself: the user may be in the middle
-    /// of something; it comes when the dashboard is opened next.
+    /// What rdmd's daily check says now. No window opens for it here: the user
+    /// may be in the middle of something.
     pub fn set_newer_rustdm(&mut self, newer: Option<crate::update::Release>) {
-        let known = self.newer_rustdm.as_ref().map(|r| r.version.clone());
-        if let Some(newer) = newer
-            .as_ref()
-            .filter(|r| Some(&r.version) != known.as_ref())
-        {
-            self.show_notice(Notice {
-                text: format!(
-                    "rustdm {} is out: click here to get it, or see Settings (s).",
-                    newer.version
-                ),
-                is_error: false,
-                page: Some(newer.page()),
-            });
+        if newer != self.newer_rustdm {
+            self.newer_rustdm = newer;
+            self.blink_step = 0;
         }
-        self.newer_rustdm = newer;
+    }
+
+    /// Whether the new version's button still has to blink. It waits while
+    /// Help or a dialog is in front of it.
+    pub fn has_to_blink(&self) -> bool {
+        self.newer_rustdm.is_some()
+            && self.blink_step < new_version::LAST_STEP
+            && !self.help_open
+            && self.dialogs.is_empty()
     }
 
     /// Open "Update available" if a newer rustdm is out and "Later" wasn't
@@ -657,27 +653,15 @@ impl App {
     }
 
     pub fn notify(&mut self, text: impl Into<String>, is_error: bool) {
-        self.show_notice(Notice {
+        let notice = Notice {
             text: text.into(),
             is_error,
-            page: None,
-        });
-    }
-
-    fn show_notice(&mut self, notice: Notice) {
+        };
         if self.history.len() == NOTICE_HISTORY {
             self.history.pop_front();
         }
         self.history.push_back(notice.clone());
         self.notice = Some(notice);
-        self.notice_moved = 0;
-    }
-
-    /// Whether the footer's message moves: one that opens a web page does, to
-    /// be noticed. It rests while Help or a dialog is in front of it.
-    pub fn notice_moves(&self) -> bool {
-        let opens_page = self.notice.as_ref().is_some_and(|n| n.page.is_some());
-        opens_page && !self.help_open && self.dialogs.is_empty()
     }
 
     pub fn select_tab(&mut self, tab: Tab) {
@@ -1543,7 +1527,6 @@ mod tests {
             Some(Notice {
                 text: "boom".into(),
                 is_error: true,
-                page: None,
             })
         );
     }

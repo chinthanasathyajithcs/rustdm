@@ -15,11 +15,11 @@ use crate::tui::dialogs::{Dialog, DialogResult};
 use crate::tui::format::format_speed;
 use crate::tui::state::{App, Screen, Tab};
 use crate::tui::theme;
+use crate::tui::widgets::new_version;
 use ratatui::crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
 };
 use ratatui::layout::{Constraint, Layout, Position, Rect};
-use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
@@ -57,7 +57,7 @@ pub fn handle_event(app: &mut App, event: &Event) -> Option<Action> {
                     show(app, screen);
                     return None;
                 }
-                if let Some((area, page)) = &app.hits.notice {
+                if let Some((area, page)) = &app.hits.new_version {
                     if area.contains(at) && !app.help_open {
                         return Some(Action::OpenPage(page.clone()));
                     }
@@ -176,12 +176,13 @@ pub fn render(frame: &mut Frame, app: &mut App) {
 
     app.hits = Default::default();
     app.hits.screens = render_header(frame, app, header);
+    app.hits.new_version = render_new_version(frame, app, header);
     match app.screen {
         Screen::Downloads => downloads::render(frame, app, body),
         Screen::Settings => settings::render(frame, app, body),
         Screen::Logs => logs::render(frame, app, body),
     }
-    app.hits.notice = render_footer(frame, app, footer);
+    render_footer(frame, app, footer);
     if app.help_open {
         help::render_overlay(frame, app.screen, area);
     }
@@ -225,6 +226,16 @@ fn render_header(frame: &mut Frame, app: &App, area: Rect) -> Vec<(Rect, Screen)
     hits
 }
 
+/// The new version's button, over the end of the status if that is long: the
+/// screen names stay. Returns where it is and the page it opens.
+fn render_new_version(frame: &mut Frame, app: &App, header: Rect) -> Option<(Rect, String)> {
+    let newer = app.newer_rustdm.as_ref()?;
+    let names_end = app.hits.screens.last().map_or(0, |(name, _)| name.right());
+    let place = new_version::place(newer, header, names_end)?;
+    new_version::render(frame, newer, app.blink_step, place);
+    Some((place, newer.page()))
+}
+
 fn daemon_status(app: &App) -> Vec<Span<'static>> {
     if !app.connected {
         return vec![Span::styled("rustdm reconnecting…", theme::ERROR)];
@@ -250,10 +261,8 @@ fn daemon_status(app: &App) -> Vec<Span<'static>> {
 }
 
 /// The footer: a prompt while one is open, else the latest notice, else the
-/// keys for the current screen that fit. Returns where a notice that opens a
-/// web page was drawn, and the page.
-fn render_footer(frame: &mut Frame, app: &App, area: Rect) -> Option<(Rect, String)> {
-    let mut link = None;
+/// keys for the current screen that fit.
+fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
     let line = match &app.notice {
         Some(notice) => {
             let style = if notice.is_error {
@@ -261,16 +270,10 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) -> Option<(Rect, Stri
             } else {
                 theme::SUCCESS
             };
-            let text = console_text::shown(&notice.text).into_owned();
-            match &notice.page {
-                Some(page) => {
-                    // All of the line: words that move are hard to hit.
-                    link = Some((area, page.clone()));
-                    let style = style.add_modifier(Modifier::UNDERLINED);
-                    moving_line(&text, area.width as usize, app.notice_moved, style)
-                }
-                None => Line::from(Span::styled(text, style)),
-            }
+            Line::from(Span::styled(
+                console_text::shown(&notice.text).into_owned(),
+                style,
+            ))
         }
         None => Line::from(footer_spans(&keys_that_fit(
             help::keys(app.screen),
@@ -278,30 +281,6 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) -> Option<(Rect, Stri
         ))),
     };
     frame.render_widget(Paragraph::new(line), area);
-    link
-}
-
-/// Empty columns between the end of a moving message and its start.
-const MOVING_GAP: usize = 8;
-
-/// `text` after moving `moved` columns to the left on a line `width` columns
-/// wide. What leaves on the left comes back on the right, so a message longer
-/// than the line can be read too.
-fn moving_line(text: &str, width: usize, moved: usize, style: Style) -> Line<'static> {
-    let mut belt: Vec<Option<char>> = text.chars().map(Some).collect();
-    belt.resize((belt.len() + MOVING_GAP).max(width), None);
-    let start = moved % belt.len();
-    belt.rotate_left(start);
-    let spans = belt[..width]
-        .chunk_by(|a, b| a.is_some() == b.is_some())
-        .map(|run| {
-            let piece: String = run.iter().map(|c| c.unwrap_or(' ')).collect();
-            match run[0] {
-                Some(_) => Span::styled(piece, style),
-                None => Span::raw(piece),
-            }
-        });
-    Line::from_iter(spans)
 }
 
 /// "a Add · p Pause" with each key picked out from what it does.
