@@ -390,6 +390,8 @@ pub(crate) async fn perform(
         Action::Quit
         | Action::OpenFolder(_)
         | Action::OpenPage(_)
+        | Action::InstallUpdate { .. }
+        | Action::StopUpdate
         | Action::Claude(..)
         | Action::ConnectApps(_)
         | Action::OpenConnectFiles

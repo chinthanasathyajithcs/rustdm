@@ -127,7 +127,8 @@ async fn serve(endpoint: IpcEndpoint) -> Result<(), String> {
                         }
                         if let Some(note) = updates.look(Instant::now()) {
                             // Waits for a click, so on a thread of its own.
-                            std::thread::spawn(move || notify_with_page(&note));
+                            let endpoint = endpoint.clone();
+                            std::thread::spawn(move || notify_and_open(&note, &endpoint));
                         }
                         let tip = tooltip(&list);
                         handle.update(move |tray: &mut RustdmTray| tray.tip = tip).await;
@@ -195,13 +196,13 @@ fn notify(note: &Note) {
 /// What `notify-send` prints when the notification was clicked.
 const CLICKED: &str = "default";
 
-/// Show `note`, wait until it is clicked or gone, and open its page on a
+/// Show `note`, wait until it is clicked or gone, and open the dashboard on a
 /// click. A `notify-send` before 0.8 (Ubuntu 22.04, Debian 11) knows no
 /// clicks and fails: the note then says to open rustdm instead.
-fn notify_with_page(note: &Note) {
-    let Some(page) = &note.page else {
+fn notify_and_open(note: &Note, endpoint: &IpcEndpoint) {
+    if !note.opens_rustdm {
         return notify(note);
-    };
+    }
     let shown = std::process::Command::new("notify-send")
         .arg(format!("--action={CLICKED}=Open"))
         .args(notify_args(note))
@@ -211,13 +212,11 @@ fn notify_with_page(note: &Note) {
     match shown {
         Ok(done) if done.status.success() => {
             if was_clicked(&done.stdout) {
-                if let Err(e) = crate::tui::open_folder::open_web_page(page) {
-                    tracing::warn!("tray could not open {page}: {e}");
-                }
+                open_dashboard(endpoint);
             }
         }
         _ => notify(&Note {
-            text: "Open rustdm to download it.".to_string(),
+            text: "Open rustdm to update it.".to_string(),
             ..note.clone()
         }),
     }
@@ -266,7 +265,7 @@ mod tests {
             title: "-rf.zip failed".to_string(),
             text: "link expired".to_string(),
             failed: true,
-            page: None,
+            opens_rustdm: false,
         };
         assert_eq!(
             notify_args(&note),

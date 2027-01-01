@@ -636,7 +636,7 @@ fn the_list_scrolls_so_the_selected_row_shows_at_80_by_24() {
 }
 
 #[test]
-fn the_rustdm_row_shows_a_newer_version_and_u_opens_its_page() {
+fn the_rustdm_row_shows_a_newer_version_and_u_offers_it() {
     let mut app = settings_app();
     app.settings.selected = SettingsField::Rustdm;
     assert_eq!(
@@ -648,19 +648,18 @@ fn the_rustdm_row_shows_a_newer_version_and_u_opens_its_page() {
         version: "9.0.0".into(),
         notes: String::new(),
     };
-    app.newer_rustdm = Some(newer.clone());
+    app.newer_rustdm = Some(newer);
     let text = draw(&mut app);
     assert!(
         text.contains(&format!("{} · 9.0.0 is out", crate::VERSION)),
         "{text}"
     );
-    assert!(text.contains("u Open the download page"), "{text}");
-    assert_eq!(
-        send(&mut app, key(KeyCode::Char('u'))),
-        Some(Action::OpenPage(newer.page()))
-    );
+    assert!(text.contains("u Update to 9.0.0"), "{text}");
     assert_eq!(send(&mut app, key(KeyCode::Char('b'))), None);
     assert_eq!(send(&mut app, key(KeyCode::Enter)), None);
+    assert!(app.dialogs.is_empty());
+    assert_eq!(send(&mut app, key(KeyCode::Char('u'))), None);
+    assert!(draw(&mut app).contains("rustdm 9.0.0 is out."));
 }
 
 #[test]

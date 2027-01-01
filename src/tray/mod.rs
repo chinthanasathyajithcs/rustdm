@@ -42,8 +42,8 @@ pub struct Note {
     pub title: String,
     pub text: String,
     pub failed: bool,
-    /// The web page a click on it opens.
-    pub page: Option<String>,
+    /// A click on it opens the dashboard.
+    pub opens_rustdm: bool,
 }
 
 /// "rustdm · 2 downloading · 1.5 MiB/s", or "rustdm · nothing downloading".
@@ -102,7 +102,7 @@ fn note_for(d: &DownloadSummary) -> Option<Note> {
             title: "Downloaded".to_string(),
             text: d.filename.clone(),
             failed: false,
-            page: None,
+            opens_rustdm: false,
         }),
         DownloadStatus::Failed => Some(Note {
             title: "Download failed".to_string(),
@@ -111,7 +111,7 @@ fn note_for(d: &DownloadSummary) -> Option<Note> {
                 None => d.filename.clone(),
             },
             failed: true,
-            page: None,
+            opens_rustdm: false,
         }),
         _ => None,
     }
@@ -145,9 +145,9 @@ impl UpdateWatcher {
         let newer = crate::update::to_notify(&self.data_dir, crate::VERSION, now_unix)?;
         Some(Note {
             title: format!("rustdm {} is out", newer.version),
-            text: "Click to open the download page.".to_string(),
+            text: "Click to open rustdm and update it.".to_string(),
             failed: false,
-            page: Some(newer.page()),
+            opens_rustdm: true,
         })
     }
 }
@@ -293,7 +293,7 @@ mod tests {
                 title: "Download failed".into(),
                 text: "dl_2.bin: link needs sign-in (HTTP 401)".into(),
                 failed: true,
-                page: None,
+                opens_rustdm: false,
             }]
         );
         let mut watcher = Watcher::default();
@@ -304,7 +304,7 @@ mod tests {
     }
 
     #[test]
-    fn a_newer_rustdm_makes_one_note_that_opens_its_page() {
+    fn a_newer_rustdm_makes_one_note_that_opens_the_dashboard() {
         let dir = tempfile::tempdir().unwrap();
         let start = Instant::now();
         let mut watcher = UpdateWatcher::new(dir.path().to_path_buf(), start);
@@ -315,7 +315,7 @@ mod tests {
             notes: String::new(),
         };
         crate::update::UpdateState {
-            newer: Some(newer.clone()),
+            newer: Some(newer),
             ..Default::default()
         }
         .save(dir.path())
@@ -323,7 +323,7 @@ mod tests {
         assert_eq!(watcher.look(start + POLL_EVERY), None, "not every poll");
         let note = watcher.look(start + UPDATE_LOOK_EVERY).unwrap();
         assert_eq!(note.title, "rustdm 99.0.0 is out");
-        assert_eq!(note.page, Some(newer.page()));
+        assert!(note.opens_rustdm);
         assert_eq!(watcher.look(start + UPDATE_LOOK_EVERY * 2), None, "once");
     }
 

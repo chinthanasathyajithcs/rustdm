@@ -13,6 +13,8 @@ use crate::tui::window::{self, OwnWindow, Watch};
 use crate::tui::{
     screens, TuiResult, BLINK_INTERVAL, CLAUDE_INTERVAL, REFRESH_INTERVAL, UPDATE_INTERVAL,
 };
+use crate::update::install::{self, Job, Kind, Step};
+use crate::update::Sources;
 use ratatui::backend::Backend;
 use ratatui::crossterm::event::Event;
 use ratatui::Terminal;
@@ -21,15 +23,23 @@ use std::path::Path;
 use std::time::Instant;
 use tokio::sync::mpsc;
 
+/// Why the dashboard ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum End {
+    Quit,
+    /// A newer rustdm was installed: it takes over.
+    Updated,
+}
+
 /// Run the dashboard on any ratatui backend, reading terminal events from `events`.
 /// `prefs` is where the dashboard keeps what it remembers (`None`: nothing).
-/// Returns when the user quits or `events` closes.
+/// Returns when the user quits, `events` closes, or an update was installed.
 pub async fn run_app<B: Backend>(
     terminal: &mut Terminal<B>,
     mut events: mpsc::Receiver<Event>,
     endpoint: &IpcEndpoint,
     prefs: Option<&Path>,
-) -> TuiResult<()> {
+) -> TuiResult<End> {
     let mut client = Some(DaemonClient::connect(endpoint).await?);
     let mut app = prefs.map_or_else(App::default, App::with_prefs);
     // The dashboard's own window (opened by a shortcut, not inside a
@@ -42,6 +52,8 @@ pub async fn run_app<B: Backend>(
     let (found_tx, mut found_rx) = mpsc::channel(4);
     let (picked_tx, mut picked_rx) = mpsc::channel(1);
     let (connected_tx, mut connected_rx) = mpsc::channel(1);
+    let (step_tx, mut step_rx) = mpsc::channel(4);
+    let mut update_job: Option<Job> = None;
     let mut refresh_timer = tokio::time::interval(REFRESH_INTERVAL);
     let mut blink_timer = tokio::time::interval(BLINK_INTERVAL);
     // It rests most of the time: no catching up when it is used again.
@@ -56,6 +68,7 @@ pub async fn run_app<B: Backend>(
         app.notify(text, false);
     }
     let data_dir = crate::daemon::queue_store::default_data_dir();
+    app.update_kind = Kind::of_this_copy();
     app.set_newer_rustdm(newer_rustdm(&data_dir));
     let mut update_read = Instant::now();
 
@@ -74,10 +87,10 @@ pub async fn run_app<B: Backend>(
         }
         tokio::select! {
             event = events.recv() => {
-                let Some(event) = event else { break Ok(()) };
+                let Some(event) = event else { break Ok(End::Quit) };
                 let typing = !app.dialogs.is_empty() || app.settings.is_editing();
                 match screens::handle_event(&mut app, &event) {
-                    Some(Action::Quit) => break Ok(()),
+                    Some(Action::Quit) => break Ok(End::Quit),
                     Some(Action::FindFiles(url)) => {
                         find_in_background(endpoint.clone(), url, found_tx.clone());
                     }
@@ -85,6 +98,17 @@ pub async fn run_app<B: Backend>(
                     Some(Action::ConnectApps(apps)) => {
                         app.welcome_answered();
                         connect_in_background(apps, connected_tx.clone());
+                    }
+                    Some(Action::InstallUpdate { kind, version }) => {
+                        let sources = Sources::github();
+                        let steps = step_tx.clone();
+                        update_job = Some(install::start(kind, version, sources, &data_dir, steps));
+                    }
+                    Some(Action::StopUpdate) => {
+                        // Too late once it is being installed.
+                        if update_job.take().is_some_and(Job::stop) {
+                            app.close_dialog();
+                        }
                     }
                     Some(Action::BrowseFolder(start)) => pick_in_background(start, picked_tx.clone()),
                     Some(action) => {
@@ -95,7 +119,7 @@ pub async fn run_app<B: Backend>(
                             app.refresh_claude();
                         }
                         if stopped {
-                            break Ok(());
+                            break Ok(End::Quit);
                         }
                         if typing {
                             drop_type_ahead(&mut events);
@@ -115,6 +139,12 @@ pub async fn run_app<B: Backend>(
                     let result = perform(&mut client, &action).await;
                     app.apply_outcome(result);
                 }
+            }
+            Some(step) = step_rx.recv() => {
+                if step == Step::Installed {
+                    break Ok(End::Updated);
+                }
+                app.set_update_step(step);
             }
             Some(answer) = picked_rx.recv() => app.apply_picked(answer),
             Some((which, answer)) = connected_rx.recv() => {

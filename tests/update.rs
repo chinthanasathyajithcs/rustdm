@@ -29,8 +29,10 @@ fn all_files(version: &str) -> Vec<String> {
     vec![
         format!("rustdm-setup-{version}.exe"),
         format!("rustdm-setup-{version}.exe.sha256"),
-        format!("rustdm_{version}-1_amd64.deb"),
-        format!("rustdm-{version}-1.x86_64.rpm"),
+        format!("rustdm_{version}_amd64.deb"),
+        format!("rustdm-{version}.x86_64.rpm"),
+        "SHA256SUMS".to_string(),
+        "SHA256SUMS.sig".to_string(),
     ]
 }
 
@@ -40,9 +42,12 @@ fn latest_path() -> String {
 
 async fn github(routes: Vec<(String, Route)>) -> (TestServer, Sources) {
     let server = TestServer::start_routes(routes).await;
+    let address = server.url().as_str().trim_end_matches('/').to_string();
     let sources = Sources {
-        api_base: server.url().as_str().trim_end_matches('/').to_string(),
+        api_base: address.clone(),
+        files_base: address,
         repo: REPO.to_string(),
+        keys: Vec::new(),
     };
     (server, sources)
 }
@@ -87,6 +92,19 @@ async fn a_release_without_a_file_for_this_system_is_not_told_about() {
     let client = reqwest::Client::new();
     let found = latest(&client, &sources, "0.1.0", OUT_UNIX + 48 * HOUR).await;
     assert_eq!(found.unwrap(), Latest::NothingNewer);
+}
+
+#[tokio::test]
+async fn a_release_that_is_not_signed_is_not_told_about() {
+    for missing in ["SHA256SUMS", "SHA256SUMS.sig"] {
+        let mut files = all_files("0.2.0");
+        files.retain(|name| name != missing);
+        let route = record("0.2.0", OUT_AT, &files);
+        let (_server, sources) = github(vec![(latest_path(), route)]).await;
+        let client = reqwest::Client::new();
+        let found = latest(&client, &sources, "0.1.0", OUT_UNIX + 48 * HOUR).await;
+        assert_eq!(found.unwrap(), Latest::NothingNewer, "without {missing}");
+    }
 }
 
 #[tokio::test]

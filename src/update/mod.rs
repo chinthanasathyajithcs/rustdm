@@ -1,14 +1,18 @@
-//! Telling the user that a newer rustdm is out. rdmd asks GitHub once a day
+//! Keeping rustdm up to date. rdmd asks GitHub once a day for a newer release
 //! and writes the answer to `update.json` in the data folder; the tray shows a
-//! notification and the dashboard a message. Nothing is installed from here:
-//! both open the release's page, where the user downloads the new setup file
-//! or package.
+//! notification and the dashboard a button. Nothing is downloaded or installed
+//! before the user says so in the dashboard (see `install`).
 //!
 //! A release is told about once it has been out for `TELL_AFTER_SECS`, so one
 //! taken back soon after is never offered. GitHub's pre-releases never are.
 
+pub mod install;
+pub mod signature;
+
 use crate::tools::version;
+use install::Kind;
 use serde::{Deserialize, Serialize};
+use signature::{PublicKey, SIGNATURE_FILE, SUMS_FILE};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -38,15 +42,39 @@ const NOTES_CHARS: usize = 2000;
 #[derive(Debug, Clone)]
 pub struct Sources {
     pub api_base: String,
+    /// Where the releases' files are.
+    pub files_base: String,
     pub repo: String,
+    /// The keys a release may be signed with.
+    pub keys: Vec<PublicKey>,
 }
 
 impl Sources {
     pub fn github() -> Self {
+        #[cfg(feature = "testing")]
+        if let Some(stand_in) = Self::stand_in() {
+            return stand_in;
+        }
         Self {
             api_base: crate::tools::pins::GITHUB_API.to_string(),
+            files_base: "https://github.com".to_string(),
             repo: REPO.to_string(),
+            keys: signature::release_keys(),
         }
+    }
+
+    /// Test builds only: a server and a key from the environment, to try a
+    /// whole update without a release.
+    #[cfg(feature = "testing")]
+    fn stand_in() -> Option<Self> {
+        let server = std::env::var("RUSTDM_UPDATE_FROM").ok()?;
+        let key = std::env::var("RUSTDM_UPDATE_KEY").ok()?;
+        Some(Self {
+            api_base: server.clone(),
+            files_base: server,
+            repo: REPO.to_string(),
+            keys: signature::parse_key(&key).into_iter().collect(),
+        })
     }
 }
 
@@ -179,23 +207,22 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
     }
 }
 
-pub fn setup_name(version: &str) -> String {
-    format!("rustdm-setup-{}.exe", version.trim_start_matches('v'))
-}
-
 /// The version and the time in `NOTIFIED_FILE`.
 fn parse_notified(text: &str) -> Option<(&str, u64)> {
     let (version, at) = text.trim().split_once(' ')?;
     Some((version, at.parse().ok()?))
 }
 
-/// Whether a release's file is the one to install on this system.
-fn installs_here(file: &str, version: &str) -> bool {
-    if cfg!(windows) {
-        file == setup_name(version)
+/// Whether a release has a file for this system, and the signed list to check
+/// it against.
+fn is_complete(assets: &[ApiAsset], version: &str) -> bool {
+    let has = |name: &str| assets.iter().any(|file| file.name == name);
+    let kinds: &[Kind] = if cfg!(windows) {
+        &[Kind::Setup]
     } else {
-        file.ends_with(".deb") || file.ends_with(".rpm")
-    }
+        &[Kind::Deb, Kind::Rpm]
+    };
+    has(SUMS_FILE) && has(SIGNATURE_FILE) && kinds.iter().any(|kind| has(&kind.file_name(version)))
 }
 
 #[derive(Deserialize)]
@@ -255,11 +282,7 @@ pub async fn latest(
         return Ok(Latest::NothingNewer);
     };
     let version = found.tag_name.trim_start_matches('v').to_string();
-    let has_file = found
-        .assets
-        .iter()
-        .any(|file| installs_here(&file.name, &version));
-    if !is_newer(&version, current) || !has_file {
+    if !is_newer(&version, current) || !is_complete(&found.assets, &version) {
         return Ok(Latest::NothingNewer);
     }
     let out_since = found
@@ -313,6 +336,7 @@ pub async fn check_if_due(data_dir: &Path, sources: &Sources, now: u64) {
 pub async fn keep_checking(data_dir: PathBuf, sources: Sources) {
     use crate::tools::release::now_unix;
     tokio::time::sleep(FIRST_CHECK_AFTER).await;
+    install::remove_installed(&data_dir, crate::VERSION);
     loop {
         check_if_due(&data_dir, &sources, now_unix()).await;
         let wait = UpdateState::load(&data_dir).wait_from(now_unix());
@@ -422,7 +446,15 @@ mod tests {
     }
 
     #[test]
-    fn the_setup_file_is_named_by_version() {
-        assert_eq!(setup_name("v0.2.0"), "rustdm-setup-0.2.0.exe");
+    fn the_file_of_the_installed_version_is_removed_and_a_newer_one_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let updates = dir.path().join("updates");
+        std::fs::create_dir(&updates).unwrap();
+        for version in ["0.2.0", "0.3.0"] {
+            std::fs::write(updates.join(Kind::Setup.file_name(version)), b"").unwrap();
+        }
+        install::remove_installed(dir.path(), "0.2.0");
+        assert!(!updates.join("rustdm-setup-0.2.0.exe").exists());
+        assert!(updates.join("rustdm-setup-0.3.0.exe").exists());
     }
 }
