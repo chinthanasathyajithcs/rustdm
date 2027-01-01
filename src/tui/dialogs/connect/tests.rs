@@ -109,7 +109,8 @@ fn edge_is_told_about_other_stores() {
 fn the_whole_store_address_fits_a_small_window() {
     let (text, _) = draw_at(&on_store(), 80, 24);
     assert!(text.contains(&store::page()), "{text}");
-    assert!(text.contains("[ h Full version by hand ]"), "{text}");
+    assert!(text.contains("[ h Add by hand ]"), "{text}");
+    assert!(text.contains("The store has the full version."), "{text}");
 }
 
 #[test]

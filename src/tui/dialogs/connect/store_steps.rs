@@ -4,8 +4,8 @@
 use super::*;
 
 const HEIGHT: u16 = 14;
-const FULL_VERSION: &str =
-    "The full version also has the video button on YouTube. It is added by hand.";
+const STORE_IS_FULL: &str =
+    "The store has the full version. If you can't open it, add rustdm by hand.";
 
 impl ConnectDialog {
     pub(super) fn render_store(
@@ -39,7 +39,7 @@ impl ConnectDialog {
             let text = format!("Remove the rustdm added by hand from {name}, {BOTH_CATCH}");
             put(frame, inner, 9, Line::styled(text, theme::ERROR));
         } else if by_hand {
-            put(frame, inner, 9, Line::styled(FULL_VERSION, theme::MUTED));
+            put(frame, inner, 9, Line::styled(STORE_IS_FULL, theme::MUTED));
         }
         let mut buttons = vec![
             ("[ Esc Back ]", KeyCode::Esc, theme::BUTTON),
@@ -50,8 +50,7 @@ impl ConnectDialog {
             ),
         ];
         if by_hand {
-            let full = "[ h Full version by hand ]";
-            buttons.push((full, KeyCode::Char('h'), theme::BUTTON));
+            buttons.push(("[ h Add by hand ]", KeyCode::Char('h'), theme::BUTTON));
         }
         hits.extend(render_buttons(frame, inner, 11, inner.x, &buttons));
         hits

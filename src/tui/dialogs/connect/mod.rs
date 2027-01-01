@@ -36,7 +36,7 @@ const NO_BROWSER: &str =
 pub enum Way {
     /// The Chrome Web Store.
     Store,
-    /// The folder that comes with rustdm: the full version, loaded unpacked.
+    /// The folder that comes with rustdm, loaded unpacked.
     ByHand,
 }
 
