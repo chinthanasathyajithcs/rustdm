@@ -8,6 +8,7 @@ use super::{
 use crate::ipc::client::DaemonClient;
 use crate::ipc::transport::IpcEndpoint;
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
@@ -180,8 +181,8 @@ struct View {
 /// Shared between the window procedure and the poller.
 struct Shared {
     view: Mutex<View>,
-    /// The web page of the notification shown last, if it has one.
-    page: Mutex<Option<String>>,
+    /// A click on the notification shown last opens the dashboard.
+    note_opens: AtomicBool,
     commands: Mutex<mpsc::Sender<Command>>,
     endpoint: IpcEndpoint,
     taskbar_created: u32,
@@ -313,13 +314,10 @@ fn open_dashboard(shared: &Shared) {
     }
 }
 
-/// The notification was clicked: open its web page, if it has one.
-fn open_note_page(shared: &Shared) {
-    let page = shared.page.lock().unwrap().take();
-    if let Some(page) = page {
-        if let Err(e) = crate::tui::open_folder::open_web_page(&page) {
-            tracing::warn!("tray could not open {page}: {e}");
-        }
+/// The notification was clicked: open the dashboard, if that is its use.
+fn note_clicked(shared: &Shared) {
+    if shared.note_opens.swap(false, Ordering::SeqCst) {
+        open_dashboard(shared);
     }
 }
 
@@ -351,7 +349,7 @@ unsafe extern "system" fn window_proc(
             WM_LBUTTONUP => act(window, Command::Open),
             NIN_BALLOONUSERCLICK => {
                 if let Some(shared) = SHARED.get() {
-                    open_note_page(shared);
+                    note_clicked(shared);
                 }
             }
             WM_RBUTTONUP => {
@@ -367,7 +365,7 @@ unsafe extern "system" fn window_proc(
                 set_tip(window, &view.tip);
                 for note in &view.notes {
                     show_note(window, note);
-                    shared.page.lock().unwrap().clone_from(&note.page);
+                    shared.note_opens.store(note.opens_rustdm, Ordering::SeqCst);
                 }
             }
         }
@@ -469,7 +467,7 @@ pub fn run(endpoint: IpcEndpoint) -> Result<(), String> {
     let taskbar = wide("TaskbarCreated");
     let shared = Shared {
         view: Mutex::new(View::default()),
-        page: Mutex::new(None),
+        note_opens: AtomicBool::new(false),
         commands: Mutex::new(send),
         endpoint: endpoint.clone(),
         // SAFETY: the name ends in a zero.

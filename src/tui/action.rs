@@ -54,6 +54,13 @@ pub enum Action {
     RollbackTool(ToolName),
     /// Show rustdm's download page, at this address, in the browser.
     OpenPage(String),
+    /// Download and install this newer rustdm; runs in the background.
+    InstallUpdate {
+        kind: crate::update::install::Kind,
+        version: String,
+    },
+    /// Stop the download of the update.
+    StopUpdate,
     /// Stop rdmd, which pauses active downloads until it starts again.
     StopDaemon,
     Remove(String),

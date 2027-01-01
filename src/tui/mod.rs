@@ -43,7 +43,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 pub use crate::dirs::default_downloads_dir;
-pub use runtime::run_app;
+pub use runtime::{run_app, End};
 
 /// How often the dashboard re-reads the download list and limits.
 pub const REFRESH_INTERVAL: Duration = Duration::from_millis(500);
@@ -80,7 +80,27 @@ pub async fn run_interactive(endpoint: &IpcEndpoint) -> TuiResult<()> {
     let result = run_app(&mut terminal, rx, endpoint, Some(&prefs)).await;
     restore_terminal();
     let _ = terminal.show_cursor();
-    result
+    match result? {
+        End::Quit => Ok(()),
+        End::Updated => Ok(open_updated()?),
+    }
+}
+
+/// Go on as the rustdm that was just installed, in the same terminal. Returns
+/// only if that fails.
+#[cfg(unix)]
+fn open_updated() -> io::Result<()> {
+    use std::os::unix::process::CommandExt;
+    let rdm = crate::update::install::PACKAGED_RDM;
+    Err(std::process::Command::new(rdm)
+        .args(std::env::args_os().skip(1))
+        .exec())
+}
+
+/// The setup opens the new dashboard itself.
+#[cfg(not(unix))]
+fn open_updated() -> io::Result<()> {
+    Ok(())
 }
 
 /// Longest pause between events that still counts as one burst. Pasted keys

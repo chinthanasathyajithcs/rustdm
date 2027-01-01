@@ -85,7 +85,7 @@ mod tests {
     /// The button's background as it is drawn now.
     fn background(app: &mut App) -> Color {
         let terminal = draw(app, 120);
-        let (place, _) = app.hits.new_version.clone().unwrap();
+        let place = app.hits.new_version.unwrap();
         terminal.backend().buffer()[(place.x, place.y)].bg
     }
 
@@ -125,17 +125,22 @@ mod tests {
     }
 
     #[test]
-    fn a_click_on_it_opens_the_page() {
+    fn a_click_on_it_opens_the_update_window() {
         let mut app = app_with("9.0.0");
         draw(&mut app, 120);
-        let (place, _) = app.hits.new_version.clone().unwrap();
-        let open = Some(Action::OpenPage(release("9.0.0").page()));
-        assert_eq!(click(&mut app, place.x), open);
-        assert_eq!(click(&mut app, place.right() - 1), open);
-        assert_eq!(click(&mut app, place.x - 1), None, "beside it");
-        assert_eq!(click(&mut app, place.right()), None, "beside it");
+        let place = app.hits.new_version.unwrap();
+        for (column, opens) in [
+            (place.x, true),
+            (place.right() - 1, true),
+            (place.x - 1, false),
+            (place.right(), false),
+        ] {
+            assert_eq!(click(&mut app, column), None);
+            assert_eq!(app.dialogs.pop().is_some(), opens, "column {column}");
+        }
         app.help_open = true;
-        assert_eq!(click(&mut app, place.x), None, "Help is open");
+        click(&mut app, place.x);
+        assert!(app.dialogs.is_empty(), "Help is open");
     }
 
     #[test]

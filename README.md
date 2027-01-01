@@ -144,7 +144,7 @@ rdm schedule dl_3 --start 00:00 --pause 06:00
 - **Videos:** the quality you pick, or only the sound. Streams that come in pieces (HLS and DASH) are joined into one file.
 - **Tray icon:** see what is downloading, pause or resume everything, and get a notification when a download finishes or fails.
 - **Browsers:** turn catching off for any site, or pause it for a while.
-- **Updates:** rustdm looks for a new version once a day and tells you with a notification, again every week until you update. It opens the download page; install the new version over the old one, and your downloads and settings stay.
+- **Updates:** rustdm looks for a new version once a day and tells you with a notification, again every week until you update. Press **Update now**, and it downloads the new version, checks that it really comes from rustdm, installs it and opens again. Nothing is installed before you say so, and your downloads and settings stay.
 </details>
 
 ## Install
@@ -207,7 +207,7 @@ rdm find https://www.python.org/downloads/
 
 ## Privacy
 
-rustdm talks only to the servers you download from, to GitHub (a daily update check, the video helper tools, and a look whether your internet is there when a download has network trouble), and to your browser and AI apps on your own computer. The extension has its own [privacy policy](PRIVACY.md).
+rustdm talks only to the servers you download from, to GitHub (a daily update check, an update when you ask for it, the video helper tools, and a look whether your internet is there when a download has network trouble), and to your browser and AI apps on your own computer. The extension has its own [privacy policy](PRIVACY.md).
 
 ## What's next
 

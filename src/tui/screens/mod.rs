@@ -57,10 +57,10 @@ pub fn handle_event(app: &mut App, event: &Event) -> Option<Action> {
                     show(app, screen);
                     return None;
                 }
-                if let Some((area, page)) = &app.hits.new_version {
-                    if area.contains(at) && !app.help_open {
-                        return Some(Action::OpenPage(page.clone()));
-                    }
+                let on_button = app.hits.new_version.is_some_and(|area| area.contains(at));
+                if on_button && !app.help_open {
+                    app.show_update();
+                    return None;
                 }
             }
             on_screen(app, event)
@@ -227,13 +227,13 @@ fn render_header(frame: &mut Frame, app: &App, area: Rect) -> Vec<(Rect, Screen)
 }
 
 /// The new version's button, over the end of the status if that is long: the
-/// screen names stay. Returns where it is and the page it opens.
-fn render_new_version(frame: &mut Frame, app: &App, header: Rect) -> Option<(Rect, String)> {
+/// screen names stay. Returns where it is.
+fn render_new_version(frame: &mut Frame, app: &App, header: Rect) -> Option<Rect> {
     let newer = app.newer_rustdm.as_ref()?;
     let names_end = app.hits.screens.last().map_or(0, |(name, _)| name.right());
     let place = new_version::place(newer, header, names_end)?;
     new_version::render(frame, newer, app.blink_step, place);
-    Some((place, newer.page()))
+    Some(place)
 }
 
 fn daemon_status(app: &App) -> Vec<Span<'static>> {

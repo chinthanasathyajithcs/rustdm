@@ -13,6 +13,7 @@ use crate::tui::dialogs::blocked::BlockedDialog;
 use crate::tui::dialogs::files::{note_text, FilesDialog};
 use crate::tui::dialogs::quality::QualityDialog;
 use crate::tui::dialogs::save::SaveDialog;
+use crate::tui::dialogs::update::UpdateDialog;
 use crate::tui::dialogs::{Dialog, DialogTarget};
 use crate::tui::screens::logs::LogsState;
 use crate::tui::screens::settings::{SettingsField, SettingsState};
@@ -165,7 +166,7 @@ pub struct HitMap {
     /// One row per field on the Settings screen.
     pub settings: Vec<(Rect, SettingsField)>,
     /// The new version's button in the header, and the page it opens.
-    pub new_version: Option<(Rect, String)>,
+    pub new_version: Option<Rect>,
     /// The Downloads screen's details panel, when it is shown.
     pub details: Option<DetailsLayout>,
 }
@@ -246,6 +247,8 @@ pub struct App {
     pub browsers_not_offered: bool,
     /// A newer rustdm, as rdmd's daily check last found.
     pub newer_rustdm: Option<crate::update::Release>,
+    /// How this copy of rustdm is updated; `None` when the user has to do it.
+    pub update_kind: Option<crate::update::install::Kind>,
     /// How far the new version's button is through its blinks.
     pub blink_step: u8,
     /// The version "Later" was said to (see `prefs`).
@@ -301,6 +304,7 @@ impl Default for App {
             extension_folder: None,
             browsers_not_offered: false,
             newer_rustdm: None,
+            update_kind: None,
             blink_step: 0,
             update_later: None,
             welcomed: false,
@@ -372,8 +376,24 @@ impl App {
         };
         let said_later = self.update_later.as_ref() == Some(&newer.version);
         if !said_later && self.prefs_path.is_some() && self.dialogs.is_empty() {
-            let dialog = crate::tui::dialogs::update::UpdateDialog::new(newer);
+            self.show_update();
+        }
+    }
+
+    /// Open "Update available", if a newer rustdm is out.
+    pub fn show_update(&mut self) {
+        if let Some(newer) = &self.newer_rustdm {
+            let dialog = UpdateDialog::new(newer, self.update_kind);
             self.dialogs.push(Dialog::Update(dialog));
+        }
+    }
+
+    /// Show in "Update available" how the update goes.
+    pub fn set_update_step(&mut self, step: crate::update::install::Step) {
+        for dialog in &mut self.dialogs {
+            if let Dialog::Update(d) = dialog {
+                d.set_step(step.clone());
+            }
         }
     }
 

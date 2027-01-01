@@ -112,6 +112,8 @@ Filename: "{app}\rdm.exe"; Parameters: "reconnect"; Flags: runhidden runasorigin
 ; left for the user to open (see RunsAsUser).
 Filename: "{app}\rdm.exe"; Parameters: "daemon start"; Flags: runhidden nowait runasoriginaluser; Tasks: startnow; Check: RunsAsUser
 Filename: "{app}\rustdm.exe"; WorkingDir: "{app}"; Description: "Launch rustdm"; Flags: postinstall nowait skipifsilent runasoriginaluser; Check: RunsAsUser
+; An update started in the dashboard closed it, so it is opened again.
+Filename: "{app}\rustdm.exe"; WorkingDir: "{app}"; Flags: nowait runasoriginaluser; Check: OpensAgain
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\ai-apps"
@@ -148,6 +150,12 @@ end;
 function RunsAsUser: Boolean;
 begin
   Result := (not IsAdmin) or (Pos(' /SPAWNWND=', ' ' + Uppercase(GetCmdTail)) > 0);
+end;
+
+// rustdm itself started this setup, from "Update now" (src/update/install.rs).
+function OpensAgain: Boolean;
+begin
+  Result := RunsAsUser and (ExpandConstant('{param:OPENRUSTDM|0}') = '1');
 end;
 
 // The uninstall key a "just for me" install of rustdm leaves for this user.

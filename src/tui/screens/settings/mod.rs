@@ -60,7 +60,8 @@ pub enum SettingsField {
     Brave,
     Chromium,
     Vivaldi,
-    /// rustdm itself: `u` opens the download page.
+    /// rustdm itself: `u` updates it, or opens the download page when there
+    /// is nothing newer.
     Rustdm,
     /// The helper tools; these rows are not edited, they take `u` and `b`.
     YtDlp,
@@ -502,9 +503,10 @@ fn on_key(app: &mut App, key: &KeyEvent) -> Option<Action> {
             return claude_key(app, which, c);
         }
         KeyCode::Char('u') if app.settings.selected == SettingsField::Rustdm => {
-            let newer = app.newer_rustdm.as_ref();
-            let page = newer.map_or_else(crate::update::newest_page, |r| r.page());
-            return Some(Action::OpenPage(page));
+            if app.newer_rustdm.is_none() {
+                return Some(Action::OpenPage(crate::update::newest_page()));
+            }
+            app.show_update();
         }
         KeyCode::Char('u') => return app.settings.selected.tool().map(Action::UpdateTool),
         KeyCode::Char('b') => return app.settings.selected.tool().map(Action::RollbackTool),
@@ -708,7 +710,11 @@ fn render_field_block(
     }
     if selected && field == SettingsField::Rustdm {
         let indent = Span::raw(" ".repeat((INDENT + LABEL_WIDTH) as usize));
-        let hint = Span::styled("u Open the download page", theme::DIM);
+        let hint = match &app.newer_rustdm {
+            Some(newer) => format!("u Update to {}", newer.version),
+            None => "u Open the download page".to_string(),
+        };
+        let hint = Span::styled(hint, theme::DIM);
         put_line(frame, rows, Line::from(vec![indent, hint]));
     }
     if field == SettingsField::OtherAiApps {
