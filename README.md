@@ -158,7 +158,7 @@ rdm schedule dl_3 --start 00:00 --pause 06:00
 
 > **The setup isn't signed yet**, so Windows may warn you before it runs: choose **More info**, then **Run anyway**. To check your copy first, compare `Get-FileHash rustdm-setup-<version>.exe` in PowerShell with the `.sha256` file beside it on the Releases page.
 
-The full version of the extension, with the video button on YouTube, comes with rustdm and is added by hand under **Settings → Browsers**.
+The Chrome Web Store has the full version of the extension. If you can't open the store, add the copy that comes with rustdm by hand under **Settings → Browsers**.
 
 To remove rustdm, uninstall it from Windows' **Apps** settings. It asks whether to delete your queue and settings in `%LOCALAPPDATA%\rustdm` too; the files you downloaded always stay.
 
@@ -216,17 +216,6 @@ rustdm talks only to the servers you download from, to GitHub (a daily update ch
 </p>
 
 Want something else? [Tell me what you'd use it for](https://github.com/chinthanasathyajithcs/rustdm/issues/new).
-
-## Build from source
-
-You need [Rust](https://rustup.rs) (stable).
-
-```bash
-cargo build --release          # rdm (the whole program) in target/release; on Windows also rustdm.exe, which opens it in its own window
-cargo test --features testing  # the whole test suite, against local test servers
-```
-
-The Windows setup file is built with [Inno Setup 6](https://jrsoftware.org/isinfo.php): `iscc /DAppVersion=0.1.0 installer\rustdm.iss`. The extension's tests run with `node --test "extension/test/*.test.js"`. The pictures on this page are drawn from `docs/images/src`.
 
 ## License
 
