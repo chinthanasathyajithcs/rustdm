@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Why rustdm</title><link rel="stylesheet" href="theme.css">
+<!-- Source of docs/images/why-rustdm.webp. The speeds were measured on 2 January 2027 with rustdm 0.1.0 (16 connections)
+     and Chromium 153: a 64 MiB file from a local server that gives each connection 1 MiB/s. The middle one of three
+     runs was 4.2 s with rustdm and 64.2 s with the browser. Without such a limit, both are equally fast. -->
+<style>
+.b { padding: 64px 64px 66px; }
+.headline { font-size: 66px; line-height: 1.08; letter-spacing: -.032em; color: var(--white); }
+.big { margin-top: 42px; padding: 34px 36px 34px; }
+h3 { margin: 0; font-weight: 700; font-size: 31px; line-height: 1.2; letter-spacing: -.018em; }
+.sub { margin: 6px 0 0; font-size: 23px; line-height: 1.35; color: var(--detail); }
+.row { display: grid; grid-template-columns: 236px 1fr 150px; align-items: center; margin-top: 26px; }
+.name { font-weight: 700; font-size: 28px; line-height: 1.15; }
+.name small { display: block; font-weight: 500; font-size: 22px; line-height: 1.35; color: var(--detail); }
+.cells { display: grid; grid-template-columns: repeat(16, 1fr); gap: 6px; }
+.cells i { position: relative; height: 64px; border-radius: 7px; background: #242528; overflow: hidden; }
+.cells i b { position: absolute; inset: 0 auto 0 0; background: var(--metal); }
+.browser .cells i b { background: linear-gradient(180deg, #8d8f95, #6c6e74); }
+.times { text-align: right; font-weight: 700; font-size: 54px; line-height: 1; letter-spacing: -.035em; }
+.browser .name, .browser .times { color: var(--dim); }
+.two { display: grid; grid-template-columns: 1.42fr 1fr; gap: 30px; margin-top: 32px; }
+.two .card { padding: 32px 34px 32px; display: flex; flex-direction: column; }
+.ask { align-self: flex-end; margin: 24px 0 0; padding: 14px 22px; border-radius: 22px 22px 6px 22px; background: #2d2e32; font-size: 26px; }
+.got { margin-top: 20px; }
+.got p { display: flex; justify-content: space-between; margin: 0 0 12px; font-size: 24px; font-weight: 700; }
+.got p span { font-weight: 500; color: var(--silver); }
+.track { height: 22px; border-radius: 8px; background: #26272a; }
+.apps { margin: auto 0 0; padding-top: 26px; font-size: 23px; color: var(--silver); display: flex; justify-content: space-between; }
+.line { margin-top: auto; }
+.line div { position: relative; display: flex; gap: 58px; margin-top: 34px; }
+.line div b { flex: 1; height: 26px; border-radius: 8px; background: var(--metal); }
+.line svg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+.line p { display: flex; justify-content: space-between; margin: 16px 0 0; font-size: 22px; color: var(--silver); }
+</style></head><body>
+<div class="b">
+  <h2 class="headline">Up to 15× your browser's speed.<br><span class="ai-text">And your AI can control it.</span></h2>
+  <div class="card big"><h3>Download speed from a server that limits each connection</h3><div id="rows"></div></div>
+  <div class="two">
+    <div class="card ai"><h3>Just ask your AI</h3>
+      <p class="ask">I need Python on this PC.</p>
+      <div class="got"><p>Python for Windows <span>downloading in rustdm</span></p><div class="track"><b style="width:64%"></b></div></div>
+      <p class="apps"><span>Claude</span><span>Codex</span><span>Cursor</span><span>Antigravity</span></p></div>
+    <div class="card"><h3>Internet drops?<br>It goes on by itself</h3><p class="sub">from where it was, not from zero.</p>
+      <div class="line"><div><b></b><b></b><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#c3c5ca" stroke-width="2" stroke-linecap="round"><path d="M5 12.5a10 10 0 0 1 3.2-2.1M12.6 9.1A10 10 0 0 1 19 12.5M1.8 9a15 15 0 0 1 4-2.6M10.4 5.1A15 15 0 0 1 22.2 9M8.5 16a5 5 0 0 1 6.4-.5M12 19.6h.01M3.5 2.5l17 18"/></svg></div><p><span>Start</span><span>Done</span></p></div></div>
+  </div>
+</div>
+<script>
+const ROWS = [['browser', 'Browser', '1 connection', 1, '1×'], ['', 'rustdm', '16 connections', 15, '15×']];
+document.getElementById('rows').innerHTML = ROWS.map(([kind, name, small, times, text]) => `<div class="row ${kind}"><span class="name">${name}<small>${small}</small></span><span class="cells">${
+  Array.from({ length: 16 }, (_, i) => `<i><b style="width:${Math.max(0, Math.min(1, times - i)) * 100}%"></b></i>`).join('')}</span><span class="times">${text}</span></div>`).join('');
+</script></body></html>

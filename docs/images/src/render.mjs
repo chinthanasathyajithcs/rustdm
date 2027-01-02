@@ -114,6 +114,7 @@ const PICTURES = {
     await still(browser, folder, 'ask-your-ai', { as: 'ask-your-ai-still' });
     await moving(browser, folder, 'ask-your-ai');
   },
+  'why-rustdm': (browser, folder) => still(browser, folder, 'why-rustdm'),
   speed: (browser, folder) => still(browser, folder, 'speed'),
   // Needs antigravity.ico beside the page; see the note in it.
   'how-ai-apps-work': (browser, folder) => still(browser, folder, 'how-ai-apps-work'),

@@ -24,6 +24,7 @@ rustdm splits big files across up to 16 connections and picks up where it left o
 <p align="center"><sub>Free and open source · No account, no ads, no tracking</sub></p>
 
 <p align="center">
+  <a href="#why-rustdm"><b>Why rustdm</b></a> ·
   <a href="#just-ask-your-ai"><b>Your AI</b></a> ·
   <a href="#fast-and-picks-up-where-it-left-off"><b>Speed</b></a> ·
   <a href="#from-your-browser"><b>Browser and videos</b></a> ·
@@ -39,6 +40,19 @@ rustdm splits big files across up to 16 connections and picks up where it left o
     <img src="docs/images/ask-your-ai.webp" width="100%" alt="Two things you can ask your AI, one after the other. First, you paste Audacity's download page and say: I want to record my voice. Get me Audacity, and check it for viruses. It finds the newest version among 41 files, picks the right file for your PC, downloads it and checks it: no viruses found. Second, you paste a link and say: I need my presentation first. Slow down the game download until it's here. The game download drops to 0.5 MB/s while your presentation takes almost all of your internet, and then the game gets full speed again.">
   </picture>
 </p>
+
+## Why rustdm?
+
+<p align="center">
+  <img src="docs/images/why-rustdm.webp" width="100%" alt="Up to 15 times your browser's speed, and your AI can control it. From a server that limits each connection, a browser with 1 connection is 1×, and rustdm with 16 connections is 15×. You ask your AI for Python, and rustdm downloads it; this works with Claude, Codex, Cursor and Antigravity. If the internet drops, the download goes on by itself from where it was.">
+</p>
+
+| | rustdm | IDM |
+|---|---|---|
+| Made to work with your AI | **Yes** | No |
+| Price | **Free** | 30-day trial, then paid |
+| Works on | **Windows and Linux** | Windows |
+| Open source | **Yes** | No |
 
 ## Just ask your AI
 
